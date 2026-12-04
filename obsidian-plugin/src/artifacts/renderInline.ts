@@ -30,15 +30,37 @@ function skipHtmlComment(html: string, start: number): number {
 }
 
 function findTagEnd(html: string, start: number): number {
-  let quote: string | null = null;
+  // HTML5 attribute tokenization: quotes only delimit values immediately after `=` (+ optional whitespace),
+  // never bare quotes (`<head "><script>`) or mid-unquoted-value quotes (`<html x=a"><script>`).
+  let state: "space" | "name" | "afterName" | "beforeValue" | "unquoted" | "quoted" = "space";
+  let quote = "";
   for (let i = start; i < html.length; i++) {
-    const ch = html[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
-      return i + 1;
+    const ch = html[i]!;
+    if (state === "quoted") {
+      if (ch === quote) state = "space";
+      continue;
+    }
+    if (ch === ">") return i + 1;
+    const ws = /\s/.test(ch);
+    if (state === "space") {
+      if (!ws && ch !== "/") state = "name";
+    } else if (state === "name") {
+      if (ch === "=") state = "beforeValue";
+      else if (ws) state = "afterName";
+      else if (ch === "/") state = "space";
+    } else if (state === "afterName") {
+      if (ch === "=") state = "beforeValue";
+      else if (!ws && ch !== "/") state = "name";
+    } else if (state === "beforeValue") {
+      if (ws) continue;
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        state = "quoted";
+      } else {
+        state = "unquoted";
+      }
+    } else if (state === "unquoted") {
+      if (ws) state = "space";
     }
   }
   return -1;
@@ -92,7 +114,9 @@ export function withCsp(html: string): string {
       }
       if (tag === "html" && htmlEnd === -1) {
         htmlEnd = tagEnd;
-      } else if (tag === "body" || tag === "script") {
+      } else {
+        // Any other opening tag (e.g. <style>, <title>, <header>, <body>, <script>) ends the
+        // pre-head prolog; stop so CSP is never injected inside RAWTEXT/RCDATA or body markup.
         break;
       }
       i = tagEnd;

