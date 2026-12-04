@@ -410,7 +410,8 @@ function readBody(req: IncomingMessage): Promise<string> {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
         finishReject(new BodyTooLargeError(MAX_BODY_BYTES));
-        // Drain remaining bytes without buffering so the client reliably reads HTTP 413.
+        // Keep a no-op error listener attached while draining so a mid-drain socket error cannot crash.
+        req.on("error", () => {});
         req.resume();
         return;
       }
