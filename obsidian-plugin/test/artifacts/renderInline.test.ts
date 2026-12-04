@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, FakeElement } from "obsidian";
-import { ArtifactModal, openArtifactExternally, renderArtifactInline } from "../../src/artifacts/renderInline";
+import { ArtifactModal, openArtifactExternally, renderArtifactInline, withCsp } from "../../src/artifacts/renderInline";
 
 /** Sandbox tokens that would each hand an artifact a capability it must not have. */
 const FORBIDDEN_SANDBOX_TOKENS = [
@@ -118,6 +118,162 @@ describe("artifact CSP injection", () => {
     const hostile = "<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\"></head><body></body></html>";
     const srcdoc = inline(hostile).srcdoc;
     expect(srcdoc.indexOf("connect-src 'none'")).toBeLessThan(srcdoc.indexOf("default-src *"));
+  });
+
+  it("skips <head> inside an HTML comment and injects CSP into the real <head>", () => {
+    const html = "<!-- <head> --><html><head><title>x</title></head><body></body></html>";
+    const guarded = withCsp(html);
+    expect(guarded).toMatch(/^<!-- <head> --><html><head><meta http-equiv="Content-Security-Policy"/);
+    expect(guarded.indexOf("Content-Security-Policy")).toBeGreaterThan(guarded.indexOf("-->"));
+    expect(guarded.indexOf("Content-Security-Policy")).toBeLessThan(guarded.indexOf("<title>"));
+  });
+
+  it("skips <head> inside an HTML comment when only <html> exists", () => {
+    const html = "<!-- <head> --><html><body><p>hi</p></body></html>";
+    const guarded = withCsp(html);
+    expect(guarded).toMatch(/^<!-- <head> --><html><head><meta http-equiv="Content-Security-Policy"/);
+    expect(guarded.indexOf("Content-Security-Policy")).toBeGreaterThan(guarded.indexOf("-->"));
+    expect(guarded.indexOf("Content-Security-Policy")).toBeLessThan(guarded.indexOf("<body>"));
+  });
+
+  it("skips <html> inside an HTML comment and targets the real <html>", () => {
+    const html = "<!-- <html> --><html><body><p>hi</p></body></html>";
+    const guarded = withCsp(html);
+    expect(guarded).toMatch(/^<!-- <html> --><html><head><meta http-equiv="Content-Security-Policy"/);
+    expect(guarded.indexOf("Content-Security-Policy")).toBeGreaterThan(guarded.indexOf("-->"));
+  });
+
+  it("handles multiple comments, doctype, and uppercase <HEAD>/<HTML> tags", () => {
+    const html = '<!DOCTYPE html><!-- <HEAD> --><!-- <html> --><HTML lang="en"><HEAD><script>x()</script></HEAD><body></body></HTML>';
+    const guarded = withCsp(html);
+    expect(guarded).toMatch(/^<!DOCTYPE html><!-- <HEAD> --><!-- <html> --><HTML lang="en"><HEAD><meta http-equiv="Content-Security-Policy"/);
+    expect(guarded.indexOf("Content-Security-Policy")).toBeLessThan(guarded.indexOf("<script>"));
+  });
+
+  it("prepends CSP in active markup when an HTML comment is unclosed", () => {
+    const html = "<!-- <head><html><body><p>hi</p>";
+    const guarded = withCsp(html);
+    expect(guarded.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
+
+  it("handles HTML5 abrupt-closing comments and --!> comment endings", () => {
+    const bangClose = withCsp("<!-- <head> --!><html><head><title>x</title></head></html>");
+    expect(bangClose).toMatch(/^<!-- <head> --!><html><head><meta http-equiv="Content-Security-Policy"/);
+
+    const abrupt = withCsp("<!--><head><title>x</title></head>");
+    expect(abrupt).toMatch(/^<!--><head><meta http-equiv="Content-Security-Policy"/);
+  });
+
+  it("does not mistake <header> for <head>", () => {
+    const html = "<header><h1>Title</h1></header><p>hi</p>";
+    const guarded = withCsp(html);
+    expect(guarded.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
+});
+
+describe("artifact dropdown listener cleanup", () => {
+  type Listener = (ev: unknown) => void;
+  let activeListeners: Listener[] = [];
+  let addSpy: ReturnType<typeof vi.fn>;
+  let removeSpy: ReturnType<typeof vi.fn>;
+
+  function setupDropdown(actions: Parameters<typeof renderArtifactInline>[4] = {}) {
+    vi.useFakeTimers();
+    activeListeners = [];
+    addSpy = vi.fn((type: string, fn: Listener) => {
+      if (type === "mousedown") activeListeners.push(fn);
+    });
+    removeSpy = vi.fn((type: string, fn: Listener) => {
+      if (type === "mousedown") {
+        const idx = activeListeners.indexOf(fn);
+        if (idx >= 0) activeListeners.splice(idx, 1);
+      }
+    });
+    vi.stubGlobal("activeDocument", {
+      addEventListener: addSpy,
+      removeEventListener: removeSpy,
+    });
+
+    const root = new FakeElement();
+    renderArtifactInline(root as unknown as HTMLElement, PAGE, 300, "Artifact", actions);
+    const split = root.querySelector(".cc-artifact-open-split")! as FakeElement & { isConnected: boolean };
+    split.isConnected = true;
+    const caret = root.querySelector(".cc-artifact-caret")!;
+    const menu = root.querySelector(".cc-artifact-menu")! as FakeElement & { hasClass: (c: string) => boolean };
+    menu.hasClass = (c: string) => menu.classList.has(c);
+
+    const clickCaret = () => caret.dispatchEvent({ type: "click", stopPropagation: () => {} });
+    const dispatchOutsideMousedown = (target: unknown = new FakeElement("div")) => {
+      for (const listener of [...activeListeners]) listener({ target });
+    };
+    return { root, split, caret, menu, clickCaret, dispatchOutsideMousedown };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("rapidly toggling the dropdown before the timer fires attaches once and leaves zero listeners on close", () => {
+    const { clickCaret } = setupDropdown();
+    clickCaret(); // open
+    clickCaret(); // close before timer fires
+    clickCaret(); // reopen before timer fires
+    vi.runAllTimers();
+
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    expect(activeListeners).toHaveLength(1);
+
+    clickCaret(); // close
+    expect(activeListeners).toHaveLength(0);
+  });
+
+  it("cancels the pending attach timer when closed immediately after opening", () => {
+    const { clickCaret } = setupDropdown();
+    clickCaret(); // open
+    clickCaret(); // close before timer fires
+    expect(vi.getTimerCount()).toBe(0);
+    vi.runAllTimers();
+
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(activeListeners).toHaveLength(0);
+  });
+
+  it("cancels the pending attach timer when a menu item is clicked before the timer fires", () => {
+    const openWith = vi.fn();
+    const { root, clickCaret } = setupDropdown({ openWith });
+    clickCaret(); // open
+    const firstItem = root.querySelector(".cc-artifact-menu-item")!;
+    firstItem.dispatchEvent({ type: "click" });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.runAllTimers();
+
+    expect(openWith).toHaveBeenCalledTimes(1);
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(activeListeners).toHaveLength(0);
+  });
+
+  it("does not attach a listener when split is disconnected before the timer fires", () => {
+    const { split, menu, clickCaret } = setupDropdown();
+    clickCaret(); // open
+    split.isConnected = false;
+    vi.runAllTimers();
+
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(activeListeners).toHaveLength(0);
+    expect(menu.classList.has("is-open")).toBe(false);
+  });
+
+  it("closes the menu and removes the mousedown listener on outside click", () => {
+    const { menu, clickCaret, dispatchOutsideMousedown } = setupDropdown();
+    clickCaret();
+    vi.runAllTimers();
+    expect(menu.classList.has("is-open")).toBe(true);
+    expect(activeListeners).toHaveLength(1);
+
+    dispatchOutsideMousedown();
+    expect(menu.classList.has("is-open")).toBe(false);
+    expect(activeListeners).toHaveLength(0);
   });
 });
 
