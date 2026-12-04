@@ -15,6 +15,35 @@ const ARTIFACT_CSP =
   "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none';";
 
+function skipHtmlComment(html: string, start: number): number {
+  // HTML5 abrupt-closing empty comments: `<!-->` and `<!--->`.
+  if (html[start + 4] === ">") return start + 5;
+  if (html.startsWith("->", start + 4)) return start + 6;
+  for (let i = start + 4; i < html.length; i++) {
+    if (html[i] === "-" && html[i + 1] === "-") {
+      if (html[i + 2] === ">") return i + 3;
+      if (html[i + 2] === "!" && html[i + 3] === ">") return i + 4;
+    }
+  }
+  // Unclosed HTML comment runs to EOF.
+  return html.length;
+}
+
+function findTagEnd(html: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
 /**
  * Inject the CSP as a `<meta http-equiv>` at the top of `<head>` so it's actually
  * enforced. The `csp` iframe attribute is the abandoned "Embedded Enforcement"
@@ -23,8 +52,59 @@ const ARTIFACT_CSP =
  */
 export function withCsp(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}">`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${meta}`);
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}<head>${meta}</head>`);
+  let htmlEnd = -1;
+  let i = 0;
+
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+
+    if (html.startsWith("<!--", lt)) {
+      i = skipHtmlComment(html, lt);
+      continue;
+    }
+
+    const next = html[lt + 1];
+    if (next === "!" || next === "?" || next === "/") {
+      const gt = html.indexOf(">", lt + 2);
+      if (gt === -1) break;
+      i = gt + 1;
+      continue;
+    }
+
+    if (next && /[a-zA-Z]/.test(next)) {
+      let nameEnd = lt + 2;
+      let ch: string | undefined;
+      while ((ch = html[nameEnd]) && /[a-zA-Z0-9:-]/.test(ch)) {
+        nameEnd++;
+      }
+      const delim = html[nameEnd];
+      if (delim !== ">" && delim !== "/" && !(delim && /\s/.test(delim))) {
+        i = lt + 1;
+        continue;
+      }
+      const tag = html.slice(lt + 1, nameEnd).toLowerCase();
+      const tagEnd = findTagEnd(html, nameEnd);
+      if (tagEnd === -1) break;
+
+      if (tag === "head") {
+        return `${html.slice(0, tagEnd)}${meta}${html.slice(tagEnd)}`;
+      }
+      if (tag === "html" && htmlEnd === -1) {
+        htmlEnd = tagEnd;
+      } else if (tag === "body" || tag === "script") {
+        break;
+      }
+      i = tagEnd;
+      continue;
+    }
+
+    i = lt + 1;
+  }
+
+  if (htmlEnd !== -1) {
+    return `${html.slice(0, htmlEnd)}<head>${meta}</head>${html.slice(htmlEnd)}`;
+  }
   return `${meta}${html}`;
 }
 
@@ -107,7 +187,12 @@ export function renderArtifactInline(
   // click, toggle-close, outside click), or it leaks on `activeDocument` and
   // retains the artifact DOM/HTML closure.
   let closeMenu: ((e: MouseEvent) => void) | null = null;
+  let attachTimer: number | null = null;
   const detachClose = () => {
+    if (attachTimer !== null) {
+      window.clearTimeout(attachTimer);
+      attachTimer = null;
+    }
     if (closeMenu) {
       activeDocument.removeEventListener("mousedown", closeMenu);
       closeMenu = null;
@@ -128,15 +213,22 @@ export function renderArtifactInline(
     e.stopPropagation();
     const opening = !menu.hasClass("is-open");
     menu.toggleClass("is-open", opening);
-    if (!opening) {
-      detachClose();
-      return;
-    }
-    closeMenu = (ev: MouseEvent) => {
-      if (!split.contains(ev.target as Node)) closeMenuNow();
+    detachClose();
+    if (!opening) return;
+    const handler = (ev: MouseEvent) => {
+      if (!split.isConnected || !split.contains(ev.target as Node)) closeMenuNow();
     };
+    closeMenu = handler;
     // Defer so this same click doesn't immediately close it.
-    window.setTimeout(() => closeMenu && activeDocument.addEventListener("mousedown", closeMenu), 0);
+    attachTimer = window.setTimeout(() => {
+      attachTimer = null;
+      if (closeMenu !== handler) return;
+      if (!split.isConnected) {
+        closeMenuNow();
+        return;
+      }
+      activeDocument.addEventListener("mousedown", handler);
+    }, 0);
   });
 
   const iframe = wrap.createEl("iframe", { cls: "cc-artifact-frame" });
