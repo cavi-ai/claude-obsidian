@@ -29,6 +29,18 @@ export interface McpServerConfig {
 
 export type LogFn = (level: "info" | "error", message: string) => void;
 
+const MAX_SESSIONS = 256;
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+class BodyTooLargeError extends Error {
+  readonly maxBytes: number;
+  constructor(maxBytes: number = MAX_BODY_BYTES) {
+    super(`Request body exceeds ${maxBytes} byte limit.`);
+    this.name = "BodyTooLargeError";
+    this.maxBytes = maxBytes;
+  }
+}
+
 /**
  * A minimal MCP "Streamable HTTP" server bound to localhost. Accepts JSON-RPC
  * over POST /mcp and returns JSON responses. Designed for local clients
@@ -229,8 +241,20 @@ export class McpHttpServer {
       return;
     }
 
-    const body = await readBody(req).catch(() => null);
-    if (body === null) {
+    if (sessionId !== undefined) {
+      this.touchSession(sessionId);
+    }
+
+    let body: string;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      if (res.writableEnded || res.destroyed) return;
+      if (e instanceof BodyTooLargeError) {
+        res.writeHead(413, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Payload too large" }));
+        return;
+      }
       this.send(res, err(null, RPC.PARSE_ERROR, "Could not read request body"));
       return;
     }
@@ -280,7 +304,7 @@ export class McpHttpServer {
       if (req.method === "initialize" && response && !response.error) {
         // A live session that initializes again keeps its id; a new handshake opens one.
         const session = sessionId ?? window.crypto.randomUUID();
-        this.sessions.add(session);
+        this.registerSession(session);
         return { response, session };
       }
       return { response };
@@ -290,6 +314,21 @@ export class McpHttpServer {
       this.log("error", `RPC error: ${e instanceof Error ? e.message : String(e)}`);
       return { response: err(req.id, RPC.INTERNAL_ERROR, "Internal server error.") };
     }
+  }
+
+  private touchSession(sessionId: string): void {
+    this.sessions.delete(sessionId);
+    this.sessions.add(sessionId);
+  }
+
+  private registerSession(sessionId: string): void {
+    this.sessions.delete(sessionId);
+    while (this.sessions.size >= MAX_SESSIONS) {
+      const oldest = this.sessions.values().next().value;
+      if (oldest === undefined) break;
+      this.sessions.delete(oldest);
+    }
+    this.sessions.add(sessionId);
   }
 
   private send(res: ServerResponse, payload: unknown, session?: string): void {
@@ -342,17 +381,49 @@ function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let data = "";
     let size = 0;
-    const MAX = 5 * 1024 * 1024; // 5 MB guard
-    req.on("data", (chunk: Buffer) => {
+    let settled = false;
+
+    const cleanup = (): void => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+    };
+
+    const finishResolve = (value: string): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const finishReject = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      data = "";
+      cleanup();
+      reject(error);
+    };
+
+    const onData = (chunk: Buffer): void => {
+      if (settled) return;
       size += chunk.length;
-      if (size > MAX) {
-        reject(new Error("Body too large"));
-        req.destroy();
+      if (size > MAX_BODY_BYTES) {
+        finishReject(new BodyTooLargeError(MAX_BODY_BYTES));
+        // Drain remaining bytes without buffering so the client reliably reads HTTP 413.
+        req.resume();
         return;
       }
       data += chunk.toString("utf8");
-    });
-    req.on("end", () => resolve(data));
-    req.on("error", reject);
+    };
+
+    const onEnd = (): void => finishResolve(data);
+    const onError = (e: Error): void => finishReject(e);
+    const onAborted = (): void => finishReject(new Error("Request aborted"));
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
   });
 }
