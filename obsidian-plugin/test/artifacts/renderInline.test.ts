@@ -395,4 +395,32 @@ describe("openArtifactExternally", () => {
     const outQuoted = withCsp(validQuoted);
     expect(outQuoted.startsWith('<head data-x = "a>b"><meta http-equiv="Content-Security-Policy"')).toBe(true);
   });
+
+  it("handles WHATWG solidus, non-ASCII whitespace, leading text, stray <, and closing tags before <head>", () => {
+    const preScriptCases = [
+      '<head x /="><script>fetch(1)</script>">',
+      '<head x=\u00a0"><script>fetch(1)</script>">',
+      '<head x=a\u00a0y="><script>fetch(1)</script>">',
+      '<head\u00a0><script>fetch(1)</script>',
+      'x<head></head><script>fetch(1)</script>',
+      '<html>x<head></head><script>fetch(1)</script></html>',
+      '<<head></head><script>fetch(1)</script>',
+      '</x a="<head>"><script>fetch(1)</script>',
+      '</body><head></head><script>fetch(1)</script>',
+    ];
+    for (const input of preScriptCases) {
+      const out = withCsp(input);
+      const metaPos = out.indexOf('http-equiv="Content-Security-Policy"');
+      const scriptPos = out.indexOf("<script>");
+      expect(metaPos).toBeGreaterThanOrEqual(0);
+      expect(metaPos).toBeLessThan(scriptPos);
+      // Must never inject after implicit body-opening text or inside a closing tag attribute.
+      if (input.startsWith("x") || input.startsWith("<<") || input.startsWith("</")) {
+        expect(out.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+      }
+      if (input.startsWith("<html>x")) {
+        expect(out.startsWith('<html><head><meta http-equiv="Content-Security-Policy"')).toBe(true);
+      }
+    }
+  });
 });

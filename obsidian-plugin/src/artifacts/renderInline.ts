@@ -29,9 +29,21 @@ function skipHtmlComment(html: string, start: number): number {
   return html.length;
 }
 
+function isAsciiWhitespace(ch: string): boolean {
+  // HTML5 Infra ASCII whitespace: strictly TAB, LF, FF, CR, SPACE (never \u00a0 or \x0b).
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+}
+
+function hasNonAsciiWhitespace(html: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i++) {
+    if (!isAsciiWhitespace(html[i]!)) return true;
+  }
+  return false;
+}
+
 function findTagEnd(html: string, start: number): number {
-  // HTML5 attribute tokenization: quotes only delimit values immediately after `=` (+ optional whitespace),
-  // never bare quotes (`<head "><script>`) or mid-unquoted-value quotes (`<html x=a"><script>`).
+  // WHATWG HTML5 attribute tokenization: quotes only delimit values immediately after `=`
+  // (+ optional ASCII whitespace), never bare quotes, after `/`, or inside unquoted values.
   let state: "space" | "name" | "afterName" | "beforeValue" | "unquoted" | "quoted" = "space";
   let quote = "";
   for (let i = start; i < html.length; i++) {
@@ -41,7 +53,7 @@ function findTagEnd(html: string, start: number): number {
       continue;
     }
     if (ch === ">") return i + 1;
-    const ws = /\s/.test(ch);
+    const ws = isAsciiWhitespace(ch);
     if (state === "space") {
       if (!ws && ch !== "/") state = "name";
     } else if (state === "name") {
@@ -50,7 +62,8 @@ function findTagEnd(html: string, start: number): number {
       else if (ch === "/") state = "space";
     } else if (state === "afterName") {
       if (ch === "=") state = "beforeValue";
-      else if (!ws && ch !== "/") state = "name";
+      else if (ch === "/") state = "space";
+      else if (!ws) state = "name";
     } else if (state === "beforeValue") {
       if (ws) continue;
       if (ch === '"' || ch === "'") {
@@ -80,50 +93,51 @@ export function withCsp(html: string): string {
   while (i < html.length) {
     const lt = html.indexOf("<", i);
     if (lt === -1) break;
+    // Any non-ASCII-whitespace text before <head> implicitly opens <body> in HTML5,
+    // where <meta http-equiv="Content-Security-Policy"> is ignored (WHATWG §4.2.5.3).
+    if (hasNonAsciiWhitespace(html, i, lt)) break;
 
     if (html.startsWith("<!--", lt)) {
       i = skipHtmlComment(html, lt);
       continue;
     }
 
-    const next = html[lt + 1];
-    if (next === "!" || next === "?" || next === "/") {
-      const gt = html.indexOf(">", lt + 2);
+    // Allow only <!DOCTYPE ...> declarations before <html>/<head>; stop on closing tags (</...>),
+    // bogus comments (<?...>), or other markup that can close/skip into <body>.
+    if (html.slice(lt, lt + 9).toLowerCase() === "<!doctype") {
+      const gt = html.indexOf(">", lt + 9);
       if (gt === -1) break;
       i = gt + 1;
       continue;
     }
 
-    if (next && /[a-zA-Z]/.test(next)) {
-      let nameEnd = lt + 2;
-      let ch: string | undefined;
-      while ((ch = html[nameEnd]) && /[a-zA-Z0-9:-]/.test(ch)) {
-        nameEnd++;
-      }
-      const delim = html[nameEnd];
-      if (delim !== ">" && delim !== "/" && !(delim && /\s/.test(delim))) {
-        i = lt + 1;
-        continue;
-      }
-      const tag = html.slice(lt + 1, nameEnd).toLowerCase();
-      const tagEnd = findTagEnd(html, nameEnd);
-      if (tagEnd === -1) break;
+    const next = html[lt + 1];
+    if (!next || !/[a-zA-Z]/.test(next)) break;
 
-      if (tag === "head") {
-        return `${html.slice(0, tagEnd)}${meta}${html.slice(tagEnd)}`;
-      }
-      if (tag === "html" && htmlEnd === -1) {
-        htmlEnd = tagEnd;
-      } else {
-        // Any other opening tag (e.g. <style>, <title>, <header>, <body>, <script>) ends the
-        // pre-head prolog; stop so CSP is never injected inside RAWTEXT/RCDATA or body markup.
-        break;
-      }
+    let nameEnd = lt + 2;
+    let ch: string | undefined;
+    while ((ch = html[nameEnd]) && /[a-zA-Z0-9:-]/.test(ch)) {
+      nameEnd++;
+    }
+    const delim = html[nameEnd];
+    if (delim !== ">" && delim !== "/" && !(delim && isAsciiWhitespace(delim))) {
+      break;
+    }
+    const tag = html.slice(lt + 1, nameEnd).toLowerCase();
+    const tagEnd = findTagEnd(html, nameEnd);
+    if (tagEnd === -1) break;
+
+    if (tag === "head") {
+      return `${html.slice(0, tagEnd)}${meta}${html.slice(tagEnd)}`;
+    }
+    if (tag === "html" && htmlEnd === -1) {
+      htmlEnd = tagEnd;
       i = tagEnd;
       continue;
     }
-
-    i = lt + 1;
+    // Any other opening tag (e.g. <style>, <title>, <header>, <body>, <script>) ends the
+    // pre-head prolog; stop so CSP is never injected inside RAWTEXT/RCDATA or body markup.
+    break;
   }
 
   if (htmlEnd !== -1) {
