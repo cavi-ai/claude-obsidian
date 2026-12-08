@@ -13,6 +13,7 @@ import { DELEGABLE_RESEARCH_KEYS, RESEARCH_ROUTE_HINT, planResearchRouting, runR
 import { parseResearchRecord } from "../../research/parse";
 import type { ResearchRecord } from "../../research/types";
 import type { ResearchRepository } from "../../research/repository";
+import { TIDY_HASH_KEY, TIDY_STEPS_KEY } from "../../enrich/tidyMarker";
 import { applyPatch, type PatchTarget } from "../patch";
 import { assertVaultPath, ensureFolder, optStr, read, resolveFile, str, uniquePath, write } from "./context";
 
@@ -55,8 +56,10 @@ const RESERVED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "locator_value",
   "review_state",
   "document_kind",
-  // capture / enrichment state
+  // capture / enrichment / tidy state
   "source_enriched",
+  TIDY_STEPS_KEY,
+  TIDY_HASH_KEY,
   // memory digests (memory/note.ts)
   "session_id",
   "claude-session",
@@ -209,7 +212,7 @@ export class NoteTools {
       write(
         {
           name: "update_frontmatter",
-          description: "Merge YAML frontmatter into a note. 'tags' are unioned and normalized; other keys are set. Preserves the note body. Companion-managed keys (type, type_name, ontology, source_kind, canonical_id, content_fingerprint, discovery_provenance, zotero_key, arxiv_id, doi, locator_value, source_enriched, session_id) are reserved and rejected.",
+          description: "Merge YAML frontmatter into a note. 'tags' are unioned and normalized; other keys are set. Preserves the note body. Companion-managed keys (type, type_name, ontology, source_kind, canonical_id, content_fingerprint, discovery_provenance, zotero_key, arxiv_id, doi, locator_value, source_enriched, tidied, tidy_hash, session_id) are reserved and rejected.",
           inputSchema: {
             type: "object",
             properties: {
@@ -412,7 +415,11 @@ export class NoteTools {
         if (k === "tags") {
           if (typeof v === "string") fieldTags.push(...splitTagList(v));
           else if (isUnknownArray(v)) fieldTags.push(...v.filter((i): i is string => typeof i === "string"));
-        } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") scalars[k] = v;
+        } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+          scalars[k] = v;
+        } else {
+          assertWritableFrontmatterKey(k);
+        }
       }
     }
     const { tags, note: mappedNote } = this.resolveAgentTags([...rawTags, ...fieldTags]);
