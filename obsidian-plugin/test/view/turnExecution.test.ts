@@ -376,6 +376,8 @@ describe("TurnExecution", () => {
 
   it("stops cleanly without interrupting or starting turnService when setTurnContext returns false", async () => {
     const h = createHarness();
+    const unregister = vi.fn();
+    vi.spyOn(h.fakes.conversations, "registerTurn").mockReturnValue(unregister);
     const interruptSpy = vi.spyOn(h.fakes.conversations, "interruptTurn");
     vi.spyOn(h.fakes.conversations, "setTurnContext").mockResolvedValue(false);
     const startSpy = vi.spyOn(h.turnService, "start");
@@ -385,6 +387,10 @@ describe("TurnExecution", () => {
     expect(result).toBe(true);
     expect(interruptSpy).not.toHaveBeenCalled();
     expect(startSpy).not.toHaveBeenCalled();
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(h.chat.turn.currentTurn).toBeNull();
+    expect(h.chat.turn.unregisterCurrentTurn).toBeNull();
+    expect(h.spies.setSending).toHaveBeenLastCalledWith(false);
   });
 
   it("does not clobber a newer currentTurn if setTurnContext rejects after turn ownership moved on", async () => {
