@@ -152,7 +152,7 @@ interface PreparedTurn {
 
 interface BoundTurn {
   controller: AbortController;
-  unregister: () => void;
+  release: () => void;
   keepCurrent: () => Promise<boolean>;
 }
 
@@ -304,19 +304,20 @@ export class TurnExecution {
     this.chat.turn.currentTurn = turn;
     const controller = new AbortController();
     this.chat.turn.abort = controller;
-    const unregister = this.plugin.conversations().registerTurn(turn.conversationId, turn.turnId, () => {
+    const stop = (): void => {
       controller.abort();
       if (this.chat.turn.currentTurn?.turnId === turn.turnId) {
         this.chat.turn.currentTurn = null;
         this.chat.turn.unregisterCurrentTurn = null;
         this.deps.setSending(false);
       }
-    });
+    };
+    const unregister = this.plugin.conversations().registerTurn(turn.conversationId, turn.turnId, stop);
     this.chat.turn.unregisterCurrentTurn = unregister;
+    const release = (): void => { unregister(); stop(); };
     const keepCurrent = (): Promise<boolean> =>
       started.keepCurrent((notice) => {
-        controller.abort();
-        unregister();
+        release();
         new Notice(notice);
       });
 
@@ -331,7 +332,7 @@ export class TurnExecution {
     if (!started.regenerating) {
       this.deps.renderUserMessage(display ?? userText, { command: display !== undefined, prompt: userText });
     }
-    return { controller, unregister, keepCurrent };
+    return { controller, release, keepCurrent };
   }
 
   private async executeBoundTurn(
@@ -343,7 +344,7 @@ export class TurnExecution {
   ): Promise<void> {
     const { router, backend, provider, caps, hasMedia, media, paths, pages, blocks, historyMedia, notes, started } = prepared;
     const { turn, turnMessages } = started;
-    const { controller, unregister, keepCurrent } = bound;
+    const { controller, release, keepCurrent } = bound;
     const isAbortedOrStale = async (): Promise<boolean> => controller.signal.aborted || !(await keepCurrent());
 
     // Agent mode needs a provider that round-trips tool_use.
@@ -369,7 +370,7 @@ export class TurnExecution {
       notes,
       turn,
       turnMessages,
-      unregister,
+      release,
       isAbortedOrStale,
     });
     if (!ctx) return;
@@ -452,7 +453,7 @@ export class TurnExecution {
     notes: PreparedAttachedNote[];
     turn: { conversationId: string; turnId: string };
     turnMessages: ChatMessage[];
-    unregister: () => void;
+    release: () => void;
     isAbortedOrStale: () => Promise<boolean>;
   }): Promise<{ text: string; sources: string[] } | null> {
     // Agent tools replace pre-emptive vault search in the API context.
@@ -476,17 +477,14 @@ export class TurnExecution {
     if (await input.isAbortedOrStale()) return null;
     try {
       if (!(await this.plugin.conversations().setTurnContext(input.turn.conversationId, input.turn.turnId, ctx.sources))) {
+        input.release();
         return null;
       }
     } catch (error) {
       const message = `Couldn't save this request's context, so it was not sent: ${errorMessage(error)}`;
-      await this.plugin.conversations().interruptTurn(input.turn.conversationId, input.turn.turnId, input.turnMessages, message);
-      input.unregister();
-      if (this.chat.turn.currentTurn?.turnId === input.turn.turnId) {
-        this.chat.turn.unregisterCurrentTurn = null;
-        this.chat.turn.currentTurn = null;
-        this.deps.setSending(false);
-      }
+      try {
+        await this.plugin.conversations().interruptTurn(input.turn.conversationId, input.turn.turnId, input.turnMessages, message);
+      } finally { input.release(); }
       new Notice(message);
       return null;
     }
