@@ -1,6 +1,7 @@
 import { CompanionNotice as Notice } from "./notice";
 import { ConnectionController } from "./providers/connection";
 import { registerNativeResultImport } from "./native/controller";
+import { NativeCaptureProfile } from "./sources/nativeCaptureProfile";
 import { registerDeviceGpuCheck } from "./device/controller";
 import { DeviceChatClient } from "./device/client";
 import { DeviceProvider } from "./providers/device";
@@ -373,6 +374,15 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this.utilityRouting().start();
     this._enrichment?.resetLifecycle();
     await this.loadSettings();
+
+    const nativeCapture = new NativeCaptureProfile(this.app.vault.adapter);
+    const publishCaptureProfile = () => {
+      void nativeCapture.publish(this.settings.sourceInboxFolder)
+        .catch((error: unknown) => console.warn("Companion: native capture destination could not be saved", error));
+    };
+    this.register(this.onSettingsChanged(publishCaptureProfile));
+    this.register(() => nativeCapture.dispose());
+    this.app.workspace.onLayoutReady(publishCaptureProfile);
 
     this.registerViews();
 
