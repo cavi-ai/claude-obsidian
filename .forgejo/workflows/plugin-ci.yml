@@ -1,0 +1,58 @@
+name: Plugin CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".forgejo/workflows/plugin-ci.yml"
+      - "obsidian-plugin/**"
+      - "CHANGELOG.md"
+
+concurrency:
+  group: plugin-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: linux-x64
+    container: node:22-bookworm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: obsidian-plugin
+    env:
+      COREPACK_HOME: ${{ github.workspace }}/.ci-cache/corepack
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Cache pnpm and its dependency store
+        uses: https://data.forgejo.org/actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: .ci-cache
+          key: pnpm-linux-x64-node22-${{ hashFiles('obsidian-plugin/pnpm-lock.yaml', 'obsidian-plugin/pnpm-workspace.yaml', 'obsidian-plugin/package.json') }}
+          restore-keys: |
+            pnpm-linux-x64-node22-
+
+      - name: Install locked dependencies
+        # The native MCP Eval download is only needed by its separate E2E suite.
+        run: corepack pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --store-dir ../.ci-cache/store
+
+      - name: Check versions, types and lint
+        run: |
+          corepack pnpm run verify:version
+          corepack pnpm run typecheck
+          corepack pnpm run lint
+
+      - name: Run unit tests with coverage
+        run: corepack pnpm run test:coverage
+
+      - name: Build and verify the plugin bundle
+        run: |
+          node esbuild.config.mjs production
+          corepack pnpm run bundle:check
+          corepack pnpm run verify:worker-bundle
