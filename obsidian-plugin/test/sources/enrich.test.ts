@@ -502,6 +502,49 @@ describe("enrichCapture — clip that arrived empty", () => {
   const PAGE = "The post explains how to run the model on one GPU.\n\n## Comments\n\nA reply about quantization.";
   const reply = JSON.stringify({ site: "Reddit", summary: "Running the model on one GPU." });
 
+  it.each([
+    ["https://example.test/field-report", "https://example.test/field-report"],
+    ["---\nsource: https://www.reddit.com/r/example/s/abc\n---\n# Reddit", "https://www.reddit.com/r/example/s/abc"],
+  ])("fills a shared placeholder with the page body and title", async (before, source) => {
+    const app = new App();
+    const file = app.vault.seed("Clippings/share.md", before);
+    const captureWeb = vi.fn(async () => ({ title: "Field report", markdown: PAGE }));
+    const res = await enrichCapture({ ...deps(app, async () => reply), captureWeb }, {
+      kind: "markdown", path: file.path, basename: file.basename, content: before,
+    });
+    const saved = await app.vault.read(res.file);
+    expect(captureWeb).toHaveBeenCalledWith(source);
+    expect(markdownBody(saved)).toBe(`${PAGE}\n`);
+    expect(saved).toContain("title: Field report");
+    expect(saved).toContain(`url: ${source}`);
+  });
+
+  it.each(["https://example.test/other", "My own notes."])("keeps an edited URL-only share intact", async (changed) => {
+    const app = new App();
+    const before = "https://example.test/field-report";
+    const file = app.vault.seed("Clippings/share.md", before);
+    const captureWeb = async () => {
+      await app.vault.modify(file as TFile, changed);
+      return { title: "Field report", markdown: PAGE };
+    };
+    await expect(enrichCapture({ ...deps(app, async () => reply), captureWeb }, {
+      kind: "markdown", path: file.path, basename: file.basename, content: before, url: before,
+    })).rejects.toThrow("source URL changed");
+    expect(await app.vault.read(file as TFile)).toBe(changed);
+  });
+
+  it("preserves an article heading named Reddit on another site", async () => {
+    const app = new App();
+    const before = "---\ntitle: Field report\nsource: https://example.test/field-report\n---\n# Reddit";
+    const file = app.vault.seed("Clippings/report.md", before);
+    const captureWeb = vi.fn(async () => ({ markdown: PAGE }));
+    const result = await enrichCapture({ ...deps(app, async () => reply), captureWeb }, {
+      kind: "markdown", path: file.path, basename: file.basename, content: before,
+    });
+    expect(captureWeb).not.toHaveBeenCalled();
+    expect(markdownBody(await app.vault.read(result.file))).toBe("# Reddit");
+  });
+
   it("reads the source page, enriches from it, and fills the body", async () => {
     const app = new App();
     app.vault.seed("Clippings/empty.md", EMPTY);

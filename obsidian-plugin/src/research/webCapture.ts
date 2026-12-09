@@ -92,9 +92,13 @@ export async function captureWebSource(url: string, io: WebCaptureIo): Promise<W
   const doc = io.parseHtml(html);
   const send = io.fetch;
   const reddit = send ? redditPostUrl(safe, doc) : undefined;
+  const challenge = REDDIT_HOST.test(new URL(safe).hostname) && !!doc.querySelector('form input[name="js_challenge"]');
   const parsed = send && reddit
     ? await new Defuddle(doc, { url: reddit, useAsync: true, fetch: redditOnlyFetch(send) }).parseAsync()
     : new Defuddle(doc, { url: safe, useAsync: false }).parse();
+  // On a challenge page the generic article fallback contains browser instructions.
+  // Accept the feed extractor's post (including its replies) when it succeeds.
+  if (challenge && !io.parseHtml(parsed.content ?? "").querySelector(".reddit.post .post-content")) return undefined;
   const markdown = parsed.content?.trim() ? io.toMarkdown(parsed.content).trim() : "";
   if (!markdown) return undefined;
   return {

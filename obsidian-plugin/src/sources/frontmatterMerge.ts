@@ -2,8 +2,9 @@ import { App, TFile } from "obsidian";
 import { normalizeTags, type FrontmatterData } from "../indexing/frontmatter";
 import { assertBodyPreserved } from "./enrichmentQuality";
 import { prepareSourceMarkdown, renderSourceMarkdown } from "./sourceMarkdown";
+import { clipNeedsPage, sourceUrlFromProperties } from "./detect";
 
-export type MergedFrontmatterValidator = (frontmatter: Readonly<Record<string, unknown>>) => void;
+export type MergedFrontmatterValidator = (frontmatter: Readonly<Record<string, unknown>>, current: string) => void;
 
 /** Merge source-owned keys atomically against the vault's current content. */
 function unionTags(existing: unknown, added: unknown): string[] {
@@ -26,7 +27,7 @@ export function sourceProperties(content: string): Record<string, unknown> {
 /**
  * Pure merge of source-owned keys. Live values win; system enrichment markers
  * deliberately refresh. The body is preserved, except that `fillBody` fills a
- * body that is still empty (a clip re-read from its source page).
+ * body that is still empty or URL-only (a clip read from its source page).
  */
 export function mergeSourceMarkdown(
   content: string,
@@ -50,10 +51,11 @@ export function mergeSourceMarkdown(
     }
   }
 
-  validateMerged?.(frontmatter);
+  validateMerged?.(frontmatter, content);
 
   // Text written into the note since the page was read wins over the page.
-  const filled = fillBody?.trim() && !body.trim() ? `${fillBody.trim().replace(/\r?\n/g, eol)}${eol}` : undefined;
+  const filled = fillBody?.trim() && clipNeedsPage(body, sourceUrlFromProperties(frontmatter))
+    ? `${fillBody.trim().replace(/\r?\n/g, eol)}${eol}` : undefined;
   const output = renderSourceMarkdown({ ...prepared, body: filled ?? body });
   if (filled === undefined) assertBodyPreserved(content, output);
   return output;
