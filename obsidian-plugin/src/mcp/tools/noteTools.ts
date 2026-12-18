@@ -15,7 +15,7 @@ import type { ResearchRecord } from "../../research/types";
 import type { ResearchRepository } from "../../research/repository";
 import { TIDY_HASH_KEY, TIDY_STEPS_KEY } from "../../enrich/tidyMarker";
 import { applyPatch, type PatchTarget } from "../patch";
-import { assertVaultPath, ensureFolder, optStr, read, resolveFile, str, uniquePath, write } from "./context";
+import { assertVaultPath, ensureFolder, num, optStr, read, resolveFile, str, uniquePath, write } from "./context";
 
 function strArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
@@ -116,14 +116,27 @@ export class NoteTools {
     return [
       read({
         name: "note_read",
-        description: "Read the full Markdown content of a note by its vault path (e.g. 'Folder/Note.md').",
+        description: "Read the Markdown content of a note by its vault path (e.g. 'Folder/Note.md'). Supports optional offset and maxChars slicing.",
         inputSchema: {
           type: "object",
-          properties: { path: { type: "string", description: "Vault-relative path to the note." } },
+          properties: {
+            path: { type: "string", description: "Vault-relative path to the note." },
+            offset: { type: "number", description: "Optional character offset to start reading from (default 0)." },
+            maxChars: { type: "number", description: "Optional positive max characters to return." },
+          },
           required: ["path"],
         },
-        outputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
-      }, async (args) => this.read(str(args.path))),
+        outputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            content: { type: "string" },
+            truncated: { type: "boolean" },
+            totalChars: { type: "integer" },
+          },
+          required: ["path", "content"],
+        },
+      }, async (args) => this.read(str(args.path), args.offset, args.maxChars)),
       {
         // The typed-creation fields follow the registry's contents at listing time.
         get def(): McpToolDef {
@@ -218,7 +231,7 @@ export class NoteTools {
             properties: {
               path: { type: "string", description: "Vault-relative path to the note." },
               tags: { type: "array", items: { type: "string" }, description: "Tags to add (unioned with existing)." },
-              fields: { type: "object", description: "Other scalar frontmatter fields to set (e.g. {type:'note'})." },
+              fields: { type: "object", description: "Other scalar frontmatter fields to set (e.g. {status:'active'})." },
             },
             required: ["path"],
           },
@@ -243,10 +256,24 @@ export class NoteTools {
     ];
   }
 
-  private async read(path: string): Promise<ToolOutput> {
+  private async read(path: string, rawOffset: unknown, rawMaxChars: unknown): Promise<ToolOutput> {
     const file = resolveFile(this.app, path);
-    const content = await this.app.vault.cachedRead(file);
-    return { text: content, structured: { path: file.path, content } };
+    const full = await this.app.vault.cachedRead(file);
+    const start = Math.max(0, Math.trunc(num(rawOffset, 0)));
+    const maxChars = typeof rawMaxChars === "number" && Number.isFinite(rawMaxChars)
+      ? Math.max(1, Math.trunc(rawMaxChars))
+      : undefined;
+    if (start === 0 && maxChars === undefined) {
+      return { text: full, structured: { path: file.path, content: full } };
+    }
+    const totalChars = full.length;
+    const content = maxChars !== undefined ? full.slice(start, start + maxChars) : full.slice(start);
+    const end = Math.min(start + content.length, totalChars);
+    const truncated = end < totalChars;
+    const text = truncated
+      ? `${content}\n\n[truncated — showing chars ${start}–${end} of ${totalChars}; pass offset=${end} for more]`
+      : content;
+    return { text, structured: { path: file.path, content, truncated, totalChars } };
   }
 
   private resolveAgentTags(raw: string[]): { tags: string[]; note: string } {
