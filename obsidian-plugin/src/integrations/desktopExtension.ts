@@ -34,6 +34,10 @@ export function connectionFilePath(platform: DesktopPlatform, homeDir: string, e
     const appData = env.APPDATA?.replace(/[\\/]+$/, "") || `${homeDir}\\AppData\\Roaming`;
     return `${appData}\\${CONNECTION_FOLDER}\\${CONNECTION_FILE}`;
   }
+  if (platform === "linux") {
+    const configHome = (env.XDG_CONFIG_HOME?.trim() || `${homeDir.replace(/\/+$/, "")}/.config`).replace(/\/+$/, "");
+    return `${configHome}/${CONNECTION_FOLDER}/${CONNECTION_FILE}`;
+  }
   return `${homeDir.replace(/\/+$/, "")}/Library/Application Support/${CONNECTION_FOLDER}/${CONNECTION_FILE}`;
 }
 
@@ -116,7 +120,9 @@ const readline = require("node:readline");
 const { spawn } = require("node:child_process");
 const FOLDER = process.platform === "win32"
   ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "${CONNECTION_FOLDER}")
-  : path.join(os.homedir(), "Library", "Application Support", "${CONNECTION_FOLDER}");
+  : process.platform === "linux"
+    ? path.join((process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) || path.join(os.homedir(), ".config"), "${CONNECTION_FOLDER}")
+    : path.join(os.homedir(), "Library", "Application Support", "${CONNECTION_FOLDER}");
 // An agent CLI registered for one vault passes that vault's connection file; Claude Desktop passes none.
 const CONNECTION_FILE = process.argv[2] ? path.resolve(process.argv[2]) : path.join(FOLDER, "${CONNECTION_FILE}");
 const TOOLS_FILE = path.join(path.dirname(CONNECTION_FILE), "${TOOLS_FILE}");
@@ -237,7 +243,9 @@ function launchObsidian() {
     try {
       child = process.platform === "win32"
         ? spawn("cmd.exe", ["/d", "/s", "/c", "start \"\" \"" + uri + "\""], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true })
-        : spawn("open", ["-g", uri], { stdio: "ignore" });
+        : process.platform === "linux"
+          ? spawn("xdg-open", [uri], { stdio: "ignore" })
+          : spawn("open", ["-g", uri], { stdio: "ignore" });
     } catch { resolve(false); return; }
     child.on("error", () => resolve(false));
     child.on("close", (code) => resolve(code === 0));

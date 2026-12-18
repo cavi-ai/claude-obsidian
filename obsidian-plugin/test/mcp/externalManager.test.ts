@@ -6,7 +6,8 @@ vi.mock("obsidian", async (importOriginal) => {
   return { ...actual, requestUrl: requestUrlMock };
 });
 
-import { ExternalMcpManager } from "../../src/mcp/externalManager";
+import { ExternalMcpManager, splitArgs } from "../../src/mcp/externalManager";
+import type { McpTransport } from "../../src/mcp/client";
 import type { McpServerConfig } from "../../src/types";
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
@@ -133,6 +134,76 @@ describe("ExternalMcpManager lifecycle", () => {
     await expect(manager.call("mcp__docs__search", {})).resolves.toBe("tested");
     expect(discovered.session.close).toHaveBeenCalledOnce();
   });
+
+  it("does not let testing serverA cancel an unrelated in-flight ensure for serverB", async () => {
+    const gateB = deferred<ReturnType<typeof connection>>();
+    const gateTestA = deferred<ReturnType<typeof connection>>();
+    const connB = { ...connection("from-b"), exposedAs: "beta" };
+    const connA = { ...connection("from-a"), exposedAs: "alpha" };
+    const manager = new ExternalMcpManager(() => [
+      namedConfig("beta", "https://b.test/mcp"),
+    ]);
+    const connect = replaceConnect(manager, (cfg) => cfg.name === "beta" ? gateB.promise : gateTestA.promise);
+
+    const discoveryB = manager.servers();
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+    const testingA = manager.test(namedConfig("alpha", "https://a.test/mcp"));
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+    gateTestA.resolve(connA);
+    const resultA = await testingA;
+    gateB.resolve(connB);
+    const serversB = await discoveryB;
+
+    expect(resultA.ok).toBe(true);
+    expect(serversB).toHaveLength(1);
+    expect(serversB[0]?.server).toBe("beta");
+    expect(connB.session.close).not.toHaveBeenCalled();
+    await expect(manager.call("mcp__beta__search", {})).resolves.toBe("from-b");
+    await expect(manager.call("mcp__alpha__search", {})).resolves.toBe("from-a");
+  });
+
+  it("closes the transport when listTools rejects during connect", async () => {
+    const close = vi.fn().mockResolvedValue(undefined);
+    const transport: McpTransport = {
+      send: vi.fn(async (msg: { id?: string | number | null; method: string }) => {
+        if (msg.method === "initialize") {
+          return { jsonrpc: "2.0" as const, id: msg.id ?? null, result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "fake", version: "1" } } };
+        }
+        if (msg.method === "notifications/initialized") return null;
+        throw new Error("tools/list exploded");
+      }),
+      close,
+    };
+    const manager = new ExternalMcpManager(
+      () => [namedConfig("broken", "https://broken.test/mcp")],
+      "1.0.0",
+      { createTransport: async () => transport },
+    );
+
+    const servers = await manager.servers();
+    expect(servers).toEqual([]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(manager.errorFor("broken")).toContain("tools/list exploded");
+  });
+});
+
+describe("splitArgs", () => {
+  it("preserves quoted paths with spaces, single quotes, and backslash escapes", () => {
+    expect(splitArgs("")).toEqual([]);
+    expect(splitArgs("   ")).toEqual([]);
+    expect(splitArgs(`-y @scope/pkg "/path/with spaces/my vault"`)).toEqual([
+      "-y",
+      "@scope/pkg",
+      "/path/with spaces/my vault",
+    ]);
+    expect(splitArgs(`'--dir' '/two words/a\\b' "escaped \\"quote\\"" plain\\ space`)).toEqual([
+      "--dir",
+      "/two words/a\\b",
+      `escaped "quote"`,
+      "plain space",
+    ]);
+    expect(splitArgs(`"" ''`)).toEqual(["", ""]);
+  });
 });
 
 describe("ExternalMcpManager name routing", () => {
@@ -170,6 +241,40 @@ describe("ExternalMcpManager name routing", () => {
     const servers = await manager.servers();
     expect(servers[0]?.server).toBe("my_server");
     await expect(manager.call("mcp__my_server__search", {})).resolves.toBe("hit");
+  });
+
+  it("passes resolved headers such as Authorization on HTTP requests", async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    requestUrlMock.mockImplementation(async (req: { body: string; headers?: Record<string, string> }) => {
+      seenHeaders.push(req.headers ?? {});
+      const message = JSON.parse(req.body) as { id?: number; method: string };
+      if (message.method === "notifications/initialized") return { status: 202, headers: {}, text: "" };
+      const result = message.method === "initialize"
+        ? { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "fake", version: "1" } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "search", description: "Search", inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: "authed" }], isError: false };
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        text: JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result }),
+      };
+    });
+
+    const manager = new ExternalMcpManager(
+      () => [namedConfig("secured", "https://secure.test/mcp")],
+      "1.0.0",
+      {
+        resolveHeaders: (cfg): Record<string, string> => cfg.name === "secured" ? { Authorization: "Bearer secret-tok" } : {},
+      },
+    );
+
+    await manager.servers();
+    await expect(manager.call("mcp__secured__search", {})).resolves.toBe("authed");
+    expect(seenHeaders.length).toBeGreaterThan(0);
+    for (const h of seenHeaders) {
+      expect(h.Authorization).toBe("Bearer secret-tok");
+    }
   });
 
   it("times out a tool call whose server never replies, instead of hanging the turn", async () => {

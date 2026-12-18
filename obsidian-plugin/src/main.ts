@@ -676,6 +676,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this._connection?.dispose();
     this._noteFlows?.dispose();
     this._deviceChat?.cancel();
+    delete this._deviceChat;
     for (const dispose of [...(this.disposables ?? [])].reverse()) dispose();
     this.disposables = [];
     this.settingsListeners?.clear();
@@ -750,6 +751,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     const store = this.secrets();
     const { moved, settings } = migrateSecrets(loaded, store);
     this.settings = hydrate(settings, store);
+    this._mcpServersSnapshot = JSON.stringify(this.settings.mcpClientServers);
     if (moved.length > 0) {
       await this.persist();
       new Notice(migrationNotice(moved), 15000);

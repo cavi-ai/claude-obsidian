@@ -231,6 +231,26 @@ describe("MCP bridge — vault tools over the wire", () => {
     expect(json.map((r) => r.id).sort()).toEqual([10, 11]);
   });
 
+  it("returns 202 with empty body for an all-notification batch", async () => {
+    const res = await rpc([
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    ]);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+  });
+
+  it("returns 200 with only request responses for a mixed batch", async () => {
+    const res = await rpc([
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 12, method: "ping" },
+    ]);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Array<{ id: number }>;
+    expect(json).toHaveLength(1);
+    expect(json[0]!.id).toBe(12);
+  });
+
   it("executes both hidden research compatibility aliases without advertising them", async () => {
     const project = JSON.parse((await call("research_project_create", {
       title: "Compatibility",
