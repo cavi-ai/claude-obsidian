@@ -20,6 +20,8 @@ export interface CliRuntime {
   listModels?(backend: CliBackend, executable: string): Promise<CliModel[]>;
   /** 0600 file in the OS temp dir; removed by removeFile. Never inside the vault. Persistent backends only. */
   writeSystemPromptFile(text: string): Promise<string>;
+  /** 0600 JSON file in the OS temp dir for MCP config so bearer tokens never sit on argv; removed by removeFile. */
+  writeMcpConfigFile?(json: string): Promise<string>;
   removeFile(path: string): Promise<void>;
   spawn(executable: string, argv: string[], cwd: string, env?: Record<string, string>): CliChild;
 }
@@ -155,6 +157,11 @@ export function createNodeCliRuntime(): CliRuntime {
     async writeSystemPromptFile(text) {
       const file = path.join(os.tmpdir(), `claude-companion-${crypto.randomUUID()}.md`);
       await fs.writeFile(file, text, { mode: 0o600 });
+      return file;
+    },
+    async writeMcpConfigFile(json) {
+      const file = path.join(os.tmpdir(), `claude-companion-mcp-${crypto.randomUUID()}.json`);
+      await fs.writeFile(file, json, { mode: 0o600 });
       return file;
     },
     async removeFile(file) {

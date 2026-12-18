@@ -1020,10 +1020,12 @@ export default class ClaudeCompanionPlugin extends Plugin {
     const project = await this.chatProjectFor(opts.conversationId);
     const systemPrompt = this.composeSystemPrompt({ agent: true, plan: opts.run === "plan", project });
     const promptFile = backend.processModel === "persistent" ? await runtime.writeSystemPromptFile(systemPrompt) : "";
+    let mcpConfigFile = "";
     let bridge: McpHttpServer | null = null;
     const release = async (): Promise<void> => {
       await bridge?.stop();
       if (promptFile) await runtime.removeFile(promptFile);
+      if (mcpConfigFile) await runtime.removeFile(mcpConfigFile);
     };
     try {
       const started = await this.createChatBridge({ deps: opts.deps, run: opts.run, backend });
@@ -1032,16 +1034,21 @@ export default class ClaudeCompanionPlugin extends Plugin {
       let session: CliSession;
       let sessionIdToPersist: string | undefined;
       if (backend.processModel === "persistent") {
+        mcpConfigFile = runtime.writeMcpConfigFile
+          ? await runtime.writeMcpConfigFile(mcpConfig)
+          : await runtime.writeSystemPromptFile(mcpConfig);
         const sessionId = opts.resumeSessionId ?? crypto.randomUUID();
-        const argv = backend.buildArgv({
+        const argvInput = {
           model: opts.model,
           systemPromptFile: promptFile,
           mcpConfigJson: mcpConfig,
+          mcpConfigFile,
           allowedTools,
           maxTurns: this.settings.agentMaxIterations,
           cwd,
           ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : { sessionId }),
-        });
+        };
+        const argv = backend.buildArgv(argvInput);
         session = new CliSession({ backend, spawn: () => runtime.spawn(executable, argv, cwd), ...(opts.transcript ? { transcript: opts.transcript } : {}) });
         sessionIdToPersist = sessionId;
       } else {
