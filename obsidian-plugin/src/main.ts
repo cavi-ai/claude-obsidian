@@ -1,6 +1,7 @@
 import { CompanionNotice as Notice } from "./notice";
 import { ConnectionController } from "./providers/connection";
 import { registerNativeResultImport } from "./native/controller";
+import { NativeCaptureProfile } from "./sources/nativeCaptureProfile";
 import { registerDeviceGpuCheck } from "./device/controller";
 import { DeviceChatClient } from "./device/client";
 import { DeviceProvider } from "./providers/device";
@@ -30,6 +31,7 @@ import {
 import { buildClippings, buildEnrichment, buildMemory, buildSemantic } from "./composition/knowledge";
 import { buildBuildController, buildMcpBridge, buildOptimize } from "./composition/runtime";
 import { buildSystemDeps } from "./composition/system";
+import { registerVaultListeners, registerWorkspaceTracking } from "./composition/vaultEvents";
 import { vaultToolOptions } from "./composition/vaultTools";
 import { RelatedView, RELATED_VIEW_TYPE } from "./view/RelatedView";
 import { ResearchView, ResearchWorkbenchRedirect, RESEARCH_DESK_VIEW_TYPE, RESEARCH_WORKBENCH_VIEW_TYPE } from "./view/ResearchView";
@@ -376,6 +378,15 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this._enrichment?.resetLifecycle();
     await this.loadSettings();
 
+    const nativeCapture = new NativeCaptureProfile(this.app.vault.adapter);
+    const publishCaptureProfile = () => {
+      void nativeCapture.publish(this.settings.sourceInboxFolder)
+        .catch((error: unknown) => console.warn("Companion: native capture destination could not be saved", error));
+    };
+    this.register(this.onSettingsChanged(publishCaptureProfile));
+    this.register(() => nativeCapture.dispose());
+    this.app.workspace.onLayoutReady(publishCaptureProfile);
+
     this.registerViews();
 
     this.registerArtifactBlocks();
@@ -495,81 +506,22 @@ export default class ClaudeCompanionPlugin extends Plugin {
    */
   private startAfterLayout(): void {
     const cliProbe = Platform.isMobile ? undefined : this.chatCliProvider().refresh().then(() => this.refreshViews());
-      void this.syncMcpServer();
-      this.research().syncPlanBuildActions();
-      void this.onboarding().runFirstRun(cliProbe).then(() => this.semantic().catchUpIndex());
-      // Schemas/inbox changed since the clipper templates were exported →
-      // the clipper is clipping against a stale schema. Offer once per session.
-      if (this.settings.sourceCaptureEnabled && this.clipperSetup().templatesStale()) {
-        new Notice("Source schemas changed since your Web Clipper templates were exported — re-export from Settings → Source capture.", 9000);
-      }
+    void this.syncMcpServer();
+    this.research().syncPlanBuildActions();
+    void this.onboarding().runFirstRun(cliProbe).then(() => this.semantic().catchUpIndex());
+    // Schemas/inbox changed since the clipper templates were exported →
+    // the clipper is clipping against a stale schema. Offer once per session.
+    if (this.settings.sourceCaptureEnabled && this.clipperSetup().templatesStale()) {
+      new Notice("Source schemas changed since your Web Clipper templates were exported — re-export from Settings → Source capture.", 9000);
+    }
 
-      // Keep the semantic index fresh as notes change (debounced; no-op when
-      // off). Registered AFTER layout-ready so Obsidian's initial vault scan
-      // doesn't fire create/modify for every note and stampede the indexer;
-      // catchUpIndex covers notes that changed while Obsidian was closed.
-      this.registerEvent(this.app.vault.on("modify", (f) => { if (f instanceof TFile && (f.extension === "md" || (f.extension === "pdf" && this.settings.semanticIndexPdfs))) this.semantic().queueReindex(f.path); }));
-      this.registerEvent(this.app.vault.on("create", (f) => { if (f instanceof TFile && (f.extension === "md" || (f.extension === "pdf" && this.settings.semanticIndexPdfs))) this.semantic().queueReindex(f.path); }));
-      this.registerEvent(this.app.vault.on("create", (f) => {
-        if (f instanceof TFile && (f.extension === "md" || f.extension === "csv") && this.settings.sourceCaptureEnabled && this.settings.sourceEnrichOnCreate) this.enrichment().queueEnrich(f);
-      }));
-      this.registerEvent(this.app.vault.on("create", (f) => {
-        if (f instanceof TFile && f.extension === "md") this.clipperSetup().queueVerification(f);
-      }));
-      this.registerEvent(this.app.vault.on("delete", (f) => { if (f instanceof TFile && (f.extension === "md" || f.extension === "pdf")) void this.semantic().indexer()?.removeNote(f.path); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { if (f instanceof TFile && (f.extension === "md" || f.extension === "pdf")) void this.semantic().renameNote(oldPath, f.path); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { void this.conversations().renameAttachments(oldPath, f.path).catch((error: unknown) => new Notice(`Couldn't save renamed chat attachments: ${error instanceof Error ? error.message : String(error)}`)); }));
-      this.registerEvent(this.app.vault.on("delete", (f) => { void this.conversations().invalidateCitations(f.path).catch((error: unknown) => new Notice(`Couldn't save deleted source references: ${error instanceof Error ? error.message : String(error)}`)); }));
-      this.registerEvent(this.app.vault.on("create", (f) => { if (f.path.endsWith(".md")) this.research().scheduleResearchRefresh(f.path); }));
-      this.registerEvent(this.app.vault.on("delete", (f) => { if (f.path.endsWith(".md")) this.research().scheduleResearchRefresh(f.path); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { if (f.path.endsWith(".md") || oldPath.endsWith(".md")) this.research().scheduleResearchRefresh(f.path, oldPath); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { if (f instanceof TFile && f.extension === "md") void this.publish().renameNote(oldPath, f.path); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { void this.build().renameDocuments(oldPath, f.path); }));
-
-      // Inbox ribbon badge: pending count, refreshed on vault + frontmatter
-      // changes (debounced — enrichment stamps source_enriched via frontmatter).
-      this.views().syncInboxBadge();
-      this.registerEvent(this.app.vault.on("create", () => this.views().scheduleInboxBadgeSync()));
-      this.registerEvent(this.app.vault.on("delete", () => this.views().scheduleInboxBadgeSync()));
-      this.registerEvent(this.app.vault.on("rename", () => this.views().scheduleInboxBadgeSync()));
-      this.registerEvent(this.app.metadataCache.on("changed", () => this.views().scheduleInboxBadgeSync()));
-
-      // Reload the ontology when schema notes under the ontology folder change
-      // (debounced; no-op while the feature is off).
-      const inOntology = (path: string): boolean => path.startsWith(`${normalizePath(this.settings.ontologyFolder)}/`);
-      this.registerEvent(this.app.vault.on("modify", (f) => { if (f instanceof TFile && f.extension === "md" && this.settings.ontologyEnabled && inOntology(f.path)) this.onboarding().scheduleOntologyReload(); }));
-      this.registerEvent(this.app.vault.on("create", (f) => { if (f instanceof TFile && f.extension === "md" && this.settings.ontologyEnabled && inOntology(f.path)) this.onboarding().scheduleOntologyReload(); }));
-      this.registerEvent(this.app.vault.on("delete", (f) => { if (f instanceof TFile && f.extension === "md" && this.settings.ontologyEnabled && inOntology(f.path)) this.onboarding().scheduleOntologyReload(); }));
-      this.registerEvent(this.app.vault.on("rename", (f, oldPath) => { if (f instanceof TFile && f.extension === "md" && this.settings.ontologyEnabled && (inOntology(f.path) || inOntology(oldPath))) this.onboarding().scheduleOntologyReload(); }));
-
-      this.orders().start();
+    registerVaultListeners(this, { build: () => this.build() });
+    this.orders().start();
   }
 
   /** Keeps the plan Build action and the last-seen note in step with the workspace. */
   private registerNoteTracking(): void {
-    // Show a "Build" action in the header of any `type: plan` note.
-    this.registerEvent(this.app.workspace.on("file-open", (file) => {
-      if (file?.extension === "md") this.lastMarkdownFile = file;
-      this.research().syncPlanBuildActions();
-    }));
-    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.research().syncPlanBuildActions()));
-    this.registerEvent(this.app.workspace.on("active-leaf-change", () => {
-      const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
-      if (file) this.lastMarkdownFile = file;
-    }));
-    // Active = last focused chat leaf: track it for activateView()'s reuse
-    // preference, and point the store's active conversation at it so a save
-    // from a background tab never steals the slot the user is looking at.
-    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
-      if (!(leaf?.view instanceof ChatView)) return;
-      this.views().lastFocusedChatLeaf = leaf;
-      const id = leaf.view.getState().conversationId;
-      if (typeof id === "string" && id !== this.convState.activeId) void this.conversations().setActive(id);
-    }));
-    this.registerEvent(this.app.metadataCache.on("changed", () => this.research().syncPlanBuildActions()));
-    this.registerEvent(this.app.metadataCache.on("changed", (file) => {
-      this.research().scheduleResearchRefresh(file.path);
-    }));
+    registerWorkspaceTracking(this, { activeConversationId: () => this.convState.activeId });
   }
 
   /** Right-click entries that mirror commands, on a selection and in the file explorer. */
