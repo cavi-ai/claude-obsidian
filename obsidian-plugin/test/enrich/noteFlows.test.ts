@@ -659,6 +659,32 @@ describe("NoteFlows modal disposal and folder-loop dispose guard", () => {
     expect(clip._content).toBe("Atlas is mentioned.");
   });
 
+  it("counts only completed Inbox link writes when disposed during a batch", async () => {
+    const { app, flows, settings } = rig();
+    settings.enrichAutoApply = true;
+    app.vault.seed("Notes/Atlas.md", "");
+    const first = app.vault.seed("Clippings/a.md", "Atlas is mentioned.");
+    const second = app.vault.seed("Clippings/b.md", "Atlas is mentioned again.");
+    const process = app.vault.process.bind(app.vault);
+    const writes = vi.spyOn(app.vault, "process").mockImplementationOnce(async (file, transform) => {
+      const content = await process(file, transform);
+      flows.dispose();
+      return content;
+    });
+
+    const result = await flows.reviewInboxLinkSuggestions([first, second]);
+
+    expect(result).toEqual({
+      appliedFiles: 1,
+      appliedHunks: 1,
+      conflicts: [],
+      failures: [{ path: second.path, message: "Apply failed: Inbox link application stopped." }],
+    });
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(first._content).toBe("[[Atlas]] is mentioned.");
+    expect(second._content).toBe("Atlas is mentioned again.");
+  });
+
   it("closes active EnrichOptionsModal in enrichFolderFlow on dispose", async () => {
     const { app, flows } = rig();
     const note = app.vault.seed("Notes/a.md", "Body.");

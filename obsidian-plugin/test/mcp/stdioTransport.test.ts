@@ -239,6 +239,29 @@ describe("createStdioMcpTransport", () => {
     await expect(pending).resolves.toEqual({ jsonrpc: "2.0", id: 9, result: "ok" });
   });
 
+  it("decodes adjacent responses when a chunk crosses the frame limit and splits a character", async () => {
+    const transport = await createStdioMcpTransport("node", []);
+    const responses = Promise.all([
+      transport.send({ jsonrpc: "2.0", id: 1, method: "first" }),
+      transport.send({ jsonrpc: "2.0", id: 2, method: "second" }),
+    ]);
+    const prefix = '{"jsonrpc":"2.0","id":1,"result":"';
+    const suffix = '"}';
+    const first = "a".repeat(5 * 1024 * 1024 - prefix.length - suffix.length);
+    const euro = Buffer.from("€");
+    emit(prefix + first);
+    child.stdout.emit("data", Buffer.concat([
+      Buffer.from(suffix + '\n{"jsonrpc":"2.0","id":2,"result":"'),
+      euro.subarray(0, 1),
+    ]));
+    child.stdout.emit("data", Buffer.concat([euro.subarray(1), Buffer.from('"}\n')]));
+
+    const [firstReply, secondReply] = await responses;
+    expect(firstReply?.result).toBe(first);
+    expect(secondReply?.result).toBe("€");
+    expect(child.killed).toBe(false);
+  });
+
   it("rejects notification send() when stdin.write fails", async () => {
     const transport = await createStdioMcpTransport("node", []);
     child.stdin.failWith = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });

@@ -20,8 +20,8 @@ export async function createStdioMcpTransport(command: string, args: string[]): 
   const { spawn } = (window as { require: (m: string) => typeof import("node:child_process") }).require("child_process");
   const child: ChildProcess = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
 
-  let buffer = "";
-  let bufferBytes = 0;
+  const frameParts: Buffer[] = [];
+  let frameBytes = 0;
   let stderrTail = "";
   let exited = false;
   let overflowed = false;
@@ -57,23 +57,30 @@ export async function createStdioMcpTransport(command: string, args: string[]): 
   });
   child.stdout.on("data", (chunk: Buffer) => {
     if (overflowed) return;
-    bufferBytes += chunk.length;
-    if (bufferBytes > MAX_STDOUT_BUFFER_BYTES) {
-      overflowed = true;
-      buffer = "";
-      bufferBytes = 0;
-      failAll(`MCP server stdout exceeded ${MAX_STDOUT_BUFFER_BYTES} byte buffer limit.`);
-      killChild();
-      return;
-    }
-    buffer += chunk.toString();
-    let drained = false;
-    for (;;) {
-      const nl = buffer.indexOf("\n");
-      if (nl === -1) break;
-      drained = true;
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset);
+      const end = newline === -1 ? chunk.length : newline;
+      const part = chunk.subarray(offset, end);
+      frameBytes += part.length;
+      if (frameBytes > MAX_STDOUT_BUFFER_BYTES) {
+        overflowed = true;
+        frameParts.length = 0;
+        frameBytes = 0;
+        failAll(`MCP server stdout exceeded ${MAX_STDOUT_BUFFER_BYTES} byte buffer limit.`);
+        killChild();
+        return;
+      }
+      if (newline === -1) {
+        frameParts.push(part);
+        return;
+      }
+      offset = newline + 1;
+      // Decode only complete frames, since a stream chunk can split a UTF-8 character.
+      const frame = frameParts.length > 0 ? Buffer.concat([...frameParts, part], frameBytes) : part;
+      frameParts.length = 0;
+      frameBytes = 0;
+      const line = frame.toString().trim();
       if (!line) continue;
       let message: JsonRpcResponse;
       try {
@@ -89,9 +96,6 @@ export async function createStdioMcpTransport(command: string, args: string[]): 
         window.clearTimeout(waiter.timer);
         waiter.resolve(message);
       }
-    }
-    if (drained) {
-      bufferBytes = buffer.length === 0 ? 0 : Buffer.byteLength(buffer, "utf8");
     }
   });
 
