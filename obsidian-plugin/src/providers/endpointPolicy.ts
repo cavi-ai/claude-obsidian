@@ -87,7 +87,14 @@ export function sanitizeEndpointForDisplay(endpoint: string): string {
   }
 }
 
-function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | null {
+function isLanIpv4(first: number, second: number): boolean {
+  return first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    (first === 169 && second === 254);
+}
+
+function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | "lan" | null {
   if (!hostname.includes(":")) return null;
   const split = hostname.split("::");
   if (split.length > 2) return null;
@@ -109,6 +116,7 @@ function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | nu
   const fourth = low & 0xff;
   if (first === 127) return "loopback";
   if (first === 0 && second === 0 && third === 0 && fourth === 0) return "wildcard-local";
+  if (mapped && isLanIpv4(first, second)) return "lan";
   return null;
 }
 
@@ -139,14 +147,7 @@ export function classifyEndpoint(url: string): EndpointClassification {
     const octets = ipv4.slice(1).map(Number);
     if (octets.some((part) => part > 255)) return "invalid";
     const [first = 0, second = 0] = octets;
-    if (
-      first === 10 ||
-      (first === 172 && second >= 16 && second <= 31) ||
-      (first === 192 && second === 168) ||
-      (first === 169 && second === 254)
-    ) {
-      return "lan";
-    }
+    if (isLanIpv4(first, second)) return "lan";
   }
   return "remote";
 }

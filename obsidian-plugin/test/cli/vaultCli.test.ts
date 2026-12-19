@@ -24,7 +24,11 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
-async function startMockMcpBridge(token: string, recorded: RecordedCall[]) {
+async function startMockMcpBridge(
+  token: string,
+  recorded: RecordedCall[],
+  options: { initializeResponse?: object; notificationStatus?: number } = {},
+) {
   let activeSession = "sess-1";
   let staleOnce = false;
   const server = http.createServer((req, res) => {
@@ -42,7 +46,7 @@ async function startMockMcpBridge(token: string, recorded: RecordedCall[]) {
 
       if (msg.method === "initialize") {
         res.writeHead(200, { "content-type": "application/json", "mcp-session-id": activeSession });
-        res.end(JSON.stringify({
+        res.end(JSON.stringify(options.initializeResponse ?? {
           jsonrpc: "2.0",
           id: msg.id,
           result: { protocolVersion: "2025-06-18", serverInfo: { name: "companion-mock", version: "1.0.0" }, capabilities: {} },
@@ -51,7 +55,7 @@ async function startMockMcpBridge(token: string, recorded: RecordedCall[]) {
       }
 
       if (msg.method === "notifications/initialized") {
-        res.writeHead(202);
+        res.writeHead(options.notificationStatus ?? 202);
         res.end();
         return;
       }
@@ -150,6 +154,27 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.code).toBe("MISSING_BRIDGE");
     expect(parsed.setup.join(" ")).toMatch(/Desktop integrations/i);
+  });
+
+  it.each([
+    { label: "a JSON-RPC initialize error", options: { initializeResponse: { jsonrpc: "2.0", id: "cv-init", error: { code: -32601 } } }, code: "BAD_RESPONSE", notified: false },
+    { label: "an unrelated JSON-RPC response", options: { initializeResponse: { jsonrpc: "2.0", id: "unrelated", result: {} } }, code: "BAD_RESPONSE", notified: false },
+    { label: "a rejected initialized notification", options: { notificationStatus: 404 }, code: "HTTP_ERROR", notified: true },
+  ])("reports not ready after $label", async ({ options, code, notified }) => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    const connPath = path.join(tmp, "bridge.json");
+    const recorded: RecordedCall[] = [];
+    const token = "test-bridge-token";
+    const bridge = await startMockMcpBridge(token, recorded, options);
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token }), "utf8");
+
+    const res = await runCli(script, ["status", "--connection", connPath, "--no-launch"], {});
+
+    expect(res.code).toBe(2);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, code });
+    expect(recorded.map(({ method }) => method)).toEqual(notified ? ["initialize", "notifications/initialized"] : ["initialize"]);
   });
 
   it("pings status, lists vaults without exposing bearer tokens, and forwards search/read/memory/research", async () => {

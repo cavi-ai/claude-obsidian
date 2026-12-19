@@ -6,4 +6,4 @@
 	url = https://github.com/kepano/obsidian-skills.git
 [submodule "claude-plugin"]
 	path = claude-plugin
-	url = https://martavis.aegean-bull.ts.net:3030/cavi-ai/obsidian-agent.git
+	url = https://github.com/cavi-ai/obsidian-agent.git

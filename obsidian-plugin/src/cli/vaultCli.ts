@@ -220,7 +220,6 @@ async function parseMessages(response) {
 
 function createClient(conn) {
   let session = null;
-  let serverInfo = null;
 
   async function post(message) {
     const headers = {
@@ -246,12 +245,13 @@ function createClient(conn) {
 
   async function init() {
     session = null;
+    const protocolVersion = "2025-06-18";
     const response = await post({
       jsonrpc: "2.0",
       id: "cv-init",
       method: "initialize",
       params: {
-        protocolVersion: "2025-06-18",
+        protocolVersion,
         capabilities: {},
         clientInfo: { name: "companion-vault-cli", version: "1.0.0" },
       },
@@ -262,9 +262,19 @@ function createClient(conn) {
     }
     const messages = await parseMessages(response);
     const answer = messages.find((m) => m && m.id === "cv-init");
-    serverInfo = answer?.result?.serverInfo ?? null;
+    const { protocolVersion: negotiatedVersion, capabilities, serverInfo } = answer?.result ?? {};
+    if (
+      answer?.jsonrpc !== "2.0" || answer.error !== undefined || negotiatedVersion !== protocolVersion ||
+      !capabilities || typeof capabilities !== "object" || Array.isArray(capabilities) ||
+      typeof serverInfo?.name !== "string" || typeof serverInfo.version !== "string"
+    ) {
+      throw new CliError("Bridge sent no valid MCP initialize result.", "BAD_RESPONSE", 2);
+    }
     const ack = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
     await ack.text();
+    if (ack.status !== 202) {
+      throw new CliError("Bridge initialized notification failed with HTTP " + ack.status + ".", "HTTP_ERROR", 2);
+    }
     return serverInfo;
   }
 
@@ -286,7 +296,7 @@ function createClient(conn) {
     return answer;
   }
 
-  return { init, rpc, getServerInfo: () => serverInfo };
+  return { init, rpc };
 }
 
 async function withBridge(connPath, opts, fn) {

@@ -53,6 +53,10 @@ describe("safePublicWebUrl", () => {
     expect(safePublicWebUrl(url)).toBeUndefined();
   });
 
+  it.each(["192.168.1.1", "169.254.1.1"])("rejects mapped non-public IPv4 address %s", (address) => {
+    expect(safePublicWebUrl(`http://[::ffff:${address}]/`)).toBeUndefined();
+  });
+
   it("allows public http(s) URLs including query strings and fragments", () => {
     expect(safePublicWebUrl("https://example.com/article")).toBe("https://example.com/article");
     expect(safePublicWebUrl("https://example.com/article?page=2#top")).toBe("https://example.com/article?page=2#top");

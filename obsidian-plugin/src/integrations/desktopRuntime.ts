@@ -547,7 +547,7 @@ export class DesktopRuntime {
 
   /**
    * Install the zero-dependency `companion-vault.mjs` CLI and global SKILL.md
-   * files. Never writes tokens or modifies any host MCP configuration.
+   * files, backing up skills with different contents before replacing them.
    */
   async installVaultSkill(hostIds?: readonly GlobalSkillHostId[]): Promise<VaultSkillInstallResult> {
     const env = this.options.env ?? {};
@@ -558,7 +558,11 @@ export class DesktopRuntime {
     const installedPaths: string[] = [];
     for (const id of targets) {
       const target = globalSkillPath(id, this.options.platform, this.options.homeDir);
-      await this.options.fs.atomicWrite(target, skillMd, 0o644);
+      const existing = await this.options.fs.read(target);
+      if (existing !== skillMd) {
+        if (existing !== null) await this.options.fs.backup(target);
+        await this.options.fs.atomicWrite(target, skillMd, 0o644);
+      }
       installedPaths.push(target);
     }
     return { cliPath, installedPaths };

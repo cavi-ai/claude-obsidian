@@ -204,6 +204,14 @@ describe("splitArgs", () => {
     ]);
     expect(splitArgs(`"" ''`)).toEqual(["", ""]);
   });
+
+  it("preserves Windows drive and network paths", () => {
+    expect(splitArgs(String.raw`C:\Tools\server.js "C:\Program Files\Server\data" \\share\tools\server.js`)).toEqual([
+      String.raw`C:\Tools\server.js`,
+      String.raw`C:\Program Files\Server\data`,
+      String.raw`\\share\tools\server.js`,
+    ]);
+  });
 });
 
 describe("ExternalMcpManager name routing", () => {

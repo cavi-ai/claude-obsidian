@@ -9,7 +9,7 @@ import { createHttpMcpTransport } from "./httpTransport";
 import type { McpToolDef } from "./protocol";
 import type { McpServerConfig } from "../types";
 
-/** Split a raw command-argument string preserving single/double quotes and backslash escapes outside single quotes. */
+/** Split quoted arguments, using backslashes as escapes only before quote or delimiter characters. */
 export function splitArgs(raw: string): string[] {
   const args: string[] = [];
   let current = "";
@@ -23,8 +23,21 @@ export function splitArgs(raw: string): string[] {
       else current += ch;
       continue;
     }
-    if (ch === "\\" && i + 1 < raw.length) {
-      current += raw[++i]!;
+    if (ch === "\\") {
+      let end = i + 1;
+      while (raw[end] === "\\") end++;
+      const next = raw[end];
+      if (next !== undefined && (next === '"' || (quote === null && (next === "'" || /\s/.test(next))))) {
+        const count = end - i;
+        current += "\\".repeat(Math.floor(count / 2));
+        if (count % 2 !== 0) {
+          current += next;
+          end++;
+        }
+      } else {
+        current += raw.slice(i, end);
+      }
+      i = end - 1;
       inToken = true;
       continue;
     }
