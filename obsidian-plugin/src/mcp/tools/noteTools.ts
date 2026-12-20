@@ -116,13 +116,13 @@ export class NoteTools {
     return [
       read({
         name: "note_read",
-        description: "Read the Markdown content of a note by its vault path (e.g. 'Folder/Note.md'). Supports optional offset and maxChars slicing.",
+        description: "Read Markdown at a vault-relative note path, with optional character slicing.",
         inputSchema: {
           type: "object",
           properties: {
-            path: { type: "string", description: "Vault-relative path to the note." },
-            offset: { type: "number", description: "Optional character offset to start reading from (default 0)." },
-            maxChars: { type: "number", description: "Optional positive max characters to return." },
+            path: { type: "string", description: "Vault note path." },
+            offset: { type: "number", description: "Starting character (default 0)." },
+            maxChars: { type: "number", description: "Positive character limit." },
           },
           required: ["path"],
         },
