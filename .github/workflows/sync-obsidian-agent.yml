@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: false
-          token: ${{ secrets.SUBMODULE_SYNC_TOKEN || github.token }}
+          token: ${{ secrets.CONSUMER_DISPATCH_TOKEN || github.token }}
 
       - name: Update claude-plugin submodule
         id: sub
@@ -83,7 +83,7 @@ jobs:
       - name: Open or update sync pull request
         if: steps.sub.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SUBMODULE_SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN || github.token }}
           OLD_SHA: ${{ steps.sub.outputs.old_sha }}
           NEW_SHA: ${{ steps.sub.outputs.new_sha }}
           SHORT_OLD: ${{ steps.sub.outputs.short_old }}
