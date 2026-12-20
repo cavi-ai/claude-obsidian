@@ -1,0 +1,112 @@
+name: Sync obsidian-agent submodule
+
+on:
+  repository_dispatch:
+    types: [obsidian-agent-updated]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-obsidian-agent
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: false
+          token: ${{ secrets.SUBMODULE_SYNC_TOKEN || github.token }}
+
+      - name: Update claude-plugin submodule
+        id: sub
+        run: |
+          set -euo pipefail
+          git submodule update --init claude-plugin
+          OLD_SHA="$(git -C claude-plugin rev-parse HEAD)"
+          git -C claude-plugin fetch origin main
+          git -C claude-plugin checkout --detach FETCH_HEAD
+          NEW_SHA="$(git -C claude-plugin rev-parse HEAD)"
+          if [ "$OLD_SHA" = "$NEW_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "claude-plugin is already at $NEW_SHA"
+            exit 0
+          fi
+          {
+            echo "changed=true"
+            echo "old_sha=$OLD_SHA"
+            echo "new_sha=$NEW_SHA"
+            echo "short_old=${OLD_SHA:0:7}"
+            echo "short_new=${NEW_SHA:0:7}"
+            DELIM="OA_LOG_$(date +%s)_$$"
+            echo "log<<${DELIM}"
+            git -C claude-plugin log --oneline "${OLD_SHA}..${NEW_SHA}"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install pnpm
+        if: steps.sub.outputs.changed == 'true'
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 10.32.1
+
+      - name: Use Node 22
+        if: steps.sub.outputs.changed == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22.x"
+          cache: pnpm
+          cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
+
+      - name: Install dependencies
+        if: steps.sub.outputs.changed == 'true'
+        working-directory: obsidian-plugin
+        run: pnpm install --frozen-lockfile
+
+      - name: Rebuild and verify skill registry
+        if: steps.sub.outputs.changed == 'true'
+        working-directory: obsidian-plugin
+        run: |
+          set -euo pipefail
+          pnpm run skills:build
+          pnpm run skills:verify
+          pnpm exec vitest run test/registryDrift.test.ts test/skillRegistry.test.ts test/skillRegistryBundle.test.ts
+
+      - name: Open or update sync pull request
+        if: steps.sub.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SUBMODULE_SYNC_TOKEN || github.token }}
+          OLD_SHA: ${{ steps.sub.outputs.old_sha }}
+          NEW_SHA: ${{ steps.sub.outputs.new_sha }}
+          SHORT_OLD: ${{ steps.sub.outputs.short_old }}
+          SHORT_NEW: ${{ steps.sub.outputs.short_new }}
+          SUB_LOG: ${{ steps.sub.outputs.log }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/sync-obsidian-agent"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add claude-plugin
+          if ! git diff --quiet -- obsidian-plugin/src/workflows/skillRegistry.generated.ts; then
+            git add obsidian-plugin/src/workflows/skillRegistry.generated.ts
+          fi
+          git commit -m "chore: bump claude-plugin to ${SHORT_NEW}"
+          git push origin "HEAD:refs/heads/${BRANCH}" --force-with-lease
+
+          TITLE="chore: bump claude-plugin to ${SHORT_NEW}"
+          BODY=$(printf "Updates the \`claude-plugin\` (\`obsidian-agent\`) submodule pin from \`%s\` to \`%s\` and refreshes the generated skill registry if changed.\n\n### Commits\n\n\`\`\`\n%s\n\`\`\`\n\n### Verification\n\n- \`pnpm run skills:build\`\n- \`pnpm run skills:verify\`\n- \`pnpm exec vitest run test/registryDrift.test.ts test/skillRegistry.test.ts test/skillRegistryBundle.test.ts\`\n" "$SHORT_OLD" "$SHORT_NEW" "$SUB_LOG")
+          EXISTING="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
+          fi
