@@ -1,6 +1,7 @@
 // Wires the feature objects: utility routing, clipper, onboarding, note flows, views, shell, research, desktop integrations, orders, publishing and living views.
 
 import { htmlToMarkdown, Platform, requestUrl } from "obsidian";
+import { CliChatFeature, type CliChatFeatureDeps } from "../cli/chatFeature";
 import { NoteFlows } from "../enrich/noteFlows";
 import { DesktopFeature, type DesktopFeatureDeps } from "../integrations/desktopFeature";
 import { LivingSources } from "../living/feature";
@@ -239,5 +240,41 @@ export function buildLivingSources(host: LivingSourcesHost): LivingSources {
     ...(typeof DOMParser === "undefined" ? {} : {
       transcript: (url: string) => fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
     }),
+  });
+}
+
+export type CliChatHost = Pick<
+  ClaudeCompanionPlugin,
+  | "agentTools"
+  | "app"
+  | "chatProjectFor"
+  | "composeSystemPrompt"
+  | "manifest"
+  | "memoryNotePath"
+  | "promptTemplates"
+  | "router"
+  | "setConversationCliSession"
+  | "settings"
+  | "vaultBasePath"
+>;
+
+export interface CliChatWiring {
+  runtimeOverride: CliChatFeatureDeps["runtimeOverride"];
+}
+
+export function buildCliChat(host: CliChatHost, wiring: CliChatWiring): CliChatFeature {
+  return new CliChatFeature({
+    app: host.app,
+    settings: () => host.settings,
+    manifestVersion: () => host.manifest.version,
+    router: () => host.router(),
+    agentTools: () => host.agentTools(),
+    vaultBasePath: () => host.vaultBasePath(),
+    memoryNotePath: () => host.memoryNotePath(),
+    promptTemplates: () => host.promptTemplates(),
+    chatProjectFor: (id) => host.chatProjectFor(id),
+    composeSystemPrompt: (opts) => host.composeSystemPrompt(opts),
+    setConversationCliSession: (id, sessionId) => host.setConversationCliSession(id, sessionId),
+    runtimeOverride: wiring.runtimeOverride,
   });
 }

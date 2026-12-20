@@ -28,7 +28,7 @@ function plugin(rt: ReturnType<typeof runtime>): ClaudeCompanionPlugin {
     _router: null,
     persist: async () => undefined,
     mcpSyncChain: Promise.resolve(),
-    cliRuntime: () => rt,
+    _cliRuntime: rt,
     composeSystemPrompt: () => "sys",
     agentTools: () => ({ definitions: () => [], call: async () => "" }),
   }, app);
@@ -225,5 +225,57 @@ describe("plugin Claude CLI lifecycle", () => {
     await p.onboarding().runFirstRun(p.router().claudeCli.refresh());
     expect(p.router().claudeCli.hasCredentials()).toBe(true);
     expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("invalidates a conversation's pooled session and forwards interrupts without affecting others", async () => {
+    vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(McpHttpServer.prototype, "address").mockReturnValue({ port: 4321 });
+    const stop = vi.spyOn(McpHttpServer.prototype, "stop").mockResolvedValue(undefined);
+    const close = vi.spyOn(CliSession.prototype, "close").mockResolvedValue(undefined);
+    const interrupt = vi.spyOn(CliSession.prototype, "interrupt").mockImplementation(() => undefined);
+    const rt = runtime();
+    const p = plugin(rt);
+    await p.router().claudeCli.refresh();
+    const deps = { confirmWrite: async () => true, proposeEdit: async () => "" };
+
+    const a1 = await p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" });
+    const c2 = await p.cliTurnRunner({ conversationId: "c2", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" });
+
+    p.interruptCliTurn("c1");
+    expect(interrupt).toHaveBeenCalledOnce();
+
+    p.invalidateCliSession("c1");
+    const a2 = await p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" });
+    const c2Again = await p.cliTurnRunner({ conversationId: "c2", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" });
+
+    expect(a2).not.toBe(a1);
+    expect(c2Again).toBe(c2);
+    expect(close).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("routes agy-cli as a per-turn backend without starting a bridge or writing temp files", async () => {
+    const start = vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
+    const rt = runtime();
+    const writePrompt = vi.spyOn(rt, "writeSystemPromptFile");
+    const p = plugin(rt);
+    p.settings.chatBackend = "agy-cli";
+    await p.router().agyCli.refresh();
+    const deps = { confirmWrite: async () => true, proposeEdit: async () => "" };
+
+    const runner = await p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "gemini-2.5-pro", deps, transcript: "" });
+    expect(runner).toBeInstanceOf(CliSession);
+    expect(start).not.toHaveBeenCalled();
+    expect(writePrompt).not.toHaveBeenCalled();
+    expect(rt.writeMcpConfigFile).not.toHaveBeenCalled();
+  });
+
+  it("uses runtimeOverride set directly via plugin._cliRuntime", () => {
+    const rt = runtime();
+    const p = plugin(rt);
+    expect(p.cliRuntime()).toBe(rt);
+    const replacement = runtime();
+    (p as unknown as { _cliRuntime: typeof rt | null })._cliRuntime = replacement;
+    expect(p.cliRuntime()).toBe(replacement);
   });
 });
