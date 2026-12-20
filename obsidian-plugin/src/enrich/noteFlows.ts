@@ -173,7 +173,7 @@ export class NoteFlows {
         return file instanceof TFile ? file : null;
       },
       process: async (file, transform) => {
-        if (this.disposed) return;
+        if (this.disposed) throw new DOMException("Inbox link application stopped.", "AbortError");
         await this.app.vault.process(file, transform);
       },
       select: async (plans) => {

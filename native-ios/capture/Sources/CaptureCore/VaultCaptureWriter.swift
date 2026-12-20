@@ -21,12 +21,14 @@ public enum VaultCaptureWriter {
         let temporary = folder.appendingPathComponent(".companion-capture-\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: temporary) }
         try data.write(to: temporary, options: .atomic)
+        // Verify the file before publishing it. The rename moves these same bytes
+        // into place without leaving a fallible read after the commit.
+        guard try Data(contentsOf: temporary) == data else { throw CaptureError.writeFailed("The saved file did not match the captured post.") }
         for suffix in 1...10_000 {
             let name = suffix == 1 ? title : "\(title) \(suffix)"
             let target = folder.appendingPathComponent(name + ".md")
             // Exclusive atomic publication: an existing user note is never replaced.
             if renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0 {
-                guard try Data(contentsOf: target) == data else { throw CaptureError.writeFailed("The saved file did not match the captured post.") }
                 return target
             }
             if errno != EEXIST { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
