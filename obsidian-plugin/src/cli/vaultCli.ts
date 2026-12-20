@@ -2,28 +2,13 @@
 // MCP bridge. Pure module: exports the per-platform script path and the
 // dependency-free Node ESM source written to disk.
 
+import { COMPANION_APP_DIR, companionDataDir } from "../integrations/bridgePaths";
 import type { DesktopPlatform } from "../integrations/desktop";
 
-const CONNECTION_FOLDER = "Companion for Claude";
+export { companionDataDir };
+
 const CONNECTION_FILE = "bridge.json";
 export const VAULT_CLI_SCRIPT_NAME = "companion-vault.mjs";
-
-/** Per-user Companion application data directory (includes Linux XDG support). */
-export function companionDataDir(
-  platform: DesktopPlatform,
-  homeDir: string,
-  env: Record<string, string | undefined> = {},
-): string {
-  if (platform === "win32") {
-    const appData = env.APPDATA?.replace(/[\\/]+$/, "") || `${homeDir}\\AppData\\Roaming`;
-    return `${appData}\\${CONNECTION_FOLDER}`;
-  }
-  if (platform === "linux") {
-    const configHome = env.XDG_CONFIG_HOME?.replace(/\/+$/, "") || `${homeDir.replace(/\/+$/, "")}/.config`;
-    return `${configHome}/${CONNECTION_FOLDER}`;
-  }
-  return `${homeDir.replace(/\/+$/, "")}/Library/Application Support/${CONNECTION_FOLDER}`;
-}
 
 /** Where Companion installs the standalone `companion-vault.mjs` CLI script. */
 export function vaultCliScriptPath(
@@ -46,7 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const FOLDER = "${CONNECTION_FOLDER}";
+const FOLDER = "${COMPANION_APP_DIR}";
 const CONNECTION_FILE = "${CONNECTION_FILE}";
 const LAUNCH_WAIT_MS = 30000;
 const RETRY_MS = 500;
@@ -70,7 +55,7 @@ function dataDir() {
     return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), FOLDER);
   }
   if (process.platform === "linux") {
-    return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), FOLDER);
+    return path.join((process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) || path.join(os.homedir(), ".config"), FOLDER);
   }
   return path.join(os.homedir(), "Library", "Application Support", FOLDER);
 }

@@ -7,6 +7,8 @@ vi.mock("obsidian", async (importOriginal) => {
 });
 
 import { ExternalMcpManager, splitArgs } from "../../src/mcp/externalManager";
+import ClaudeCompanionPlugin from "../../src/main";
+import { externalMcpSecretId } from "../../src/settingsItems/mcpClient";
 import type { McpTransport } from "../../src/mcp/client";
 import type { McpServerConfig } from "../../src/types";
 
@@ -283,6 +285,51 @@ describe("ExternalMcpManager name routing", () => {
     for (const h of seenHeaders) {
       expect(h.Authorization).toBe("Bearer secret-tok");
     }
+  });
+
+  it("wires plugin.externalMcp() to resolve SecretStorage bearer tokens into authorization headers", async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    requestUrlMock.mockImplementation(async (req: { body: string; headers?: Record<string, string> }) => {
+      seenHeaders.push(req.headers ?? {});
+      const message = JSON.parse(req.body) as { id?: number; method: string };
+      if (message.method === "notifications/initialized") return { status: 202, headers: {}, text: "" };
+      const result = message.method === "initialize"
+        ? { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "fake", version: "1" } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "search", description: "Search", inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: "ok" }], isError: false };
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        text: JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result }),
+      };
+    });
+
+    const authSecretId = externalMcpSecretId({ name: "Authed Server" });
+    const openCfg = namedConfig("Open Server", "https://open.test/mcp");
+    const authedCfg: McpServerConfig = {
+      ...namedConfig("Authed Server", "https://authed.test/mcp"),
+      authSecretId,
+    };
+    const secretMap = new Map<string, string>([[authSecretId, "  tok-from-keychain  "]]);
+    const fakePlugin = {
+      _externalMcp: null as ExternalMcpManager | null,
+      manifest: { version: "1.2.3" },
+      settings: { mcpClientServers: [authedCfg, openCfg] },
+      secrets: () => ({
+        available: () => true,
+        get: (id: string) => secretMap.get(id) ?? null,
+        set: (id: string, value: string) => { secretMap.set(id, value); return true; },
+      }),
+    };
+
+    const manager = ClaudeCompanionPlugin.prototype.externalMcp.call(fakePlugin);
+    await manager.servers();
+    await expect(manager.call("mcp__Authed-Server__search", {})).resolves.toBe("ok");
+    await expect(manager.call("mcp__Open-Server__search", {})).resolves.toBe("ok");
+
+    expect(seenHeaders.some((h) => h.authorization === "Bearer tok-from-keychain")).toBe(true);
+    expect(seenHeaders.some((h) => !("authorization" in h))).toBe(true);
   });
 
   it("times out a tool call whose server never replies, instead of hanging the turn", async () => {

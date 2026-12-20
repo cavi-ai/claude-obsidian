@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { COMPANION_VAULT_CLI_SOURCE, companionDataDir, vaultCliScriptPath } from "../../src/cli/vaultCli";
+import { COMPANION_APP_DIR, companionDataDir as sharedCompanionDataDir } from "../../src/integrations/bridgePaths";
 import { GLOBAL_SKILL_HOSTS, buildCompanionVaultSkillMd } from "../../src/integrations/skillTemplate";
 
 const execFileAsync = promisify(execFile);
@@ -138,6 +139,44 @@ describe("vaultCliScriptPath", () => {
     expect(vaultCliScriptPath("win32", "C:\\Users\\dev", { APPDATA: "C:\\Users\\dev\\AppData\\Roaming" })).toBe("C:\\Users\\dev\\AppData\\Roaming\\Companion for Claude\\bin\\companion-vault.mjs");
     expect(vaultCliScriptPath("linux", "/home/dev", { XDG_CONFIG_HOME: "/home/dev/.xdg" })).toBe("/home/dev/.xdg/Companion for Claude/bin/companion-vault.mjs");
     expect(vaultCliScriptPath("linux", "/home/dev", {})).toBe("/home/dev/.config/Companion for Claude/bin/companion-vault.mjs");
+  });
+
+  it("matches shared bridgePaths companionDataDir across darwin, win32, and linux XDG variants", () => {
+    expect(COMPANION_APP_DIR).toBe("Companion for Claude");
+    const cases: Array<{ platform: "darwin" | "win32" | "linux"; home: string; env: Record<string, string | undefined>; expectedDir: string; sep: string }> = [
+      { platform: "darwin", home: "/Users/dev/", env: {}, expectedDir: "/Users/dev/Library/Application Support/Companion for Claude", sep: "/" },
+      { platform: "win32", home: "C:\\Users\\dev", env: { APPDATA: "C:\\Users\\dev\\AppData\\Roaming\\" }, expectedDir: "C:\\Users\\dev\\AppData\\Roaming\\Companion for Claude", sep: "\\" },
+      { platform: "win32", home: "C:\\Users\\dev", env: {}, expectedDir: "C:\\Users\\dev\\AppData\\Roaming\\Companion for Claude", sep: "\\" },
+      { platform: "linux", home: "/home/dev/", env: {}, expectedDir: "/home/dev/.config/Companion for Claude", sep: "/" },
+      { platform: "linux", home: "/home/dev", env: { XDG_CONFIG_HOME: "/xdg/config/" }, expectedDir: "/xdg/config/Companion for Claude", sep: "/" },
+      { platform: "linux", home: "/home/dev", env: { XDG_CONFIG_HOME: "   " }, expectedDir: "/home/dev/.config/Companion for Claude", sep: "/" },
+    ];
+    for (const c of cases) {
+      expect(companionDataDir(c.platform, c.home, c.env)).toBe(c.expectedDir);
+      expect(sharedCompanionDataDir(c.platform, c.home, c.env)).toBe(c.expectedDir);
+      expect(vaultCliScriptPath(c.platform, c.home, c.env)).toBe(`${c.expectedDir}${c.sep}bin${c.sep}companion-vault.mjs`);
+    }
+  });
+});
+
+describe("COMPANION_VAULT_CLI_SOURCE linux XDG blank fallback", () => {
+  it("falls back to ~/.config when XDG_CONFIG_HOME is blank whitespace", async () => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    const bootstrap = `Object.defineProperty(process, "platform", { value: "linux" }); await import(${JSON.stringify(script)});`;
+    try {
+      await execFileAsync(process.execPath, ["--input-type=module", "-e", bootstrap, "status", "--no-launch"], {
+        env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: "   " },
+        timeout: 10_000,
+      });
+      throw new Error("expected exit code 2");
+    } catch (err) {
+      const e = err as { code?: number; stdout?: string };
+      expect(e.code).toBe(2);
+      const parsed = JSON.parse(e.stdout ?? "{}") as { connectionPath?: string };
+      expect(parsed.connectionPath).toBe(path.join(tmp, ".config", COMPANION_APP_DIR, "bridge.json"));
+    }
   });
 });
 
