@@ -2,6 +2,8 @@
 
 import { Setting, type SettingGroupItem } from "obsidian";
 import type ClaudeCompanionPlugin from "../main";
+import { safeWebUrl } from "../net/urlPolicy";
+import { readMcpToken, setMcpToken } from "../secrets/externalMcp";
 import { addMcpServer, editMcpServer, removeMcpServer } from "./actions";
 import type { McpServerConfig } from "../types";
 
@@ -11,28 +13,6 @@ export interface McpClientItemsContext {
   };
   /** Re-render the settings page. */
   update(): void;
-}
-
-/** FNV-1a over UTF-16 code units as 8 lowercase hex digits. */
-function secretNameHash(value: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
-}
-
-/** SecretStorage id (lowercase alphanumeric with dashes) for an external MCP server's bearer token. */
-export function externalMcpSecretId(server: Pick<McpServerConfig, "name">): string {
-  const raw = server.name.trim();
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32)
-    .replace(/-+$/, "") || "server";
-  return `claude-companion-ext-mcp-${slug}-${secretNameHash(raw || "server")}`;
 }
 
 export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
@@ -46,6 +26,12 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
       aliases: ["mcp", "external tools"],
       render: (setting) => {
         const box = setting.settingEl.createDiv({ cls: "cc-mcp-server" });
+        const store = plugin.secrets?.();
+        const changeToken = (value: string) => {
+          if (setMcpToken(store, server, s.mcpClientServers, value)) {
+            plugin.externalMcp().invalidate(server.name);
+          }
+        };
         setting
           .addToggle((t) =>
             t.setValue(server.enabled).onChange(async (v) => {
@@ -56,10 +42,7 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
           )
           .addButton((b) =>
             b.setButtonText("Remove").onClick(async () => {
-              const store = plugin.secrets?.();
-              if (server.authSecretId && store?.available()) {
-                store.set(server.authSecretId, "");
-              }
+              changeToken("");
               removeMcpServer(s, index);
               await plugin.saveSettings();
               ctx.update();
@@ -77,6 +60,7 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
           dd.addOption("http", "HTTP (streamable)");
           dd.addOption("stdio", "stdio command (desktop)");
           dd.setValue(server.transport).onChange(async (v) => {
+            if (v !== server.transport) changeToken("");
             editMcpServer(server, { field: "transport", value: v as McpServerConfig["transport"] });
             await plugin.saveSettings();
             ctx.update();
@@ -84,43 +68,37 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
         });
 
         if (server.transport === "http") {
+          let resetTokenInput: (() => void) | undefined;
           new Setting(box).setName("Server URL").addText((text) => {
             text.inputEl.addClass("cc-input-width-320");
             text.setPlaceholder("https://example.test/mcp").setValue(server.url).onChange(async (v) => {
+              if (v.trim() === server.url) return;
+              changeToken("");
               editMcpServer(server, { field: "url", value: v });
+              resetTokenInput?.();
               await plugin.saveSettings();
             });
           });
-          const store = plugin.secrets?.();
           if (store?.available()) {
-            const hasSaved = Boolean(server.authSecretId && store.get(server.authSecretId));
-            new Setting(box)
-              .setName("Bearer token")
-              .setDesc(
-                hasSaved
+            const field = new Setting(box).setName("Bearer token");
+            field.addText((text) => {
+              text.inputEl.type = "password";
+              text.inputEl.addClass("cc-input-width-320");
+              resetTokenInput = () => {
+                const saved = Boolean(readMcpToken(store, server));
+                field.setDesc(saved
                   ? "Saved in OS keychain. Enter a new value to replace, or clear to remove."
-                  : "Optional bearer token sent as Authorization: Bearer. Stored in OS keychain.",
-              )
-              .addText((text) => {
-                text.inputEl.type = "password";
-                text.inputEl.addClass("cc-input-width-320");
-                text
-                  .setPlaceholder(hasSaved ? "Saved in OS keychain (enter to replace)" : "Stored in OS keychain (optional)")
-                  .setValue("")
-                  .onChange(async (v) => {
-                    const trimmed = v.trim();
-                    if (trimmed) {
-                      const id = server.authSecretId || externalMcpSecretId(server);
-                      if (store.set(id, trimmed)) {
-                        server.authSecretId = id;
-                      }
-                    } else if (server.authSecretId) {
-                      store.set(server.authSecretId, "");
-                      delete server.authSecretId;
-                    }
-                    await plugin.saveSettings();
-                  });
+                  : "Optional bearer token sent as Authorization: Bearer. Stored in OS keychain.");
+                text.setDisabled(!safeWebUrl(server.url))
+                  .setPlaceholder(saved ? "Saved in OS keychain (enter to replace)" : "Stored in OS keychain (optional)")
+                  .setValue("");
+              };
+              resetTokenInput();
+              text.onChange(async (v) => {
+                changeToken(v);
+                await plugin.saveSettings();
               });
+            });
           }
         } else {
           new Setting(box).setName("Command").addText((text) => {

@@ -69,6 +69,7 @@ import { ARTIFACT_HEIGHT, renderArtifactInline, ArtifactModal, openArtifactExter
 import { VaultTools } from "./mcp/vaultTools";
 import { MEMORY_NOTE_BASENAME } from "./memory/consolidate";
 import { ExternalMcpManager } from "./mcp/externalManager";
+import { readMcpToken } from "./secrets/externalMcp";
 import { externalAnthropicTools } from "./mcp/external";
 import type { AnthropicToolDef } from "./providers/types";
 import type { ToolRunKind } from "./agent/toolAccess";
@@ -711,8 +712,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
         this.manifest.version,
         {
           resolveHeaders: (config): Record<string, string> => {
-            if (!config.authSecretId) return {};
-            const token = this.secrets().get(config.authSecretId)?.trim();
+            const token = readMcpToken(this.secrets(), config);
             return token ? { authorization: `Bearer ${token}` } : {};
           },
         },

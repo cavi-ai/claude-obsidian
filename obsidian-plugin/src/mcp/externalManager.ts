@@ -119,6 +119,17 @@ export class ExternalMcpManager {
     return this.errors.get(name);
   }
 
+  /** A keychain update can change authorization without changing the config. */
+  invalidate(name: string): void {
+    const key = name.trim();
+    this.bumpServer(key);
+    this.inFlight.delete(key);
+    this.errors.delete(key);
+    const cached = this.connected.get(key);
+    this.connected.delete(key);
+    if (cached) void cached.session.close().catch(() => {});
+  }
+
   private async connect(config: McpServerConfig): Promise<Connected> {
     let transport: McpTransport;
     if (config.transport === "http") {

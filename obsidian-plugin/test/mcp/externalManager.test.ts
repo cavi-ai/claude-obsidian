@@ -8,7 +8,7 @@ vi.mock("obsidian", async (importOriginal) => {
 
 import { ExternalMcpManager, splitArgs } from "../../src/mcp/externalManager";
 import ClaudeCompanionPlugin from "../../src/main";
-import { externalMcpSecretId } from "../../src/settingsItems/mcpClient";
+import { setMcpToken } from "../../src/secrets/externalMcp";
 import type { McpTransport } from "../../src/mcp/client";
 import type { McpServerConfig } from "../../src/types";
 
@@ -73,6 +73,23 @@ describe("ExternalMcpManager lifecycle", () => {
 
     expect(conn.session.close).toHaveBeenCalledOnce();
     await expect(manager.call("mcp__docs__search", {})).rejects.toThrow(/not connected/i);
+  });
+
+  it("does not reuse discovery that started before a token rotation", async () => {
+    const server = config("https://one.test/mcp");
+    const manager = new ExternalMcpManager(() => [server]);
+    const pending = deferred<ReturnType<typeof connection>>();
+    const stale = connection("stale");
+    replaceConnect(manager, async () => connection("fresh")).mockReturnValueOnce(pending.promise);
+
+    const discovery = manager.servers();
+    manager.invalidate(server.name);
+    const next = manager.servers();
+    pending.resolve(stale);
+    await Promise.all([discovery, next]);
+
+    expect(stale.session.close).toHaveBeenCalledOnce();
+    await expect(manager.call("mcp__docs__search", {})).resolves.toBe("fresh");
   });
 
   it("does not let an old connection overwrite a replacement configuration", async () => {
@@ -305,13 +322,9 @@ describe("ExternalMcpManager name routing", () => {
       };
     });
 
-    const authSecretId = externalMcpSecretId({ name: "Authed Server" });
     const openCfg = namedConfig("Open Server", "https://open.test/mcp");
-    const authedCfg: McpServerConfig = {
-      ...namedConfig("Authed Server", "https://authed.test/mcp"),
-      authSecretId,
-    };
-    const secretMap = new Map<string, string>([[authSecretId, "  tok-from-keychain  "]]);
+    const authedCfg = namedConfig("Authed Server", "https://authed.test/mcp");
+    const secretMap = new Map<string, string>();
     const fakePlugin = {
       _externalMcp: null as ExternalMcpManager | null,
       manifest: { version: "1.2.3" },
@@ -323,6 +336,8 @@ describe("ExternalMcpManager name routing", () => {
       }),
     };
 
+    const servers = fakePlugin.settings.mcpClientServers;
+    setMcpToken(fakePlugin.secrets(), authedCfg, servers, "  tok-from-keychain  ");
     const manager = ClaudeCompanionPlugin.prototype.externalMcp.call(fakePlugin);
     await manager.servers();
     await expect(manager.call("mcp__Authed-Server__search", {})).resolves.toBe("ok");
@@ -330,6 +345,23 @@ describe("ExternalMcpManager name routing", () => {
 
     expect(seenHeaders.some((h) => h.authorization === "Bearer tok-from-keychain")).toBe(true);
     expect(seenHeaders.some((h) => !("authorization" in h))).toBe(true);
+
+    seenHeaders.length = 0;
+    setMcpToken(fakePlugin.secrets(), authedCfg, servers, "rotated");
+    manager.invalidate(authedCfg.name);
+    await manager.servers();
+    await manager.call("mcp__Authed-Server__search", {});
+    expect(seenHeaders.length).toBeGreaterThan(1);
+    for (const h of seenHeaders) expect(h.authorization).toBe("Bearer rotated");
+
+    seenHeaders.length = 0;
+    authedCfg.url = "https://other.test/mcp";
+    openCfg.authSecretId = "claude-companion-api-key";
+    secretMap.set(openCfg.authSecretId, "unrelated");
+    await manager.close();
+    await manager.servers();
+    expect(seenHeaders.length).toBeGreaterThan(0);
+    for (const h of seenHeaders) expect(h).not.toHaveProperty("authorization");
   });
 
   it("times out a tool call whose server never replies, instead of hanging the turn", async () => {
