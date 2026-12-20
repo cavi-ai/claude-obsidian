@@ -3,6 +3,7 @@
 // app origin's CORS rules. IO injected.
 
 import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
+import { safePublicWebUrl } from "../discovery/safeUrl";
 import type { WebCaptureIo } from "../research/webCapture";
 
 /** A fetch that sends through `request`; an aborted signal rejects even while the request is in flight. */
@@ -30,14 +31,22 @@ export function requestUrlCaptureIo(
   request: (param: RequestUrlParam) => Promise<RequestUrlResponse>,
   toMarkdown: (html: string) => string,
 ): Required<WebCaptureIo> {
+  const baseFetch = requestUrlFetch(request);
   return {
     fetchHtml: async (url) => {
-      const response = await request({ url, method: "GET", throw: false });
+      const safe = safePublicWebUrl(url);
+      if (!safe) throw new Error(`Refused non-public web URL: ${url}`);
+      const response = await request({ url: safe, method: "GET", throw: false });
       if (response.status >= 400) throw new Error(`Fetch failed with status ${response.status}`);
       return response.text;
     },
     parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
     toMarkdown,
-    fetch: requestUrlFetch(request),
+    fetch: async (input, init) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const safe = safePublicWebUrl(target);
+      if (!safe) throw new Error(`Refused non-public web URL: ${target}`);
+      return baseFetch(input, init);
+    },
   };
 }

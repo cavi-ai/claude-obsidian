@@ -276,6 +276,11 @@ export class McpHttpServer {
         if (r.response) responses.push(r.response);
         if (r.session) session = r.session;
       }
+      if (responses.length === 0) {
+        res.writeHead(202); // notifications only, no body
+        res.end();
+        return;
+      }
       this.send(res, responses, session);
       return;
     }

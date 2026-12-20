@@ -78,6 +78,12 @@ describe("Claude Desktop extension bundle", () => {
     expect(connectionFilePath("win32", "C:\\Users\\me", {})).toBe("C:\\Users\\me\\AppData\\Roaming\\Companion for Claude\\bridge.json");
     expect(connectorScriptPath("darwin", "/Users/me", {})).toBe("/Users/me/Library/Application Support/Companion for Claude/server/index.js");
     expect(connectorScriptPath("win32", "C:\\Users\\me", {})).toBe("C:\\Users\\me\\AppData\\Roaming\\Companion for Claude\\server\\index.js");
+    expect(connectionFilePath("linux", "/home/me/", {})).toBe("/home/me/.config/Companion for Claude/bridge.json");
+    expect(connectionFilePath("linux", "/home/me", { XDG_CONFIG_HOME: "/xdg/config/" }))
+      .toBe("/xdg/config/Companion for Claude/bridge.json");
+    expect(connectionFilePath("linux", "/home/me", { XDG_CONFIG_HOME: "   " }))
+      .toBe("/home/me/.config/Companion for Claude/bridge.json");
+    expect(connectorScriptPath("linux", "/home/me", {})).toBe("/home/me/.config/Companion for Claude/server/index.js");
   });
 
   it("gives each vault its own connection file, keyed by its path", () => {
@@ -189,32 +195,36 @@ const proxyFile = (() => {
   return file;
 })();
 
+const proxyPlatform = process.platform === "win32" || process.platform === "linux" ? process.platform : "darwin";
+
 /** A home folder holding Companion's connection file, as the proxy finds it on this platform. */
 function home(connection?: { url: string; token: string; vault?: string }) {
   const dir = mkdtempSync(join(tmpdir(), "companion-home-"));
-  const file = connectionFilePath(process.platform === "win32" ? "win32" : "darwin", dir, { APPDATA: join(dir, "AppData") });
+  const env = { HOME: dir, USERPROFILE: dir, APPDATA: join(dir, "AppData") };
+  const file = connectionFilePath(proxyPlatform, dir, env);
   const write = (value: { url: string; token: string; vault?: string }) => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, connectionFileBody(value.url, value.token, value.vault ? { name: value.vault, path: `/v/${value.vault}` } : undefined));
   };
   if (connection) write(connection);
   return {
-    env: { HOME: dir, USERPROFILE: dir, APPDATA: join(dir, "AppData") } as Record<string, string>,
+    env,
     file,
     tools: join(dirname(file), "tools.json"),
     write,
   };
 }
 
-/** A stand-in for macOS `open` on PATH: records its arguments, optionally copies a connection file into place, exits with `code`. */
+/** A stand-in for the platform's URL opener on PATH. */
 function opener(code: number, copy?: { from: string; to: string }) {
   const dir = mkdtempSync(join(tmpdir(), "companion-open-"));
   const record = join(dir, "args.txt");
   const lines = ["#!/bin/sh", `printf '%s\\n' "$@" > '${record}'`];
   if (copy) lines.push(`cp '${copy.from}' '${copy.to}'`);
   lines.push(`exit ${code}`);
-  writeFileSync(join(dir, "open"), `${lines.join("\n")}\n`);
-  chmodSync(join(dir, "open"), 0o755);
+  const executable = join(dir, proxyPlatform === "linux" ? "xdg-open" : "open");
+  writeFileSync(executable, `${lines.join("\n")}\n`);
+  chmodSync(executable, 0o755);
   return { path: `${dir}${delimiter}${process.env.PATH ?? ""}`, args: () => (existsSync(record) ? readFileSync(record, "utf8").trim().split("\n") : []) };
 }
 
@@ -311,7 +321,8 @@ describe("Claude Desktop extension proxy", () => {
     writeFileSync(started, connectionFileBody(url, "tok", { name: "Field Notes", path: "/v/Field Notes" }));
     const open = opener(0, { from: started, to: user.file });
     const replies = await runProxy({ ...user.env, PATH: open.path }, [INIT, INITIALIZED, LIST, CALL]);
-    expect(open.args()).toEqual(["-g", "obsidian://open?vault=Field%20Notes"]);
+    const uri = "obsidian://open?vault=Field%20Notes";
+    expect(open.args()).toEqual(proxyPlatform === "linux" ? [uri] : ["-g", uri]);
     expect(replies.find((r) => r.id === 3)!.result).toEqual({ content: [{ type: "text", text: "Notes/Heron.md" }], isError: false });
     expect(replies).toContainEqual({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
   });
@@ -327,7 +338,7 @@ describe("Claude Desktop extension proxy", () => {
     server = bridge({ token: "vault-token" });
     const url = await server.listen();
     const user = home({ url: CLOSED, token: "shared-token" });
-    const vaultFile = vaultConnectionFilePath(process.platform === "win32" ? "win32" : "darwin", user.env.HOME!, { APPDATA: user.env.APPDATA }, { name: "Notes", path: "/v/Notes" });
+    const vaultFile = vaultConnectionFilePath(proxyPlatform, user.env.HOME, user.env, { name: "Notes", path: "/v/Notes" });
     mkdirSync(dirname(vaultFile), { recursive: true });
     writeFileSync(vaultFile, connectionFileBody(url, "vault-token", { name: "Notes", path: "/v/Notes" }));
     const replies = await runProxy(user.env, [INIT, INITIALIZED, LIST], [vaultFile]);
@@ -345,5 +356,44 @@ describe("Claude Desktop extension proxy", () => {
     const url = await server.listen();
     const wrong = await runProxy(home({ url, token: "nope" }).env, [INIT, CALL]);
     expect(wrong[1]).toMatchObject({ id: 3, result: { isError: true, content: [{ text: expect.stringContaining("rejected the token") }] } });
+  });
+
+  it("uses XDG_CONFIG_HOME (falling back to ~/.config) and xdg-open on Linux", async () => {
+    server = bridge({ token: "linux-tok" });
+    const url = await server.listen();
+    const dir = mkdtempSync(join(tmpdir(), "companion-linux-"));
+    const xdgDir = join(dir, "xdg");
+    const file = connectionFilePath("linux", dir, { XDG_CONFIG_HOME: xdgDir });
+    const started = join(dir, "started.json");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, connectionFileBody(CLOSED, "linux-tok", { name: "Linux Vault", path: "/v/Linux Vault" }));
+    writeFileSync(started, connectionFileBody(url, "linux-tok", { name: "Linux Vault", path: "/v/Linux Vault" }));
+
+    const binDir = mkdtempSync(join(tmpdir(), "companion-xdg-open-"));
+    const record = join(binDir, "args.txt");
+    writeFileSync(join(binDir, "open"), `#!/bin/sh\nexit 1\n`);
+    chmodSync(join(binDir, "open"), 0o755);
+    writeFileSync(join(binDir, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}'\n/bin/cp '${started}' '${file}'\nexit 0\n`);
+    chmodSync(join(binDir, "xdg-open"), 0o755);
+
+    const replies = await new Promise<Array<Record<string, any>>>((resolve, reject) => {
+      const bootstrap = `Object.defineProperty(process, "platform", { value: "linux" }); require(${JSON.stringify(proxyFile)});`;
+      const child = spawn(process.execPath, ["-e", bootstrap], {
+        env: { HOME: dir, XDG_CONFIG_HOME: xdgDir, PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
+      child.on("error", reject);
+      child.on("close", () => resolve(out.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, any>)));
+      child.stdin.write(`${JSON.stringify(INIT)}\n`);
+      child.stdin.write(`${JSON.stringify(INITIALIZED)}\n`);
+      child.stdin.write(`${JSON.stringify(CALL)}\n`);
+      child.stdin.end();
+    });
+
+    expect(existsSync(record)).toBe(true);
+    expect(readFileSync(record, "utf8").trim().split("\n")).toEqual(["obsidian://open?vault=Linux%20Vault"]);
+    expect(replies.find((r) => r.id === 3)!.result).toEqual({ content: [{ type: "text", text: "Notes/Heron.md" }], isError: false });
   });
 });

@@ -2,6 +2,7 @@ import { App, Modal, FileSystemAdapter } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ClaudeCompanionPlugin from "../src/main";
 import { McpHttpServer } from "../src/mcp/server";
+import { claudeBackend } from "../src/cli/backends/claude";
 import { CliSession } from "../src/cli/session";
 import { DEFAULT_SETTINGS } from "../src/types";
 import { buildPlugin } from "./fakes/plugin";
@@ -12,6 +13,7 @@ const runtime = () => ({
   find: async () => ({ executable: "claude", version: "2.1.257" }),
   probe: async () => ({ loggedIn: true, method: "claude.ai" }),
   writeSystemPromptFile: async () => "/tmp/p.md",
+  writeMcpConfigFile: vi.fn(async () => "/tmp/mcp.json"),
   removeFile: vi.fn(async () => undefined),
   spawn: vi.fn(() => { throw new Error("spawn is stubbed at the session level"); }),
 });
@@ -58,7 +60,9 @@ describe("plugin Claude CLI lifecycle", () => {
     p.onunload();
     await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(3));
-    expect(rt.removeFile).toHaveBeenCalledTimes(3);
+    expect(rt.removeFile).toHaveBeenCalledTimes(6);
+    expect(rt.removeFile).toHaveBeenCalledWith("/tmp/p.md");
+    expect(rt.removeFile).toHaveBeenCalledWith("/tmp/mcp.json");
   });
 
   it("passes the conversation's chat project into the CLI system prompt", async () => {
@@ -154,6 +158,62 @@ describe("plugin Claude CLI lifecycle", () => {
     const after = p.router().claudeCli;
     expect(after).toBe(before);
     expect(after.hasCredentials()).toBe(true);
+  });
+
+  it("writes MCP config to a temp file, keeps bearer tokens off argv, and cleans it up on close", async () => {
+    vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(McpHttpServer.prototype, "isRunning").mockReturnValue(true);
+    vi.spyOn(McpHttpServer.prototype, "address").mockReturnValue({ port: 4321 });
+    vi.spyOn(McpHttpServer.prototype, "stop").mockResolvedValue(undefined);
+    vi.spyOn(CliSession.prototype, "run").mockResolvedValue({ text: "", trace: [] });
+    vi.spyOn(CliSession.prototype, "close").mockResolvedValue(undefined);
+    const rt = runtime();
+    const writtenConfigs: string[] = [];
+    rt.writeMcpConfigFile = vi.fn(async (json: string) => {
+      writtenConfigs.push(json);
+      return `/tmp/mcp-${writtenConfigs.length}.json`;
+    });
+    const spawnedArgvs: string[][] = [];
+    rt.spawn = vi.fn((_exec: string, argv: string[]) => {
+      spawnedArgvs.push(argv);
+      throw new Error("spawn is stubbed");
+    });
+    const buildArgv = vi.spyOn(claudeBackend, "buildArgv");
+    const p = plugin(rt);
+    await p.router().claudeCli.refresh();
+    const deps = { confirmWrite: async () => true, proposeEdit: async () => "" };
+    const runner = await p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" });
+    expect(writtenConfigs).toHaveLength(1);
+    expect(writtenConfigs[0]).toContain("Bearer ");
+    expect(buildArgv).toHaveBeenCalledOnce();
+    const argv = buildArgv.mock.results[0]?.value as string[];
+    expect(argv[argv.indexOf("--mcp-config") + 1]).toBe("/tmp/mcp-1.json");
+    expect(argv.join(" ")).not.toContain("Bearer ");
+    expect(runner).toBeDefined();
+    p.onunload();
+    await vi.waitFor(() => expect(rt.removeFile).toHaveBeenCalledWith("/tmp/mcp-1.json"));
+    expect(rt.removeFile).toHaveBeenCalledWith("/tmp/p.md");
+    expect(spawnedArgvs).toEqual([]);
+  });
+
+  it("removes both prompt and MCP config temp files on startup failure", async () => {
+    vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(McpHttpServer.prototype, "address").mockReturnValue({ port: 4321 });
+    const stop = vi.spyOn(McpHttpServer.prototype, "stop").mockResolvedValue(undefined);
+    const rt = runtime();
+    rt.writeMcpConfigFile = vi.fn(async () => "/tmp/mcp-fail.json");
+    const p = plugin(rt);
+    Object.assign(p as unknown as Record<string, unknown>, {
+      setConversationCliSession: async () => { throw new Error("persist failed"); },
+    });
+    await p.router().claudeCli.refresh();
+    const deps = { confirmWrite: async () => true, proposeEdit: async () => "" };
+    await expect(
+      p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "claude-sonnet-5", deps, transcript: "" }),
+    ).rejects.toThrow("persist failed");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(rt.removeFile).toHaveBeenCalledWith("/tmp/p.md");
+    expect(rt.removeFile).toHaveBeenCalledWith("/tmp/mcp-fail.json");
   });
 
   it("waits for the CLI probe without interrupting startup with optional setup", async () => {
