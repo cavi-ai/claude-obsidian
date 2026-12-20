@@ -16,6 +16,7 @@ import { buildCommandActions } from "./composition/commands";
 import { buildClaudeModels } from "./composition/models";
 import type { ClaudeModelRegistry } from "./claude/modelRegistry";
 import {
+  buildCliChat,
   buildClipperSetup,
   buildDesktopIntegrations,
   buildLivingSources,
@@ -65,14 +66,12 @@ import { inlinePromptExtension, openInlinePrompt } from "./editor/inlinePrompt";
 import { commitModalRewrite, inlineEditMenuTitle, planModalRewrite, runInlineEdit, type ModalRewrite } from "./editor/inlineEdit";
 import { DiffModal } from "./view/DiffModal";
 import { ARTIFACT_HEIGHT, renderArtifactInline, ArtifactModal, openArtifactExternally } from "./artifacts/renderInline";
-import type { McpHttpServer } from "./mcp/server";
 import { VaultTools } from "./mcp/vaultTools";
-import { catalogPromptProvider, composeResourceProviders, substrateResourceProvider, vaultResourceProvider } from "./mcp/providers";
 import { MEMORY_NOTE_BASENAME } from "./memory/consolidate";
 import { ExternalMcpManager } from "./mcp/externalManager";
 import { externalAnthropicTools } from "./mcp/external";
 import type { AnthropicToolDef } from "./providers/types";
-import { toolAccess, type ToolRunKind } from "./agent/toolAccess";
+import type { ToolRunKind } from "./agent/toolAccess";
 import { parseTemplateNote, TEMPLATE_SCAFFOLD, type PromptTemplate } from "./templates/promptTemplates";
 import type { OrdersController } from "./orders/controller";
 import type { OrdersFeature } from "./orders/ordersFeature";
@@ -81,21 +80,17 @@ import type { ResearchFeature } from "./research/researchFeature";
 import type { DesktopFeature } from "./integrations/desktopFeature";
 import type { ClippingsController } from "./sources/clippings";
 import { stripFrontmatter } from "./markdown/frontmatter";
-import { generateToken } from "./mcp/clientConfig";
 import type { BridgeSetupInput } from "./integrations/desktopRuntime";
 import type { ConnectionVault } from "./integrations/desktopExtension";
 import type { AgentTurnRunner } from "./agent/loop";
-import { CliSession } from "./cli/session";
-import { CliSessionPool, type PoolEntry } from "./cli/sessionPool";
-import { mcpConfigJson } from "./cli/argv";
-import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, type InteractiveToolDeps } from "./cli/bridgeTools";
-import { createNodeCliRuntime, type CliRuntime } from "./cli/runtime";
+import type { CliChatFeature } from "./cli/chatFeature";
+import type { InteractiveToolDeps } from "./cli/bridgeTools";
+import type { CliRuntime } from "./cli/runtime";
 import { CliProvider } from "./providers/cliProvider";
 import { agyBackend } from "./cli/backends/agy";
 import { claudeBackend } from "./cli/backends/claude";
 import { codexBackend } from "./cli/backends/codex";
 import { opencodeBackend } from "./cli/backends/opencode";
-import type { CliBackend } from "./cli/backends/types";
 import { type BuildRun } from "./build/run";
 import type { BuildController } from "./build/controller";
 import type { PublishController } from "./publish/controller";
@@ -234,11 +229,16 @@ export default class ClaudeCompanionPlugin extends Plugin {
   private _codexProvider: CliProvider | null = null;
   private _opencodeProvider: CliProvider | null = null;
   private _agyProvider: CliProvider | null = null;
-  private _cliPool?: CliSessionPool<CliSession>;
-  private get cliPool(): CliSessionPool<CliSession> {
-    return (this._cliPool ??= new CliSessionPool<CliSession>(3));
-  }
   private _cliRuntime: CliRuntime | null | undefined;
+  private _cliChat?: CliChatFeature;
+  private cliChat(): CliChatFeature {
+    return (this._cliChat ??= buildCliChat(this, {
+      runtimeOverride: {
+        get: () => this._cliRuntime,
+        set: (next) => { this._cliRuntime = next; },
+      },
+    }));
+  }
   private _desktopRuntimeLoader: () => Promise<{
     createNodeDesktopRuntime(platform: DesktopPlatform, homeDir: string, env: Record<string, string | undefined>, bridge?: BridgeSetupInput, vault?: ConnectionVault): Promise<DesktopIntegrationRuntime>;
     createNodeManagedProcessPort(): import("./build/desktopExecutor").ManagedProcessPort;
@@ -338,7 +338,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
   private _orders?: OrdersFeature;
   /** Standing orders, their queued edits, and the persisted state behind both. */
   orders(): OrdersFeature {
-    return (this._orders ??= buildOrders(this, { closeCliSession: (conversationId) => this.cliPool.close(conversationId) }));
+    return (this._orders ??= buildOrders(this, { closeCliSession: (conversationId) => this._cliChat?.close(conversationId) ?? Promise.resolve() }));
   }
   private _publishing?: PublishFeature;
   /** Gist publishing, the published-note registry, and cloud session dispatch. */
@@ -959,136 +959,25 @@ export default class ClaudeCompanionPlugin extends Plugin {
     return this.agentVaultTools;
   }
 
-  /** Desktop only: the Node ports shared by every CLI chat backend. Tests override this. */
+  /** Desktop only: the Node ports shared by every CLI chat backend. Tests override `_cliRuntime`. */
   cliRuntime(): CliRuntime | null {
-    if (this._cliRuntime !== undefined) return this._cliRuntime;
-    if (Platform.isMobile || !(this.app.vault.adapter instanceof FileSystemAdapter)) {
-      this._cliRuntime = null;
-      return null;
-    }
-    this._cliRuntime = createNodeCliRuntime();
-    return this._cliRuntime;
-  }
-
-  private async createChatBridge(binding: { deps: InteractiveToolDeps; run: ToolRunKind; backend: CliBackend }): Promise<{ server: McpHttpServer; port: number; token: string }> {
-    const { McpHttpServer } = await import("./mcp/server");
-    const token = generateToken();
-    const registry = bridgeTools(this.agentTools(), { run: binding.run, deps: binding.deps, permissionPrompt: binding.backend.supportsPermissionPrompt, unavailable: (name) => this.agentTools().unavailable(name) });
-    const server = new McpHttpServer(
-      {
-        port: 0,
-        token,
-        serverInfo: { name: "obsidian-vault", version: this.manifest.version },
-        resources: composeResourceProviders(
-          substrateResourceProvider(this.app, { call: (n, a) => this.agentTools().call(n, a), memoryPath: () => this.memoryNotePath() }),
-          vaultResourceProvider(this.app),
-        ),
-        prompts: catalogPromptProvider(() => this.promptTemplates()),
-      },
-      registry,
-      (level, message) => { if (level === "error") console.error("[Claude Companion chat bridge]", message); },
-      CLI_HIDDEN_TOOLS,
-    );
-    await server.start();
-    const addr = server.address();
-    if (!addr) {
-      await server.stop();
-      throw new Error("The chat bridge did not bind.");
-    }
-    return { server, port: addr.port, token };
-  }
-
-  /** The CLI backend the settings currently select for chat, defaulting to Claude Code for any non-CLI value. */
-  private cliBackendFor(chatBackend: PluginSettings["chatBackend"]): CliBackend {
-    if (chatBackend === "codex-cli") return codexBackend;
-    if (chatBackend === "opencode-cli") return opencodeBackend;
-    if (chatBackend === "agy-cli") return agyBackend;
-    return claudeBackend;
+    return this.cliChat().runtime();
   }
 
   async cliTurnRunner(opts: { conversationId: string; run: ToolRunKind; model: string; deps: InteractiveToolDeps; transcript: string; resumeSessionId?: string }): Promise<AgentTurnRunner> {
-    const backend = this.cliBackendFor(this.settings.chatBackend);
-    const cli = this.router().get(backend.id) as CliProvider;
-    const executable = cli.executable();
-    if (!executable) throw new Error(cli.probe() ? `${backend.label} is not signed in. ${backend.signInHint[0]!.toUpperCase()}${backend.signInHint.slice(1)} in a terminal.` : `${backend.label} not found.`);
-    const runtime = this.cliRuntime();
-    const cwd = this.vaultBasePath();
-    if (!runtime || !cwd) throw new Error(`${backend.label} runs on desktop only.`);
-    const vaultDefs = this.agentTools().definitions();
-    const allowedTools = cliAllowedTools(vaultDefs, toolAccess(opts.run, vaultDefs));
-    const signature = JSON.stringify({ run: opts.run, backend: backend.id, model: opts.model, allowedTools, writes: this.settings.agentAllowWrites });
-    const open = () => this.openCliSession(opts, { backend, executable, runtime, cwd, allowedTools });
-    return this.cliPool.acquire(opts.conversationId, signature, open, { fresh: !!opts.resumeSessionId });
-  }
-
-  /** A new CLI session with its own chat bridge and prompt file; on failure everything it opened is released. */
-  private async openCliSession(
-    opts: Parameters<ClaudeCompanionPlugin["cliTurnRunner"]>[0],
-    { backend, executable, runtime, cwd, allowedTools }: { backend: CliBackend; executable: string; runtime: CliRuntime; cwd: string; allowedTools: string[] },
-  ): Promise<PoolEntry<CliSession>> {
-    const project = await this.chatProjectFor(opts.conversationId);
-    const systemPrompt = this.composeSystemPrompt({ agent: backend.supportsMcp, plan: backend.supportsMcp && opts.run === "plan", project });
-    const promptFile = backend.processModel === "persistent" ? await runtime.writeSystemPromptFile(systemPrompt) : "";
-    let mcpConfigFile = "";
-    let bridge: McpHttpServer | null = null;
-    const release = async (): Promise<void> => {
-      await bridge?.stop();
-      if (promptFile) await runtime.removeFile(promptFile);
-      if (mcpConfigFile) await runtime.removeFile(mcpConfigFile);
-    };
-    try {
-      const started = backend.supportsMcp ? await this.createChatBridge({ deps: opts.deps, run: opts.run, backend }) : null;
-      bridge = started?.server ?? null;
-      const mcpConfig = started ? mcpConfigJson(started.port, started.token) : "";
-      let session: CliSession;
-      let sessionIdToPersist: string | undefined;
-      if (backend.processModel === "persistent") {
-        mcpConfigFile = runtime.writeMcpConfigFile
-          ? await runtime.writeMcpConfigFile(mcpConfig)
-          : await runtime.writeSystemPromptFile(mcpConfig);
-        const sessionId = opts.resumeSessionId ?? crypto.randomUUID();
-        const argvInput = {
-          model: opts.model,
-          systemPromptFile: promptFile,
-          mcpConfigJson: mcpConfig,
-          mcpConfigFile,
-          allowedTools,
-          maxTurns: this.settings.agentMaxIterations,
-          cwd,
-          ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : { sessionId }),
-        };
-        const argv = backend.buildArgv(argvInput);
-        session = new CliSession({ backend, spawn: () => runtime.spawn(executable, argv, cwd), ...(opts.transcript ? { transcript: opts.transcript } : {}) });
-        sessionIdToPersist = sessionId;
-      } else {
-        session = new CliSession({
-          backend,
-          spawnTurn: (argv, env) => runtime.spawn(executable, argv, cwd, env),
-          argvTemplate: { model: opts.model, systemPromptFile: "", mcpConfigJson: mcpConfig, allowedTools, maxTurns: this.settings.agentMaxIterations, cwd },
-          systemPromptText: systemPrompt,
-          onSessionId: (id) => void this.setConversationCliSession(opts.conversationId, id),
-          ...(opts.transcript ? { transcript: opts.transcript } : {}),
-          ...(opts.resumeSessionId ? { initialSessionId: opts.resumeSessionId } : {}),
-        });
-      }
-      if (sessionIdToPersist) await this.setConversationCliSession(opts.conversationId, sessionIdToPersist);
-      return { session, release };
-    } catch (error) {
-      await release();
-      throw error;
-    }
+    return this.cliChat().turnRunner(opts);
   }
 
   invalidateCliSession(conversationId: string): void {
-    this._cliPool?.invalidate(conversationId);
+    this._cliChat?.invalidate(conversationId);
   }
 
   interruptCliTurn(conversationId: string): void {
-    this._cliPool?.interrupt(conversationId);
+    this._cliChat?.interrupt(conversationId);
   }
 
   async closeCliSessions(): Promise<void> {
-    await this._cliPool?.closeAll();
+    await this._cliChat?.closeAll();
   }
 
   async setConversationCliSession(conversationId: string, sessionId: string): Promise<void> {

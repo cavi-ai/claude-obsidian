@@ -29,9 +29,11 @@ vi.mock("../../src/view/workspaceViews", async (importOriginal) => ({
   WorkspaceViews: capture("views"),
 }));
 vi.mock("../../src/living/feature", () => ({ LivingSources: capture("living") }));
+vi.mock("../../src/cli/chatFeature", () => ({ CliChatFeature: capture("cliChat") }));
 
 import { Platform } from "obsidian";
 import {
+  buildCliChat,
   buildClipperSetup,
   buildDesktopIntegrations,
   buildLivingSources,
@@ -324,5 +326,54 @@ describe("buildLivingSources", () => {
     expect(resolveSession).toHaveBeenCalledTimes(1);
     // No DOM parser here, so video notes must carry their transcript.
     expect(captured.living!.transcript).toBeUndefined();
+  });
+});
+
+describe("buildCliChat", () => {
+  it("maps plugin members and forwards runtimeOverride wiring", async () => {
+    const m = {
+      router: vi.fn(() => "router"),
+      agentTools: vi.fn(() => "agentTools"),
+      vaultBasePath: vi.fn(() => "/vault"),
+      memoryNotePath: vi.fn(() => "Claude/memory.md"),
+      promptTemplates: vi.fn(async () => ["tmpl"]),
+      chatProjectFor: vi.fn(async () => ({ id: "p1" })),
+      composeSystemPrompt: vi.fn(() => "sys"),
+      setConversationCliSession: vi.fn(async () => undefined),
+    };
+    const host = {
+      app: { id: "app" },
+      settings: { id: "settings" },
+      manifest: { version: "1.2.3" },
+      ...m,
+    };
+    let override: unknown = "rt-1";
+    const runtimeOverride = {
+      get: () => override as never,
+      set: (next: unknown) => { override = next; },
+    };
+    buildCliChat(host as never, { runtimeOverride });
+    const d = captured.cliChat!;
+    expect(d.app).toBe(host.app);
+    host.settings = { id: "settings-2" };
+    expect(call("cliChat", "settings")).toBe(host.settings);
+    host.manifest = { version: "2.0.0" };
+    expect(call("cliChat", "manifestVersion")).toBe("2.0.0");
+    expect(call("cliChat", "router")).toBe("router");
+    expect(call("cliChat", "agentTools")).toBe("agentTools");
+    expect(call("cliChat", "vaultBasePath")).toBe("/vault");
+    expect(call("cliChat", "memoryNotePath")).toBe("Claude/memory.md");
+    expect(await call("cliChat", "promptTemplates")).toEqual(["tmpl"]);
+    expect(await call("cliChat", "chatProjectFor", "c1")).toEqual({ id: "p1" });
+    expect(m.chatProjectFor).toHaveBeenCalledWith("c1");
+    expect(call("cliChat", "composeSystemPrompt", { agent: true })).toBe("sys");
+    expect(m.composeSystemPrompt).toHaveBeenCalledWith({ agent: true });
+    await call("cliChat", "setConversationCliSession", "c1", "s1");
+    expect(m.setConversationCliSession).toHaveBeenCalledWith("c1", "s1");
+    expect(d.runtimeOverride).toBe(runtimeOverride);
+    const ro = d.runtimeOverride as unknown as { get(): unknown; set(v: unknown): void };
+    expect(ro.get()).toBe("rt-1");
+    ro.set("rt-2");
+    expect(override).toBe("rt-2");
   });
 });
