@@ -8,8 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: sync-obsidian-agent
@@ -20,11 +19,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Require sync credentials
+        env:
+          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::CONSUMER_DISPATCH_TOKEN is required to publish sync pull requests"
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           submodules: false
-          token: ${{ secrets.CONSUMER_DISPATCH_TOKEN || github.token }}
+          token: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
 
       - name: Update claude-plugin submodule
         id: sub
@@ -83,7 +92,7 @@ jobs:
       - name: Open or update sync pull request
         if: steps.sub.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
           OLD_SHA: ${{ steps.sub.outputs.old_sha }}
           NEW_SHA: ${{ steps.sub.outputs.new_sha }}
           SHORT_OLD: ${{ steps.sub.outputs.short_old }}
@@ -92,6 +101,9 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="chore/sync-obsidian-agent"
+          BRANCH_REF="refs/heads/${BRANCH}"
+          REMOTE_REF="$(git ls-remote --refs origin "$BRANCH_REF")"
+          EXPECTED_SHA="${REMOTE_REF%%$'\t'*}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
@@ -100,7 +112,7 @@ jobs:
             git add obsidian-plugin/src/workflows/skillRegistry.generated.ts
           fi
           git commit -m "chore: bump claude-plugin to ${SHORT_NEW}"
-          git push origin "HEAD:refs/heads/${BRANCH}" --force-with-lease
+          git push --force-with-lease="${BRANCH_REF}:${EXPECTED_SHA}" origin "HEAD:${BRANCH_REF}"
 
           TITLE="chore: bump claude-plugin to ${SHORT_NEW}"
           BODY=$(printf "Updates the \`claude-plugin\` (\`obsidian-agent\`) submodule pin from \`%s\` to \`%s\` and refreshes the generated skill registry if changed.\n\n### Commits\n\n\`\`\`\n%s\n\`\`\`\n\n### Verification\n\n- \`pnpm run skills:build\`\n- \`pnpm run skills:verify\`\n- \`pnpm exec vitest run test/registryDrift.test.ts test/skillRegistry.test.ts test/skillRegistryBundle.test.ts\`\n" "$SHORT_OLD" "$SHORT_NEW" "$SUB_LOG")
