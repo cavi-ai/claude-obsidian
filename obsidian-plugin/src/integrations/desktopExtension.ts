@@ -9,6 +9,7 @@
 import { strToU8, zipSync } from "fflate";
 import { REPOSITORY_URL } from "../project";
 import { isRecord } from "../records";
+import { COMPANION_APP_DIR, companionDataDir } from "./bridgePaths";
 import type { DesktopPlatform } from "./desktop";
 
 /** Bundle file name; no spaces so every platform's opener takes it as one argument. */
@@ -16,8 +17,6 @@ export const EXTENSION_FILE_NAME = "companion-obsidian-vault.mcpb";
 export const EXTENSION_NAME = "companion-obsidian-vault";
 /** Version of the proxy and manifest; raise it when either changes so Claude Desktop offers the update. */
 export const EXTENSION_VERSION = "1.2.0";
-/** Folder of the connection file, under the platform's per-user application data. */
-const CONNECTION_FOLDER = "Companion for Claude";
 const CONNECTION_FILE = "bridge.json";
 /** The last tool list the bridge served, kept beside the connection file for starts while Obsidian is closed. */
 const TOOLS_FILE = "tools.json";
@@ -30,15 +29,8 @@ export interface ConnectionVault {
 
 /** Where Companion writes the connection file the extension reads; the proxy derives the same path. */
 export function connectionFilePath(platform: DesktopPlatform, homeDir: string, env: Record<string, string | undefined>): string {
-  if (platform === "win32") {
-    const appData = env.APPDATA?.replace(/[\\/]+$/, "") || `${homeDir}\\AppData\\Roaming`;
-    return `${appData}\\${CONNECTION_FOLDER}\\${CONNECTION_FILE}`;
-  }
-  if (platform === "linux") {
-    const configHome = (env.XDG_CONFIG_HOME?.trim() || `${homeDir.replace(/\/+$/, "")}/.config`).replace(/\/+$/, "");
-    return `${configHome}/${CONNECTION_FOLDER}/${CONNECTION_FILE}`;
-  }
-  return `${homeDir.replace(/\/+$/, "")}/Library/Application Support/${CONNECTION_FOLDER}/${CONNECTION_FILE}`;
+  const dir = companionDataDir(platform, homeDir, env);
+  return platform === "win32" ? `${dir}\\${CONNECTION_FILE}` : `${dir}/${CONNECTION_FILE}`;
 }
 
 /** Where Companion writes the connector script (PROXY_SOURCE) that agent CLIs run as `node <path>`, beside the connection file. */
@@ -119,10 +111,10 @@ const path = require("node:path");
 const readline = require("node:readline");
 const { spawn } = require("node:child_process");
 const FOLDER = process.platform === "win32"
-  ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "${CONNECTION_FOLDER}")
+  ? path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "${COMPANION_APP_DIR}")
   : process.platform === "linux"
-    ? path.join((process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) || path.join(os.homedir(), ".config"), "${CONNECTION_FOLDER}")
-    : path.join(os.homedir(), "Library", "Application Support", "${CONNECTION_FOLDER}");
+    ? path.join((process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) || path.join(os.homedir(), ".config"), "${COMPANION_APP_DIR}")
+    : path.join(os.homedir(), "Library", "Application Support", "${COMPANION_APP_DIR}");
 // An agent CLI registered for one vault passes that vault's connection file; Claude Desktop passes none.
 const CONNECTION_FILE = process.argv[2] ? path.resolve(process.argv[2]) : path.join(FOLDER, "${CONNECTION_FILE}");
 const TOOLS_FILE = path.join(path.dirname(CONNECTION_FILE), "${TOOLS_FILE}");

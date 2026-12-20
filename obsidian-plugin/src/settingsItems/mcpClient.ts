@@ -6,9 +6,33 @@ import { addMcpServer, editMcpServer, removeMcpServer } from "./actions";
 import type { McpServerConfig } from "../types";
 
 export interface McpClientItemsContext {
-  plugin: Pick<ClaudeCompanionPlugin, "externalMcp" | "saveSettings" | "settings">;
+  plugin: Pick<ClaudeCompanionPlugin, "externalMcp" | "saveSettings" | "settings"> & {
+    secrets?: ClaudeCompanionPlugin["secrets"];
+  };
   /** Re-render the settings page. */
   update(): void;
+}
+
+/** FNV-1a over UTF-16 code units as 8 lowercase hex digits. */
+function secretNameHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** SecretStorage id (lowercase alphanumeric with dashes) for an external MCP server's bearer token. */
+export function externalMcpSecretId(server: Pick<McpServerConfig, "name">): string {
+  const raw = server.name.trim();
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/, "") || "server";
+  return `claude-companion-ext-mcp-${slug}-${secretNameHash(raw || "server")}`;
 }
 
 export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
@@ -32,6 +56,10 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
           )
           .addButton((b) =>
             b.setButtonText("Remove").onClick(async () => {
+              const store = plugin.secrets?.();
+              if (server.authSecretId && store?.available()) {
+                store.set(server.authSecretId, "");
+              }
               removeMcpServer(s, index);
               await plugin.saveSettings();
               ctx.update();
@@ -63,6 +91,37 @@ export function mcpClientItems(ctx: McpClientItemsContext): SettingGroupItem[] {
               await plugin.saveSettings();
             });
           });
+          const store = plugin.secrets?.();
+          if (store?.available()) {
+            const hasSaved = Boolean(server.authSecretId && store.get(server.authSecretId));
+            new Setting(box)
+              .setName("Bearer token")
+              .setDesc(
+                hasSaved
+                  ? "Saved in OS keychain. Enter a new value to replace, or clear to remove."
+                  : "Optional bearer token sent as Authorization: Bearer. Stored in OS keychain.",
+              )
+              .addText((text) => {
+                text.inputEl.type = "password";
+                text.inputEl.addClass("cc-input-width-320");
+                text
+                  .setPlaceholder(hasSaved ? "Saved in OS keychain (enter to replace)" : "Stored in OS keychain (optional)")
+                  .setValue("")
+                  .onChange(async (v) => {
+                    const trimmed = v.trim();
+                    if (trimmed) {
+                      const id = server.authSecretId || externalMcpSecretId(server);
+                      if (store.set(id, trimmed)) {
+                        server.authSecretId = id;
+                      }
+                    } else if (server.authSecretId) {
+                      store.set(server.authSecretId, "");
+                      delete server.authSecretId;
+                    }
+                    await plugin.saveSettings();
+                  });
+              });
+          }
         } else {
           new Setting(box).setName("Command").addText((text) => {
             text.inputEl.addClass("cc-input-width-240");

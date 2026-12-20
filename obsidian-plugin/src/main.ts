@@ -705,7 +705,19 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
   /** Lazy external-MCP manager; null until first configured use. */
   externalMcp(): ExternalMcpManager {
-    if (!this._externalMcp) this._externalMcp = new ExternalMcpManager(() => this.settings.mcpClientServers, this.manifest.version);
+    if (!this._externalMcp) {
+      this._externalMcp = new ExternalMcpManager(
+        () => this.settings.mcpClientServers,
+        this.manifest.version,
+        {
+          resolveHeaders: (config): Record<string, string> => {
+            if (!config.authSecretId) return {};
+            const token = this.secrets().get(config.authSecretId)?.trim();
+            return token ? { authorization: `Bearer ${token}` } : {};
+          },
+        },
+      );
+    }
     return this._externalMcp;
   }
 

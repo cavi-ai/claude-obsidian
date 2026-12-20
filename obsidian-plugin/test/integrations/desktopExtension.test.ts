@@ -9,6 +9,10 @@ import Ajv from "ajv";
 import addFormats from "ajv-formats";
 import manifestSchema from "../fixtures/mcpb/manifest-v0.3.schema.json";
 import {
+  COMPANION_APP_DIR,
+  companionDataDir,
+} from "../../src/integrations/bridgePaths";
+import {
   EXTENSION_VERSION,
   PROXY_SOURCE,
   buildExtensionBundle,
@@ -84,6 +88,22 @@ describe("Claude Desktop extension bundle", () => {
     expect(connectionFilePath("linux", "/home/me", { XDG_CONFIG_HOME: "   " }))
       .toBe("/home/me/.config/Companion for Claude/bridge.json");
     expect(connectorScriptPath("linux", "/home/me", {})).toBe("/home/me/.config/Companion for Claude/server/index.js");
+  });
+
+  it("reuses shared bridgePaths companionDataDir and COMPANION_APP_DIR across all platforms", () => {
+    expect(COMPANION_APP_DIR).toBe("Companion for Claude");
+    const cases: Array<{ platform: "darwin" | "win32" | "linux"; home: string; env: Record<string, string | undefined>; expectedDir: string; sep: string }> = [
+      { platform: "darwin", home: "/Users/me/", env: {}, expectedDir: "/Users/me/Library/Application Support/Companion for Claude", sep: "/" },
+      { platform: "win32", home: "C:\\Users\\me", env: { APPDATA: "C:\\Users\\me\\AppData\\Roaming\\" }, expectedDir: "C:\\Users\\me\\AppData\\Roaming\\Companion for Claude", sep: "\\" },
+      { platform: "win32", home: "C:\\Users\\me", env: {}, expectedDir: "C:\\Users\\me\\AppData\\Roaming\\Companion for Claude", sep: "\\" },
+      { platform: "linux", home: "/home/me/", env: {}, expectedDir: "/home/me/.config/Companion for Claude", sep: "/" },
+      { platform: "linux", home: "/home/me", env: { XDG_CONFIG_HOME: "/xdg/config/" }, expectedDir: "/xdg/config/Companion for Claude", sep: "/" },
+      { platform: "linux", home: "/home/me", env: { XDG_CONFIG_HOME: "   " }, expectedDir: "/home/me/.config/Companion for Claude", sep: "/" },
+    ];
+    for (const c of cases) {
+      expect(companionDataDir(c.platform, c.home, c.env)).toBe(c.expectedDir);
+      expect(connectionFilePath(c.platform, c.home, c.env)).toBe(`${c.expectedDir}${c.sep}bridge.json`);
+    }
   });
 
   it("gives each vault its own connection file, keyed by its path", () => {
