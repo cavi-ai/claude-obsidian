@@ -46,6 +46,9 @@ describe("classifyEndpoint", () => {
     ["http://[::ffff:172.16.0.1]:11434", "lan"],
     ["http://[::ffff:192.168.1.1]:11434", "lan"],
     ["http://[::ffff:169.254.1.1]:11434", "lan"],
+    ["http://[::10.0.0.1]:11434", "lan"],
+    ["http://[::169.254.169.254]:11434", "lan"],
+    ["http://[0:0:0:0:0:0:0:1]:11434", "loopback"],
     ["http://[::ffff:93.184.216.34]:11434", "remote"],
     // hostnames classified lexically as remote
     ["http://ollama.lan:11434", "remote"],
@@ -157,19 +160,30 @@ describe("safePublicWebUrl", () => {
     "http://172.16.0.1/",
     "http://192.168.1.1/",
     "http://169.254.169.254/latest/meta-data/",
-    // IPv4-mapped IPv6
+    // IPv4-mapped & IPv4-compatible IPv6
     "http://[::ffff:127.0.0.1]/",
     "http://[::ffff:0.0.0.0]/",
+    "http://[::ffff:0.1.2.3]/",
     "http://[::ffff:10.0.0.1]/",
+    "http://[::ffff:100.64.0.1]/",
     "http://[::ffff:172.16.0.1]/",
     "http://[::ffff:192.168.1.1]/",
     "http://[::ffff:169.254.1.1]/",
-    // IPv6 ULA & link-local
+    "http://[::10.0.0.1]/",
+    "http://[::169.254.169.254]/",
+    // reserved / CGNAT / multicast IPv4
+    "http://100.64.0.1/",
+    "http://100.127.255.254/",
+    "http://0.1.2.3/",
+    "http://224.0.0.1/",
+    "http://240.0.0.1/",
+    // IPv6 ULA, link-local, & multicast
     "http://[fc00::1]/",
     "http://[fd00::1]/",
     "http://[fdff:1234::1]/",
     "http://[fe80::1]/",
     "http://[febf::1]/",
+    "http://[ff02::1]/",
     // .local / .internal (including trailing dot)
     "http://printer.local/",
     "http://printer.local./",
@@ -200,5 +214,7 @@ describe("safePublicWebUrl", () => {
       .toBe("http://example.com/article?q=hello");
     expect(safePublicWebUrl("https://[2606:2800:220:1:248:1893:25c8:1946]/"))
       .toBe("https://[2606:2800:220:1:248:1893:25c8:1946]/");
+    expect(safePublicWebUrl("http://100.63.255.255/")).toBe("http://100.63.255.255/");
+    expect(safePublicWebUrl("http://100.128.0.1/")).toBe("http://100.128.0.1/");
   });
 });

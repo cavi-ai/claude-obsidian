@@ -51,7 +51,7 @@ function isLanIpv4(first: number, second: number): boolean {
     (first === 169 && second === 254);
 }
 
-function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | "lan" | null {
+function parseIpv6Hextets(hostname: string): number[] | null {
   if (!hostname.includes(":")) return null;
   const split = hostname.split("::");
   if (split.length > 2) return null;
@@ -61,7 +61,35 @@ function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | "l
   if (missing < 0 || (split.length === 1 && missing !== 0)) return null;
   const parts = [...left, ...Array.from({ length: missing }, () => "0"), ...right];
   if (parts.length !== 8 || parts.some((part) => !/^[0-9a-f]{1,4}$/i.test(part))) return null;
-  const values = parts.map((part) => Number.parseInt(part, 16));
+  return parts.map((part) => Number.parseInt(part, 16));
+}
+
+function extractIpv4Octets(hostname: string): [number, number, number, number] | null {
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (ipv4) {
+    const octets = ipv4.slice(1).map(Number);
+    if (octets.some((part) => part > 255)) return null;
+    return [octets[0] ?? 0, octets[1] ?? 0, octets[2] ?? 0, octets[3] ?? 0];
+  }
+  const values = parseIpv6Hextets(hostname);
+  if (!values) return null;
+  const compatible = values.slice(0, 6).every((part) => part === 0);
+  const mapped = values.slice(0, 5).every((part) => part === 0) && values[5] === 0xffff;
+  if (!compatible && !mapped) return null;
+  const high = values[6] ?? 0;
+  const low = values[7] ?? 0;
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff];
+}
+
+function isReservedOrNonPublicIpv4(first: number, second: number): boolean {
+  return first === 0 ||
+    (first === 100 && second >= 64 && second <= 127) ||
+    first >= 224;
+}
+
+function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | "lan" | null {
+  const values = parseIpv6Hextets(hostname);
+  if (!values) return null;
   const compatible = values.slice(0, 6).every((part) => part === 0);
   const mapped = values.slice(0, 5).every((part) => part === 0) && values[5] === 0xffff;
   if (!compatible && !mapped) return null;
@@ -71,9 +99,10 @@ function embeddedIpv4Class(hostname: string): "loopback" | "wildcard-local" | "l
   const second = high & 0xff;
   const third = low >> 8;
   const fourth = low & 0xff;
+  if (compatible && first === 0 && second === 0 && third === 0 && fourth === 1) return "loopback";
   if (first === 127) return "loopback";
   if (first === 0 && second === 0 && third === 0 && fourth === 0) return "wildcard-local";
-  if (mapped && isLanIpv4(first, second)) return "lan";
+  if ((mapped || compatible) && isLanIpv4(first, second)) return "lan";
   return null;
 }
 
@@ -141,11 +170,11 @@ function isNonPublicIpv6(hostname: string): boolean {
   const firstHextet = hostname.split(":", 1)[0] ?? "";
   if (!/^[0-9a-f]{1,4}$/i.test(firstHextet)) return false;
   const value = Number.parseInt(firstHextet, 16);
-  // ULA (fc00::/7) and link-local (fe80::/10)
-  return (value & 0xfe00) === 0xfc00 || (value & 0xffc0) === 0xfe80;
+  // ULA (fc00::/7), link-local (fe80::/10), and multicast (ff00::/8)
+  return (value & 0xfe00) === 0xfc00 || (value & 0xffc0) === 0xfe80 || (value & 0xff00) === 0xff00;
 }
 
-/** Return an absolute public http(s) URL, rejecting userinfo, loopback, wildcard, LAN, .local/.internal, and IPv6 ULA/link-local hosts. */
+/** Return an absolute public http(s) URL, rejecting userinfo, loopback, wildcard, LAN, reserved/multicast, CGNAT, .local/.internal, and IPv6 ULA/link-local/multicast hosts. */
 export function safePublicWebUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.trim() === "") return undefined;
   const raw = value.trim();
@@ -164,6 +193,8 @@ export function safePublicWebUrl(value: unknown): string | undefined {
     // Classify only scheme + host so legitimate query strings and fragments pass.
     const classification = classifyEndpoint(`${url.protocol}//${url.host}`);
     if (classification !== "remote") return undefined;
+    const octets = extractIpv4Octets(hostname);
+    if (octets && isReservedOrNonPublicIpv4(octets[0], octets[1])) return undefined;
     if (hostname.endsWith(".local") || hostname.endsWith(".internal")) return undefined;
     if (isNonPublicIpv6(hostname)) return undefined;
     return url.toString();
