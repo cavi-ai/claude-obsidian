@@ -75,6 +75,7 @@ function converse(deps: CliCompletionDeps, req: CompletionRequest, child: CliChi
       }, KILL_GRACE_MS);
     };
     const armIdle = (): void => {
+      if (settled) return;
       if (idleTimer) window.clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => settle(() => {
         terminate();
@@ -107,6 +108,10 @@ function converse(deps: CliCompletionDeps, req: CompletionRequest, child: CliChi
       armIdle();
       stderr = (stderr + String(chunk)).slice(-STDERR_TAIL);
     });
+    child.stdin.on?.("error", (err) => settle(() => {
+      terminate();
+      reject(new Error(`Could not write to ${backend.label}: ${err.message}`));
+    }));
     child.on("error", (err) => settle(() => reject(new Error(`${backend.label} failed to start: ${err.message}`))));
     child.on("exit", (code) => {
       exited = true;

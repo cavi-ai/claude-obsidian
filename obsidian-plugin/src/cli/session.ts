@@ -222,6 +222,11 @@ export class CliSession implements AgentTurnRunner {
 
   private attach(child: CliChild): CliChild {
     const parser = new StreamJsonParser((line) => this.deps.backend.parseLine(line));
+    child.stdin.on?.("error", (err) => {
+      const turn = this.active;
+      if (this.child !== child || !turn) return;
+      turn.settle({ text: this.text(turn), trace: turn.trace, error: new Error(`Could not write to ${this.deps.backend.label}: ${err.message}`) });
+    });
     child.stdout.on("data", (chunk) => {
       if (this.child !== child) return;
       for (const ev of parser.push(String(chunk))) this.onEvent(ev);

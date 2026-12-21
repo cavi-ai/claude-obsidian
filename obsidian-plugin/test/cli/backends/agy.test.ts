@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { agyBackend, buildAgyArgv, buildAgyCompletionArgv, MAX_AGY_ARGV_PROMPT_BYTES, parseAgyLine } from "../../../src/cli/backends/agy";
+import { agyBackend, buildAgyArgv, buildAgyCompletionArgv, checkAgyWindowsCommandLine, parseAgyLine } from "../../../src/cli/backends/agy";
 import { parseAgyModels } from "../../../src/cli/modelDiscovery";
 import type { CliArgvInput } from "../../../src/cli/backends/types";
 
@@ -79,10 +79,18 @@ describe("buildAgyArgv and buildAgyCompletionArgv", () => {
     ]);
   });
 
-  it("rejects prompts exceeding MAX_AGY_ARGV_PROMPT_BYTES with actionable guidance", () => {
-    const huge = "x".repeat(MAX_AGY_ARGV_PROMPT_BYTES + 1);
-    expect(() => buildAgyArgv({ ...baseInput, message: huge })).toThrow(/command-line limit/i);
-    expect(() => buildAgyCompletionArgv({ model: "", cwd: "/tmp/vault", message: huge })).toThrow(/command-line limit/i);
+  it("counts UTF-8 prompt bytes, the print flag, and the NUL in both argument builders", () => {
+    const message = "é".repeat(65_531) + "x";
+    expect(buildAgyArgv({ ...baseInput, message }).at(-1)).toBe(`--print=${message}`);
+    expect(() => buildAgyArgv({ ...baseInput, message: message + "x" })).toThrow(/command-line limit/i);
+    expect(() => buildAgyCompletionArgv({ model: "", cwd: "/tmp/vault", message: message + "x" })).toThrow(/command-line limit/i);
+  });
+
+  it("counts the executable, UTF-16 units, and escaping in the Windows command line", () => {
+    const argument = `--print=${"😀".repeat(16_373)}"`;
+    expect(() => checkAgyWindowsCommandLine("agy.exe", [argument])).not.toThrow();
+    expect(() => checkAgyWindowsCommandLine("agy.exe", [`${argument}\\`])).toThrow(/Windows command-line limit/);
+    expect(() => checkAgyWindowsCommandLine("agy.exe", ["--sandbox", argument])).toThrow(/Windows command-line limit/);
   });
 });
 

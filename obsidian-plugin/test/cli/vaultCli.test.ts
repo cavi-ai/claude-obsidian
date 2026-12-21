@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { App } from "obsidian";
 import { COMPANION_VAULT_CLI_SOURCE, companionDataDir, vaultCliScriptPath } from "../../src/cli/vaultCli";
 import { COMPANION_APP_DIR, companionDataDir as sharedCompanionDataDir } from "../../src/integrations/bridgePaths";
 import { GLOBAL_SKILL_HOSTS, buildCompanionVaultSkillMd } from "../../src/integrations/skillTemplate";
+import { McpHttpServer } from "../../src/mcp/server";
+import { VaultTools } from "../../src/mcp/vaultTools";
 
 const execFileAsync = promisify(execFile);
 
@@ -249,23 +252,24 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     const platform = process.platform === "win32" ? "win32" : process.platform === "linux" ? "linux" : "darwin";
     const env = { HOME: tmp, USERPROFILE: tmp, XDG_CONFIG_HOME: tmp, APPDATA: tmp };
     const dataDir = companionDataDir(platform, tmp, env);
-    const vaultConnDir = path.join(dataDir, "vaults", "Work-deadbeef");
+    const vaultName = "Research..Archive";
+    const vaultConnDir = path.join(dataDir, "vaults", `${vaultName}-deadbeef`);
     await fs.mkdir(vaultConnDir, { recursive: true });
     const connPath = path.join(vaultConnDir, "bridge.json");
-    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token: secret, vault: "Work", vaultPath: "/vaults/Work" }), "utf8");
+    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token: secret, vault: vaultName }), "utf8");
     await fs.writeFile(path.join(dataDir, "bridge.json"), JSON.stringify({ url: bridge.url, token: secret, vault: "Default", vaultPath: "/vaults/Default" }), "utf8");
 
-    const status = await runCli(script, ["status", "--vault", "Work", "--no-launch"], env);
+    const status = await runCli(script, ["status", "--vault", vaultName, "--no-launch"], env);
     expect(status.code).toBe(0);
     expect(status.stdout).not.toContain(secret);
     expect(status.stderr).not.toContain(secret);
-    expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, vault: "Work" });
+    expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, vault: vaultName });
 
     const vaults = await runCli(script, ["vaults"], env);
     expect(vaults.code).toBe(0);
     expect(vaults.stdout).not.toContain(secret);
     const list = JSON.parse(vaults.stdout) as { vaults: { name: string }[] };
-    expect(list.vaults.map((v) => v.name).sort()).toEqual(["Default", "Work"]);
+    expect(list.vaults.map((v) => v.name).sort()).toEqual(["Default", vaultName]);
 
     const search = await runCli(script, ["search", "rag", "--curation", "inbox", "--tag", "ai", "--limit", "5", "--connection", connPath, "--no-launch"], env);
     expect(search.code).toBe(0);
@@ -312,6 +316,8 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
   });
 
   it.each([
+    ".",
+    "..",
     "../../escape",
     "a/b",
     "a\\b",
@@ -342,7 +348,38 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, code: "NON_LOOPBACK_URL" });
   });
 
-  it("supports curate (including writes-disabled guidance) and active subcommands", async () => {
+  it("prints usage for --help without a bridge connection", async () => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    const result = await runCli(script, ["--help", "--connection", path.join(tmp, "missing.json"), "--no-launch"], {});
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Usage: companion-vault");
+  });
+
+  it("persists a curation change through the MCP server", async () => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    const connection = path.join(tmp, "bridge.json");
+    const token = "curation-test-token";
+    const app = new App();
+    const note = app.vault.seed("Notes/Clip.md", "---\ncuration_status: inbox\n---\n# Clip\n");
+    const tools = new VaultTools(app as never, { allowWrites: true, defaultFolder: "Claude" });
+    const bridge = new McpHttpServer({ port: 0, token, serverInfo: { name: "obsidian-vault", version: "1.0.0" } }, tools);
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    await bridge.start();
+    try {
+      const url = `http://127.0.0.1:${bridge.address()!.port}/mcp`;
+      await fs.writeFile(connection, JSON.stringify({ url, token }), "utf8");
+      const result = await runCli(script, ["curate", note.path, "promoted", "--connection", connection, "--no-launch", "--no-lens"], {});
+      expect(result.code).toBe(0);
+      expect(await app.vault.cachedRead(note)).toContain('curation_status: "promoted"');
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  it("reports invalid curation and disabled writes, and reads active notes", async () => {
     const tmp = await makeTempDir();
     const token = "curate-token";
     const script = path.join(tmp, "companion-vault.mjs");
@@ -351,13 +388,6 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     const okBridge = await startMockMcpBridge(token, [], { activeNote: { path: "Notes/Current.md", selection: "focus" } });
     const okConn = path.join(tmp, "ok.json");
     await fs.writeFile(okConn, JSON.stringify({ url: okBridge.url, token }), "utf8");
-
-    const curated = await runCli(script, ["curate", "Notes/Clip.md", "promoted", "--connection", okConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
-    expect(curated.code).toBe(0);
-    expect(JSON.parse(curated.stdout)).toEqual({
-      called: "update_frontmatter",
-      args: { path: "Notes/Clip.md", set: { curation_status: "promoted" } },
-    });
 
     const badStatus = await runCli(script, ["curate", "Notes/Clip.md", "maybe", "--connection", okConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
     expect(badStatus.code).toBe(1);
@@ -390,7 +420,7 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     await fs.mkdir(repoDir, { recursive: true });
     await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
     await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token }), "utf8");
-    await fs.writeFile(path.join(repoDir, ".vault-lens.json"), JSON.stringify({ tag: "ml", curation: "promoted", limit: 7 }), "utf8");
+    await fs.writeFile(path.join(repoDir, ".vault-lens.json"), JSON.stringify({ vault: "Research..Archive", tag: "ml", curation: "promoted", limit: 7 }), "utf8");
 
     const runInRepo = async (args: string[]) => {
       try {

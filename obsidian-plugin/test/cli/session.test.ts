@@ -7,7 +7,7 @@ import { mcpConfigJson } from "../../src/cli/argv";
 import type { CompletionRequest } from "../../src/providers/types";
 import type { CliArgvInput } from "../../src/cli/backends/types";
 
-class FakeStdin {
+class FakeStdin extends EventEmitter {
   writes: string[] = [];
   ended = false;
   write(chunk: string, cb?: (err?: Error | null) => void): boolean { this.writes.push(chunk); cb?.(null); return true; }
@@ -473,6 +473,7 @@ describe("CliSession per-turn (codex, opencode)", () => {
     });
     const r = await s.run(req, { onText: () => undefined });
     expect(r.error?.message).toMatch(/Could not write to Codex: EPIPE/);
+    expect(() => child.stdin.emit("error", new Error("EPIPE"))).not.toThrow();
   });
 
   it("interrupt during drain settles the turn as aborted without waiting for close", async () => {

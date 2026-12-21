@@ -111,9 +111,8 @@ function discoverVaults(baseDir) {
 }
 
 function isSafeVaultName(name) {
-  if (typeof name !== "string" || !name.trim()) return false;
-  if (name.includes("/") || name.includes("\\") || name.includes("..") || name.includes("\0")) return false;
-  return true;
+  if (typeof name !== "string" || !name.trim() || /^[. ]+$/.test(name.trim())) return false;
+  return !name.includes("/") && !name.includes("\\") && !name.includes("\0");
 }
 
 function resolveConnectionPath(opts, baseDir) {
@@ -216,6 +215,7 @@ function parseArgs(raw) {
   const positional = [];
   for (let i = 0; i < raw.length; i += 1) {
     const arg = raw[i];
+    if (arg === "--help" || arg === "-h") return { opts, command: "help", rest: [] };
     if (arg === "--no-launch") { opts.noLaunch = true; continue; }
     if (arg === "--no-lens") { opts.noLens = true; continue; }
     if (arg === "--json") { opts.json = true; continue; }
@@ -411,7 +411,7 @@ async function main() {
   let activeSecret = "";
 
   try {
-    if (command === "help" || command === "--help" || command === "-h") {
+    if (command === "help") {
       process.stdout.write(usageText() + "\n");
       return;
     }
@@ -540,7 +540,7 @@ async function main() {
         }
         const answer = await client.rpc("tools/call", {
           name: "update_frontmatter",
-          arguments: { path: notePath, set: { curation_status: status } },
+          arguments: { path: notePath, fields: { curation_status: status } },
         }, 1);
         const errMsg = answer.error?.message || "";
         const resultErrText = answer.result?.isError && Array.isArray(answer.result.content)

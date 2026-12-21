@@ -2,6 +2,7 @@
 
 import type { CliChild } from "./session";
 import type { CliBackend } from "./backends/types";
+import { AGY_PRINT_PREFIX, checkAgyWindowsCommandLine } from "./backends/agy";
 import { claudeExecutableCandidates } from "../integrations/desktopRuntime";
 import type { DesktopPlatform } from "../integrations/desktop";
 import { listCodexModels, parseAgyModels, parseOpenCodeModels, type CliModel } from "./modelDiscovery";
@@ -193,6 +194,9 @@ export function createNodeCliRuntime(): CliRuntime {
       await fs.rm(file, { force: true });
     },
     spawn(executable, argv, cwd, env) {
+      if (platform === "win32" && argv.some((argument) => argument.startsWith(AGY_PRINT_PREFIX))) {
+        checkAgyWindowsCommandLine(executable, argv);
+      }
       return spawn(executable, argv, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv(env) }) as unknown as CliChild;
     },
   };
