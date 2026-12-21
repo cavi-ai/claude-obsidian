@@ -88,4 +88,47 @@ describe("Claude models from the Models API", () => {
     await registry.refresh();
     expect(registry.models()).toEqual(CLAUDE_MODELS);
   });
+
+  it("asks again once the list is stale, so a model released mid-session appears", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+      requestUrlMock.mockResolvedValue({ status: 200, json: apiResponse, text: "" });
+      const { registry } = rig();
+      expect(await registry.refresh()).toBe(true);
+      const released = { ...apiResponse, data: [...apiResponse.data, { type: "model", id: "claude-later-8", display_name: "Claude Later 8", created_at: "2026-12-21T00:00:00Z" }] };
+      requestUrlMock.mockResolvedValue({ status: 200, json: released, text: "" });
+      expect(await registry.refresh()).toBe(false);
+      expect(registry.models().map((m) => m.id)).not.toContain("claude-later-8");
+      vi.setSystemTime(new Date("2026-12-21T12:00:00Z"));
+      expect(await registry.refresh()).toBe(true);
+      expect(registry.models().map((m) => m.id)).toContain("claude-later-8");
+      expect(await registry.refresh()).toBe(false);
+      expect(requestUrlMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([500, 200])("retries a stale refresh immediately after a status %i response with no models", async status => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      requestUrlMock.mockResolvedValue({ status: 200, json: apiResponse, text: "" });
+      const { registry } = rig();
+      expect(await registry.refresh()).toBe(true);
+      const cached = registry.models();
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      requestUrlMock.mockResolvedValueOnce({ status, json: { data: [] }, text: "" });
+      expect(await registry.refresh()).toBe(false);
+      expect(registry.models()).toBe(cached);
+
+      const released = { type: "model", id: "claude-later-8", display_name: "Claude Later 8" };
+      requestUrlMock.mockResolvedValue({ status: 200, json: { data: [...apiResponse.data, released] }, text: "" });
+      expect(await registry.refresh()).toBe(true);
+      expect(registry.models()).toContainEqual({ id: released.id, label: released.display_name });
+      expect(requestUrlMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
