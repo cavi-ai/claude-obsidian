@@ -171,4 +171,18 @@ describe("Tidy request to reviewed write", () => {
     expect(await r.app.vault.read(r.file)).toContain("teh plants");
     expect(await r.app.vault.read(second)).toContain("teh plants");
   });
+
+  it("clears the Stop action on the Activity card when Tidy fails", async () => {
+    const r = rig();
+    vi.spyOn(r.router.anthropic, "stream").mockImplementation(async (_request, handlers) => {
+      handlers.onText("not valid json");
+      handlers.onDone("not valid json");
+    });
+
+    await r.flows.enrichNoteFlow(r.file, options);
+
+    const record = r.activity.snapshot().records[0];
+    expect(record).toMatchObject({ state: "needs-attention", recovery: [] });
+    expect(record?.technicalDetails).toContain("copyedit reply was incomplete");
+  });
 });

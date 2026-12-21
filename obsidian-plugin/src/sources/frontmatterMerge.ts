@@ -16,7 +16,12 @@ function unionTags(existing: unknown, added: unknown): string[] {
 const SYSTEM_KEYS = new Set(["type", "source_enriched", "schema_version", "captured_at", "enriched_by"]);
 
 function missing(value: unknown): boolean {
-  return value === undefined || value === null || (typeof value === "string" && value.trim().length === 0) || (Array.isArray(value) && value.length === 0);
+  return (
+    value === undefined
+    || value === null
+    || (typeof value === "string" && value.trim().length === 0)
+    || (Array.isArray(value) && value.every((item) => item === null || item === undefined || (typeof item === "string" && item.trim().length === 0)))
+  );
 }
 
 /** Parse the actual note, never a potentially stale metadata-cache entry. */
