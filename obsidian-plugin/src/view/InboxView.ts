@@ -378,8 +378,8 @@ export class InboxView extends ItemView {
         ? known
         : detail?.state === "error"
           ? { state: "error" as const, message: `Couldn't enrich — ${detail.message}` }
-          : known?.state === "success"
-            ? known
+          : detail?.state === "success"
+            ? { state: "success" as const, message: detail.message }
             : { state: "running" as const, message: batch.currentItem === path ? "Enriching…" : "Waiting…" }
       : known ?? (detail?.state === "error"
         ? { state: "error" as const, message: `Couldn't enrich — ${detail.message}` }
@@ -572,7 +572,6 @@ export class InboxView extends ItemView {
         completed++;
         if (outcome.status === "enriched") {
           enriched++;
-          this.enrichmentFeedback.set(item.path, { state: "success", message: "Enriched" });
           this.updateFileFeedbackEl(item.path, { state: "success", message: "Enriched" });
           this.plugin.activity.update(activityId, {
             completed,

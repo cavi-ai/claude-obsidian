@@ -1,5 +1,5 @@
 import { App, clearNotices, getLastOpenedModal, getNoticeMessages, TFolder, type TFile } from "obsidian";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityStore } from "../../src/activity/store";
 import { ClippingsController } from "../../src/sources/clippings";
 import { EnrichmentQualityError } from "../../src/sources/enrichmentQuality";
@@ -45,7 +45,7 @@ describe("organize auto-apply", () => {
   it("files enriched clippings without the review", async () => {
     const app = new App();
     const opened = getLastOpenedModal();
-    const clip = app.vault.seed("Clippings/x.md", "---\nsource_enriched: true\n---\n\nBody.", { frontmatter: { source_enriched: true, title: "Garden tips", summary: "Tips." } });
+    const clip = app.vault.seed("Clippings/x.md", "---\nsource_enriched: true\ntitle: Garden tips\nsummary: Tips.\n---\n\nBody.");
     const organize = controller(app, [{ path: "Clippings/x.md", domain: "garden" }], true);
     await organize.organizeClippings();
     expect(getLastOpenedModal()).toBe(opened);
@@ -53,9 +53,9 @@ describe("organize auto-apply", () => {
     expect(getNoticeMessages()).toEqual(["Organized 1 clipping into Library/."]);
   });
 
-  it("continues organizing remaining clippings when one fails enrichment quality", async () => {
+  it("organizes only successfully enriched clips even when cache entries are stale", async () => {
     const app = new App();
-    const bad = app.vault.seed("Clippings/bad.md", "Bad clip.");
+    const bad = app.vault.seed("Clippings/bad.md", "Bad clip.", { frontmatter: { source_enriched: true, title: "Old title" } });
     const good = app.vault.seed("Clippings/good.md", "Good clip.");
     const settings = { ...structuredClone(DEFAULT_SETTINGS), enrichAutoApply: true, sourceInboxFolder: "Clippings", clipOrganizedFolder: "Library" };
     const enrichFile = async (file: TFile) => {
@@ -63,17 +63,17 @@ describe("organize auto-apply", () => {
         return { status: "failed" as const, error: new EnrichmentQualityError(["fields.author: expected string"]) };
       }
       await app.vault.modify(file, "---\nsource_enriched: true\ntitle: Good tips\nsummary: Helpful.\n---\n\nGood clip.");
-      app.vault.seed(file.path, "---\nsource_enriched: true\ntitle: Good tips\nsummary: Helpful.\n---\n\nGood clip.", {
-        frontmatter: { source_enriched: true, title: "Good tips", summary: "Helpful." },
-      });
       return { status: "enriched" as const };
     };
+    const complete = vi.fn(async (_role: string, _req: { user: string }) => ({
+      text: JSON.stringify([{ path: good.path, domain: "garden" }, { path: bad.path, domain: "garden" }]),
+    }));
     const organize = new ClippingsController({
       app,
       settings: () => settings,
       activity: () => new ActivityStore(),
       enrichment: () => ({ enrichFile }) as never,
-      router: () => ({ complete: async () => ({ text: JSON.stringify([{ path: good.path, domain: "garden" }]) }) }) as never,
+      router: () => ({ complete }) as never,
       diagnostics: () => ({ log: () => {} }) as never,
       providerErrorHint: () => null,
     });
@@ -81,7 +81,9 @@ describe("organize auto-apply", () => {
     await organize.organizeClippings();
 
     expect(bad.path).toBe("Clippings/bad.md");
-    expect(app.vault.getAbstractFileByPath("Library/garden/Good tips.md")).not.toBeNull();
+    expect(good.path).toBe("Library/garden/Good tips.md");
+    expect(complete.mock.calls[0]?.[1].user).toContain("Helpful.");
+    expect(complete.mock.calls[0]?.[1].user).not.toContain("Clippings/bad.md");
     expect(getNoticeMessages().at(-1)).toBe("Organized 1 clipping into Library/. 1 clip couldn't be enriched and stayed in Clippings/.");
   });
 
@@ -120,12 +122,15 @@ describe("organize auto-apply", () => {
     expect(getNoticeMessages().at(-1)).toBe("Organizing stopped — Utility backend unavailable");
   });
 
-  it("reuses one Activity card ID when organizeClippings is retried", async () => {
+  it("protects the running Activity card and reuses it on retry", async () => {
     const app = new App();
     app.vault.seed("Clippings/clip.md", "Clip.");
     const activity = new ActivityStore();
     const settings = { ...structuredClone(DEFAULT_SETTINGS), enrichAutoApply: true, sourceInboxFolder: "Clippings", clipOrganizedFolder: "Library" };
-    const enrichFile = async () => ({ status: "failed" as const, error: new EnrichmentQualityError(["fields.author: expected string"]) });
+    const failure = { status: "failed" as const, error: new EnrichmentQualityError(["fields.author: expected string"]) };
+    let finishEnrichment!: (result: typeof failure) => void;
+    const enrichFile = vi.fn(async () => failure)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishEnrichment = resolve; }));
     const organize = new ClippingsController({
       app,
       settings: () => settings,
@@ -136,9 +141,19 @@ describe("organize auto-apply", () => {
       providerErrorHint: () => null,
     });
 
-    await organize.organizeClippings();
+    const pending = organize.organizeClippings();
+    await vi.waitFor(() => expect(finishEnrichment).toBeTypeOf("function"));
+    try {
+      await organize.organizeClippings();
+      expect(enrichFile).toHaveBeenCalledOnce();
+      expect(activity.snapshot().records[0]).toMatchObject({ id: "clippings:organize", state: "running" });
+    } finally {
+      finishEnrichment(failure);
+      await pending;
+    }
     await organize.organizeClippings();
 
+    expect(enrichFile).toHaveBeenCalledTimes(2);
     const records = activity.snapshot().records;
     expect(records).toHaveLength(1);
     expect(records[0]?.id).toBe("clippings:organize");
