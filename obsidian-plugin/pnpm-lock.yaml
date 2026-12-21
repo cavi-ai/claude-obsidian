@@ -22,8 +22,8 @@ importers:
         specifier: ^4.3.2
         version: 4.3.2(@types/node@26.6.6)
       defuddle:
-        specifier: ^0.19.11
-        version: 0.19.11
+        specifier: ^0.19.13
+        version: 0.19.13
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
@@ -1183,8 +1183,8 @@ packages:
     resolution: {integrity: sha512-8QmQKqEASLd5nx0U1B1okLElbUuuttJ/AnYmRXbbbGDWh6uS208EjD4Xqq/I9wK7u0v6O08XhTWnt5XtEbR6Dg==}
     engines: {node: '>= 0.4'}
 
-  defuddle@0.19.11:
-    resolution: {integrity: sha512-+o3W1yvYbKmXXMqr9cBoQqzVG9BOP2oAYt6nTA+xLtzUGjRg/iCOGbr+lEV5DzExh7cfDpSHPfqtZ403r/u77A==}
+  defuddle@0.19.13:
+    resolution: {integrity: sha512-BMrCxWUmHge6o8ZBKRDTFxXNSfGDiWiV2rzJLh9vVMJnDExzCvLzaSrSH1mwa/sZZtCBa3Z+jccCXNblj3qnCg==}
     hasBin: true
 
   dequal@2.0.3:
@@ -3336,7 +3336,7 @@ snapshots:
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
 
-  defuddle@0.19.11:
+  defuddle@0.19.13:
     dependencies:
       commander: 12.1.0
       mathml-to-latex: 1.8.0
