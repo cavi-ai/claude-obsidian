@@ -119,4 +119,30 @@ describe("organize auto-apply", () => {
     expect(second.path).toBe("Clippings/second.md");
     expect(getNoticeMessages().at(-1)).toBe("Organizing stopped — Utility backend unavailable");
   });
+
+  it("reuses one Activity card ID when organizeClippings is retried", async () => {
+    const app = new App();
+    app.vault.seed("Clippings/clip.md", "Clip.");
+    const activity = new ActivityStore();
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), enrichAutoApply: true, sourceInboxFolder: "Clippings", clipOrganizedFolder: "Library" };
+    const enrichFile = async () => ({ status: "failed" as const, error: new EnrichmentQualityError(["fields.author: expected string"]) });
+    const organize = new ClippingsController({
+      app,
+      settings: () => settings,
+      activity: () => activity,
+      enrichment: () => ({ enrichFile }) as never,
+      router: () => ({ complete: async () => ({ text: "[]" }) }) as never,
+      diagnostics: () => ({ log: () => {} }) as never,
+      providerErrorHint: () => null,
+    });
+
+    await organize.organizeClippings();
+    await organize.organizeClippings();
+
+    const records = activity.snapshot().records;
+    expect(records).toHaveLength(1);
+    expect(records[0]?.id).toBe("clippings:organize");
+    expect(records[0]?.state).toBe("needs-attention");
+    expect(records[0]?.recovery).toEqual([]);
+  });
 });

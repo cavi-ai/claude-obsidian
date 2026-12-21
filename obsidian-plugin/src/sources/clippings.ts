@@ -117,7 +117,7 @@ export class ClippingsController {
       return;
     }
 
-    const pending = beginActivity(this.deps.activity(), `Organizing ${files.length} clipping${files.length === 1 ? "" : "s"}…`);
+    const pending = beginActivity(this.deps.activity(), `Organizing ${files.length} clipping${files.length === 1 ? "" : "s"}…`, "vault-task", "clippings:organize");
     try {
       // 1) Enrich anything not yet enriched. A systemic utility unavailability
       // (denied mobile fallback, invalid endpoint) stops immediately; per-file
