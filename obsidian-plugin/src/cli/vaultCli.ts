@@ -3,6 +3,12 @@
 // dependency-free Node ESM source written to disk.
 
 import { COMPANION_APP_DIR, companionDataDir } from "../integrations/bridgePaths";
+import {
+  BRIDGE_LAUNCH_OBSIDIAN_SOURCE,
+  BRIDGE_LOOPBACK_CHECK_SOURCE,
+  BRIDGE_PARSE_MESSAGES_SOURCE,
+  bridgeDataDirExpression,
+} from "../integrations/bridgeClientSource";
 import type { DesktopPlatform } from "../integrations/desktop";
 
 export { companionDataDir };
@@ -31,11 +37,12 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-const FOLDER = "${COMPANION_APP_DIR}";
 const CONNECTION_FILE = "${CONNECTION_FILE}";
+const LENS_FILE = ".vault-lens.json";
 const LAUNCH_WAIT_MS = 30000;
 const RETRY_MS = 500;
 const VALID_CURATION = new Set(["inbox", "promoted", "rejected"]);
+const FORBIDDEN_LENS_KEYS = new Set(["token", "url", "connection", "authorization", "headers"]);
 const SETUP_STEPS = [
   "Open Obsidian.",
   "Go to Settings -> Companion for Claude -> Desktop integrations.",
@@ -51,14 +58,10 @@ class CliError extends Error {
 }
 
 function dataDir() {
-  if (process.platform === "win32") {
-    return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), FOLDER);
-  }
-  if (process.platform === "linux") {
-    return path.join((process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.trim()) || path.join(os.homedir(), ".config"), FOLDER);
-  }
-  return path.join(os.homedir(), "Library", "Application Support", FOLDER);
+  return ${bridgeDataDirExpression(COMPANION_APP_DIR)};
 }
+
+${BRIDGE_LOOPBACK_CHECK_SOURCE}
 
 function redact(text, secret) {
   const s = String(text ?? "");
@@ -107,9 +110,18 @@ function discoverVaults(baseDir) {
   return found;
 }
 
+function isSafeVaultName(name) {
+  if (typeof name !== "string" || !name.trim()) return false;
+  if (name.includes("/") || name.includes("\\") || name.includes("..") || name.includes("\0")) return false;
+  return true;
+}
+
 function resolveConnectionPath(opts, baseDir) {
   if (opts.connection) return path.resolve(opts.connection);
   if (opts.vault) {
+    if (!isSafeVaultName(opts.vault)) {
+      throw new CliError("Invalid vault name.", "INVALID_VAULT", 2);
+    }
     const wanted = opts.vault.toLowerCase();
     const all = discoverVaults(baseDir);
     const exact = all.find((v) => v.name.toLowerCase() === wanted);
@@ -126,6 +138,9 @@ function loadConnection(connPath) {
   if (!value || typeof value.url !== "string" || !value.url || typeof value.token !== "string" || !value.token) {
     return null;
   }
+  if (!isLoopbackBridgeUrl(value.url)) {
+    throw new CliError("Refused non-loopback bridge URL in connection file.", "NON_LOOPBACK_URL", 2);
+  }
   return {
     url: value.url,
     token: value.token,
@@ -135,12 +150,74 @@ function loadConnection(connPath) {
   };
 }
 
+function loadVaultLens(startDir) {
+  let dir = path.resolve(startDir);
+  while (true) {
+    const candidate = path.join(dir, LENS_FILE);
+    if (fs.existsSync(candidate)) {
+      const parsed = readJson(candidate);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new CliError("Invalid .vault-lens.json: expected a JSON object.", "UNSAFE_LENS", 2);
+      }
+      for (const key of Object.keys(parsed)) {
+        if (FORBIDDEN_LENS_KEYS.has(key.toLowerCase())) {
+          throw new CliError("Refused .vault-lens.json containing forbidden key: " + key, "UNSAFE_LENS", 2);
+        }
+      }
+      const lens = {};
+      if (parsed.vault !== undefined) {
+        if (typeof parsed.vault !== "string" || !isSafeVaultName(parsed.vault)) {
+          throw new CliError("Invalid vault in .vault-lens.json.", "UNSAFE_LENS", 2);
+        }
+        lens.vault = parsed.vault;
+      }
+      for (const field of ["tag", "type", "project"]) {
+        if (parsed[field] !== undefined) {
+          if (typeof parsed[field] !== "string") {
+            throw new CliError("Invalid " + field + " in .vault-lens.json.", "UNSAFE_LENS", 2);
+          }
+          lens[field] = parsed[field];
+        }
+      }
+      if (parsed.curation !== undefined) {
+        const cur = typeof parsed.curation === "string" ? parsed.curation.trim().toLowerCase() : "";
+        if (!VALID_CURATION.has(cur)) {
+          throw new CliError("Invalid curation in .vault-lens.json (expected inbox, promoted, or rejected).", "UNSAFE_LENS", 2);
+        }
+        lens.curation = cur;
+      }
+      if (parsed.limit !== undefined) {
+        if (typeof parsed.limit !== "number" || !Number.isFinite(parsed.limit) || parsed.limit <= 0) {
+          throw new CliError("Invalid limit in .vault-lens.json (expected positive integer).", "UNSAFE_LENS", 2);
+        }
+        lens.limit = String(Math.trunc(parsed.limit));
+      }
+      return lens;
+    }
+    if (fs.existsSync(path.join(dir, ".git"))) return null;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function applyLens(opts, lens) {
+  if (!lens) return;
+  if (!opts.vault && lens.vault !== undefined) opts.vault = lens.vault;
+  for (const field of ["tag", "type", "project", "curation", "limit"]) {
+    if (opts.flags[field] === undefined && lens[field] !== undefined) {
+      opts.flags[field] = lens[field];
+    }
+  }
+}
+
 function parseArgs(raw) {
-  const opts = { vault: undefined, connection: undefined, noLaunch: false, json: false, flags: {} };
+  const opts = { vault: undefined, connection: undefined, noLaunch: false, noLens: false, json: false, flags: {} };
   const positional = [];
   for (let i = 0; i < raw.length; i += 1) {
     const arg = raw[i];
     if (arg === "--no-launch") { opts.noLaunch = true; continue; }
+    if (arg === "--no-lens") { opts.noLens = true; continue; }
     if (arg === "--json") { opts.json = true; continue; }
     if (arg === "--vault") { opts.vault = raw[++i]; continue; }
     if (arg === "--connection") { opts.connection = raw[++i]; continue; }
@@ -169,39 +246,9 @@ function parsePosInt(value, flagName) {
   return Math.trunc(n);
 }
 
-function launchObsidian(vaultName) {
-  const uri = "obsidian://open" + (vaultName ? "?vault=" + encodeURIComponent(vaultName) : "");
-  return new Promise((resolve) => {
-    let child;
-    try {
-      if (process.platform === "win32") {
-        child = spawn("cmd.exe", ["/d", "/s", "/c", 'start "" "' + uri + '"'], { stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
-      } else if (process.platform === "linux") {
-        child = spawn("xdg-open", [uri], { stdio: "ignore" });
-      } else {
-        child = spawn("open", ["-g", uri], { stdio: "ignore" });
-      }
-    } catch {
-      resolve(false);
-      return;
-    }
-    child.on("error", () => resolve(false));
-    child.on("close", (code) => resolve(code === 0));
-  });
-}
+${BRIDGE_LAUNCH_OBSIDIAN_SOURCE}
 
-async function parseMessages(response) {
-  const text = await response.text();
-  const bodies = (response.headers.get("content-type") || "").includes("text/event-stream")
-    ? text.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim())
-    : [text];
-  const messages = [];
-  for (const body of bodies) {
-    if (!body.trim()) continue;
-    try { messages.push(JSON.parse(body)); } catch { /* ignore non-JSON line */ }
-  }
-  return messages;
-}
+${BRIDGE_PARSE_MESSAGES_SOURCE}
 
 function createClient(conn) {
   let session = null;
@@ -342,13 +389,38 @@ function printToolResult(answer, opts, secret) {
   process.stdout.write(redact(text, secret) + "\n");
 }
 
+function usageText() {
+  return [
+    "Usage: companion-vault <command> [args] [--vault NAME] [--connection FILE] [--no-launch] [--no-lens] [--json]",
+    "Commands:",
+    "  status | vaults | tags",
+    "  search <query> [--tag T] [--type T] [--project P] [--curation inbox|promoted|rejected] [--limit N]",
+    "  related <path> [--limit N]",
+    "  read <path> [--offset N] [--max-chars N]",
+    "  list [--folder F] [--limit N] [--cursor C]",
+    "  curate <path> <inbox|promoted|rejected>",
+    "  active | memory | research <project>",
+    "Optional repo-local defaults: .vault-lens.json (vault, tag, type, project, curation, limit; never credentials).",
+  ].join("\n");
+}
+
 async function main() {
   const { opts, command, rest } = parseArgs(process.argv.slice(2));
   const baseDir = dataDir();
-  const connPath = resolveConnectionPath(opts, baseDir);
+  let connPath = path.join(baseDir, CONNECTION_FILE);
   let activeSecret = "";
 
   try {
+    if (command === "help" || command === "--help" || command === "-h") {
+      process.stdout.write(usageText() + "\n");
+      return;
+    }
+
+    if (!opts.noLens && command !== "vaults") {
+      applyLens(opts, loadVaultLens(process.cwd()));
+    }
+    connPath = resolveConnectionPath(opts, baseDir);
+
     if (command === "vaults") {
       writeJson({ vaults: discoverVaults(baseDir) });
       return;
@@ -440,6 +512,57 @@ async function main() {
         return;
       }
 
+      if (command === "active") {
+        const answer = await client.rpc("resources/read", { uri: "obsidian://active" }, 1);
+        if (answer.error) {
+          if (answer.error.code === -32002) {
+            writeJson({ ok: false, code: "NO_ACTIVE_NOTE", message: "No active Markdown note in Obsidian." });
+            process.exitCode = 2;
+            return;
+          }
+          throw new CliError(redact(answer.error.message || "Active note resource unavailable.", activeSecret), "RPC_ERROR", 1);
+        }
+        if (opts.json) {
+          process.stdout.write(redact(JSON.stringify(answer.result, null, 2), activeSecret) + "\n");
+          return;
+        }
+        const contents = Array.isArray(answer.result?.contents) ? answer.result.contents : [];
+        const text = contents.map((c) => c.text || "").join("\n");
+        process.stdout.write(redact(text, activeSecret) + "\n");
+        return;
+      }
+
+      if (command === "curate") {
+        const notePath = rest[0];
+        const status = (rest[1] || "").trim().toLowerCase();
+        if (!notePath || !VALID_CURATION.has(status)) {
+          throw new CliError("Usage: companion-vault curate <path> <inbox|promoted|rejected>", "BAD_ARG", 1);
+        }
+        const answer = await client.rpc("tools/call", {
+          name: "update_frontmatter",
+          arguments: { path: notePath, set: { curation_status: status } },
+        }, 1);
+        const errMsg = answer.error?.message || "";
+        const resultErrText = answer.result?.isError && Array.isArray(answer.result.content)
+          ? answer.result.content.filter((c) => c && c.type === "text").map((c) => c.text).join("\n")
+          : "";
+        if (
+          answer.error?.code === -32601 ||
+          /writes? (?:are |is )?disabled|allow writes/i.test(errMsg) ||
+          /writes? (?:are |is )?disabled|allow writes/i.test(resultErrText)
+        ) {
+          writeJson({
+            ok: false,
+            code: "WRITES_DISABLED",
+            message: "Vault writes are disabled on the Companion MCP bridge. Enable 'Allow writes via MCP' in Obsidian -> Settings -> Companion for Claude -> MCP bridge, then retry.",
+          });
+          process.exitCode = 2;
+          return;
+        }
+        printToolResult(answer, opts, activeSecret);
+        return;
+      }
+
       if (command === "memory") {
         const answer = await client.rpc("resources/read", { uri: "obsidian://memory" }, 1);
         if (answer.error) throw new CliError(redact(answer.error.message || "Memory resource unavailable.", activeSecret), "RPC_ERROR", 1);
@@ -469,12 +592,14 @@ async function main() {
         return;
       }
 
-      throw new CliError("Unknown command: " + command, "BAD_ARG", 1);
+      throw new CliError("Unknown command: " + command + "\n" + usageText(), "BAD_ARG", 1);
     });
   } catch (err) {
     const cliErr = err instanceof CliError ? err : new CliError(String(err?.message || err), "ERROR", 1);
     const safeMsg = redact(cliErr.message, activeSecret);
-    if (command === "status" && cliErr.exitCode === 2) {
+    if (cliErr.code === "INVALID_VAULT" || cliErr.code === "NON_LOOPBACK_URL" || cliErr.code === "UNSAFE_LENS") {
+      writeJson({ ok: false, code: cliErr.code, connectionPath: connPath, message: safeMsg });
+    } else if (command === "status" && cliErr.exitCode === 2) {
       writeJson({ ok: false, code: cliErr.code, connectionPath: connPath, message: safeMsg, setup: SETUP_STEPS });
     } else {
       process.stderr.write(safeMsg + "\n");
