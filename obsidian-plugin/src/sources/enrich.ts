@@ -1,5 +1,5 @@
 import { App, TFile, normalizePath } from "obsidian";
-import type { FieldValue, RawCapture, SourceRecord, SourceType, SourceTypeSchema } from "./types";
+import type { FieldType, FieldValue, RawCapture, SourceRecord, SourceType, SourceTypeSchema } from "./types";
 import { clipNeedsPage, detectType, parseClipUrl } from "./detect";
 import { getSchema, type SchemaOverrides } from "./registry";
 import { parseCsvMeta } from "./csvMeta";
@@ -75,6 +75,33 @@ function sanitizeFields(fields: Record<string, FieldValue>): Record<string, Fiel
   return out;
 }
 
+/**
+ * Coerce compatible Web Clipper / Obsidian Properties representations
+ * (e.g. `author: ["[[Jane Doe]]"]`, `authors: "Jane Doe"`, YAML `Date` values)
+ * while leaving incompatible types and secret-bearing values untouched so
+ * validation still rejects them.
+ */
+function coerceExistingFieldValue(type: FieldType, value: unknown): unknown {
+  if (type === "string" && Array.isArray(value) && value.every((item) => item === null || item === undefined || typeof item === "string")) {
+    const parts = value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
+    return parts.length > 0 ? parts.join(", ") : undefined;
+  }
+  if (type === "string[]") {
+    if (typeof value === "string") {
+      const parts = value.split(",").map((item) => item.trim()).filter(Boolean);
+      return parts.length > 0 ? parts : undefined;
+    }
+    if (Array.isArray(value) && value.every((item) => item === null || item === undefined || typeof item === "string")) {
+      const parts = value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
+      return parts.length > 0 ? parts : undefined;
+    }
+  }
+  if (type === "date" && value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  return value;
+}
+
 /** Rehydrate only source-owned values from the final atomic frontmatter merge. */
 function mergedSourceRecord(
   frontmatter: Readonly<Record<string, unknown>>,
@@ -84,7 +111,9 @@ function mergedSourceRecord(
 ): SourceRecord {
   const fields: Record<string, unknown> = {};
   for (const field of schema.fields) {
-    if (Object.prototype.hasOwnProperty.call(frontmatter, field.key)) fields[field.key] = frontmatter[field.key];
+    if (!Object.prototype.hasOwnProperty.call(frontmatter, field.key)) continue;
+    const coerced = coerceExistingFieldValue(field.type, frontmatter[field.key]);
+    if (coerced !== undefined) fields[field.key] = coerced;
   }
   return {
     type: frontmatter.type,
@@ -109,11 +138,12 @@ export function prefilledFields(schema: SourceTypeSchema, frontmatter: Record<st
   if (!frontmatter) return out;
   for (const field of schema.fields) {
     if (field.source !== "model") continue;
-    const v = frontmatter[field.key];
+    const raw = frontmatter[field.key];
+    if (raw === undefined || raw === null || raw === "") continue;
+    const v = coerceExistingFieldValue(field.type, raw);
     if (v === undefined || v === null || v === "") continue;
     if (field.type === "string[]") {
-      const arr = Array.isArray(v) ? v.map(String).filter(Boolean) : typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      if (arr.length > 0) out[field.key] = arr;
+      if (Array.isArray(v) && v.length > 0 && v.every((item): item is string => typeof item === "string")) out[field.key] = v;
     } else if (field.type === "number") {
       if (typeof v === "number" && Number.isFinite(v)) out[field.key] = v;
     } else if (typeof v === "string" && v.trim()) {

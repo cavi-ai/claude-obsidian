@@ -665,3 +665,164 @@ describe("enrichCapture — clip that arrived empty", () => {
     expect(await app.vault.cachedRead(app.vault.getAbstractFileByPath("Clippings/blocked.md") as TFile)).toBe(EMPTY);
   });
 });
+
+describe("enrichCapture — author and list property normalization", () => {
+  it("accepts Web Clipper author lists without asking the model and preserves the YAML list", async () => {
+    const app = new App();
+    const content = [
+      "---",
+      "type: article",
+      'title: "Making OpenClaw CI faster and 95% cheaper"',
+      "author:",
+      '  - "[[Alice]]"',
+      '  - "Bob"',
+      "site: Example",
+      "source: https://example.com/openclaw-ci",
+      "---",
+      "",
+      "CI runs dropped from 20 minutes to 1 minute.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/openclaw-ci.md", content);
+    let system = "";
+    const complete = async (sys: string) => {
+      system = sys;
+      return JSON.stringify({ summary: "How OpenClaw CI got much faster." });
+    };
+
+    const res = await enrichCapture(deps(app, complete), {
+      kind: "markdown",
+      path: file.path,
+      basename: "openclaw-ci",
+      content,
+    });
+
+    expect(system).not.toContain("- author (");
+    const out = await app.vault.cachedRead(res.file);
+    const fm = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)?.[1] ?? "") as Record<string, unknown>;
+    expect(fm.author).toEqual(["[[Alice]]", "Bob"]);
+    expect(fm.source_enriched).toBe(true);
+    expect(fm.summary).toBe("How OpenClaw CI got much faster.");
+  });
+
+  it("replaces a blank Web Clipper author list with the extracted author", async () => {
+    const app = new App();
+    const content = [
+      "---",
+      "type: article",
+      'title: "Blank author list"',
+      "author:",
+      '  - ""',
+      "site: Example",
+      "source: https://example.com/blank-author",
+      "---",
+      "",
+      "Written by Jane Doe.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/blank-author.md", content);
+    const complete = async () => JSON.stringify({ author: "Jane Doe", summary: "Summary text." });
+
+    const res = await enrichCapture(deps(app, complete), {
+      kind: "markdown",
+      path: file.path,
+      basename: "blank-author",
+      content,
+    });
+
+    const out = await app.vault.cachedRead(res.file);
+    const fm = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)?.[1] ?? "") as Record<string, unknown>;
+    expect(fm.author).toBe("Jane Doe");
+    expect(fm.source_enriched).toBe(true);
+  });
+
+  it("allows an optional null author list when the model also omits author", async () => {
+    const app = new App();
+    const content = [
+      "---",
+      "type: article",
+      'title: "Null author list"',
+      "author:",
+      "  - null",
+      "site: Example",
+      "source: https://example.com/null-author",
+      "---",
+      "",
+      "No author listed.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/null-author.md", content);
+    const complete = async () => JSON.stringify({ author: null, summary: "Summary text." });
+
+    const res = await enrichCapture(deps(app, complete), {
+      kind: "markdown",
+      path: file.path,
+      basename: "null-author",
+      content,
+    });
+
+    const out = await app.vault.cachedRead(res.file);
+    const fm = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)?.[1] ?? "") as Record<string, unknown>;
+    expect(fm.source_enriched).toBe(true);
+    expect(fm.summary).toBe("Summary text.");
+  });
+
+  it("still rejects raw secrets inside an author list", async () => {
+    const app = new App();
+    const content = [
+      "---",
+      "type: article",
+      'title: "Secret in author"',
+      "author:",
+      `  - "${LEAK}"`,
+      "site: Example",
+      "source: https://example.com/secret-author",
+      "---",
+      "",
+      "Body text.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/secret-author.md", content);
+    const complete = async () => JSON.stringify({ summary: "Summary text." });
+
+    await expect(
+      enrichCapture(deps(app, complete), {
+        kind: "markdown",
+        path: file.path,
+        basename: "secret-author",
+        content,
+      }),
+    ).rejects.toThrow("fields.author: contains secret-bearing content");
+    expect(await app.vault.cachedRead(file as TFile)).toBe(content);
+  });
+
+  it("accepts a single string value for the string[] authors property", async () => {
+    const app = new App();
+    const content = [
+      "---",
+      "type: article",
+      'title: "Single authors string"',
+      'authors: "Jane Doe, John Smith"',
+      "site: Example",
+      "source: https://example.com/single-authors",
+      "---",
+      "",
+      "Body text.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/single-authors.md", content);
+    let system = "";
+    const complete = async (sys: string) => {
+      system = sys;
+      return JSON.stringify({ summary: "Summary text." });
+    };
+
+    const res = await enrichCapture(deps(app, complete), {
+      kind: "markdown",
+      path: file.path,
+      basename: "single-authors",
+      content,
+    });
+
+    expect(system).not.toContain("- authors (");
+    const out = await app.vault.cachedRead(res.file);
+    const fm = parseYaml(/^---\n([\s\S]*?)\n---/.exec(out)?.[1] ?? "") as Record<string, unknown>;
+    expect(fm.source_enriched).toBe(true);
+    expect(fm.summary).toBe("Summary text.");
+  });
+});

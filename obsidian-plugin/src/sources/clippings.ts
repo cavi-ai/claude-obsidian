@@ -119,20 +119,34 @@ export class ClippingsController {
 
     const pending = beginActivity(this.deps.activity(), `Organizing ${files.length} clipping${files.length === 1 ? "" : "s"}…`);
     try {
-      // 1) Enrich anything not yet enriched. A failed/denied item aborts the
-      // organizer so it cannot be sent through another provider or defaulted
-      // into a misleading misc move.
+      // 1) Enrich anything not yet enriched. A systemic utility unavailability
+      // (denied mobile fallback, invalid endpoint) stops immediately; per-file
+      // failures stay untouched in the inbox so they never block the rest.
+      const enrichmentFailures: Array<{ path: string; detail: string }> = [];
       for (const file of files) {
         pending.setMessage(file.path);
-        const content = await this.app.vault.cachedRead(file);
-        if (!isSourceEnriched(content)) {
-          const outcome = await this.deps.enrichment().enrichFile(file);
-          if (outcome.status !== "enriched") {
-            const detail = outcome.status === "failed" ? outcome.error.message : outcome.reason;
-            pending.fail(detail);
-            new Notice(`Organizing stopped — ${detail}`);
+        try {
+          const content = await this.app.vault.cachedRead(file);
+          if (!isSourceEnriched(content)) {
+            const outcome = await this.deps.enrichment().enrichFile(file);
+            if (outcome.status === "failed" && outcome.error instanceof UtilityUnavailableError) {
+              pending.fail(outcome.error.message);
+              new Notice(`Organizing stopped — ${outcome.error.message}`);
+              return;
+            }
+            if (outcome.status !== "enriched") {
+              const detail = outcome.status === "failed" ? outcome.error.message : outcome.reason;
+              enrichmentFailures.push({ path: file.path, detail });
+            }
+          }
+        } catch (error) {
+          if (error instanceof UtilityUnavailableError) {
+            pending.fail(error.message);
+            new Notice(`Organizing stopped — ${error.message}`);
             return;
           }
+          const detail = error instanceof Error ? error.message : String(error);
+          enrichmentFailures.push({ path: file.path, detail });
         }
       }
 
@@ -149,6 +163,12 @@ export class ClippingsController {
       }));
       const typedPaths = new Set(typedInboxItems(entries, inbox, base).map((i) => i.path));
       const candidateFiles = files.filter((f) => typedPaths.has(f.path));
+      if (candidateFiles.length === 0 && enrichmentFailures.length > 0) {
+        const detail = enrichmentFailures[0]!.detail;
+        pending.fail(detail);
+        new Notice(`Organizing stopped — ${detail}`);
+        return;
+      }
       const candidates: OrganizeCandidate[] = [];
       const titles = new Map<string, string>();
       const currentDomains = new Map<string, string>();
@@ -194,15 +214,18 @@ export class ClippingsController {
         taken: (p) => this.app.vault.getAbstractFileByPath(p) !== null,
         existingFolders,
       });
+      const skippedEnrichNote = enrichmentFailures.length > 0
+        ? ` ${enrichmentFailures.length} clip${enrichmentFailures.length === 1 ? "" : "s"} couldn't be enriched and stayed in ${inbox}/.`
+        : "";
       pending.finish();
       if (moves.length === 0) {
-        new Notice("Everything is already named and filed.");
+        new Notice(`Everything is already named and filed.${skippedEnrichNote}`);
         return;
       }
       await this.reviewMoves(moves, skipped.length, async (accepted) => {
         const { moved, failed } = await applyOrganizeMoves(this.app, accepted);
         const failedNote = failed.length > 0 ? ` ${failed.length} failed — ${failed[0]!.error}` : "";
-        new Notice(`Organized ${moved} clipping${moved === 1 ? "" : "s"} into ${base}/.${failedNote}`);
+        new Notice(`Organized ${moved} clipping${moved === 1 ? "" : "s"} into ${base}/.${failedNote}${skippedEnrichNote}`);
       });
     } catch (error) {
       pending.fail(error);
@@ -306,11 +329,15 @@ export class ClippingsController {
         }
         const raw = await this.deps.enrichment().runEnrich(file, false);
         // A denied or fail-closed utility is systemic: nothing may reach the chat model after it.
-        const outcome: EnrichOutcomeLike = raw.status === "failed" && raw.error instanceof UtilityUnavailableError
-          ? { status: "skipped", reason: raw.error.message }
+        if (raw.status === "failed" && raw.error instanceof UtilityUnavailableError) {
+          results.push({ path: file.path, outcome: { status: "skipped", reason: raw.error.message } });
+          break;
+        }
+        // Per-file skips (e.g. empty notes) drop only that clip rather than blocking the queue.
+        const outcome: EnrichOutcomeLike = raw.status === "skipped"
+          ? { status: "failed", error: new Error(raw.reason) }
           : raw;
         results.push({ path: file.path, outcome });
-        if (outcome.status === "skipped") break;
       }
       const partition = partitionEnrichOutcomes(results);
       if (partition.stopReason) {

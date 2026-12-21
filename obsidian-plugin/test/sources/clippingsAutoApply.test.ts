@@ -2,6 +2,8 @@ import { App, clearNotices, getLastOpenedModal, getNoticeMessages, TFolder, type
 import { beforeEach, describe, expect, it } from "vitest";
 import { ActivityStore } from "../../src/activity/store";
 import { ClippingsController } from "../../src/sources/clippings";
+import { EnrichmentQualityError } from "../../src/sources/enrichmentQuality";
+import { UtilityUnavailableError } from "../../src/providers/endpointPolicy";
 import { DEFAULT_SETTINGS } from "../../src/types";
 
 function controller(app: App, reply: unknown[], enrichAutoApply: boolean): ClippingsController {
@@ -49,5 +51,72 @@ describe("organize auto-apply", () => {
     expect(getLastOpenedModal()).toBe(opened);
     expect(clip.path).toBe("Library/garden/Garden tips.md");
     expect(getNoticeMessages()).toEqual(["Organized 1 clipping into Library/."]);
+  });
+
+  it("continues organizing remaining clippings when one fails enrichment quality", async () => {
+    const app = new App();
+    const bad = app.vault.seed("Clippings/bad.md", "Bad clip.");
+    const good = app.vault.seed("Clippings/good.md", "Good clip.");
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), enrichAutoApply: true, sourceInboxFolder: "Clippings", clipOrganizedFolder: "Library" };
+    const enrichFile = async (file: TFile) => {
+      if (file.path === bad.path) {
+        return { status: "failed" as const, error: new EnrichmentQualityError(["fields.author: expected string"]) };
+      }
+      await app.vault.modify(file, "---\nsource_enriched: true\ntitle: Good tips\nsummary: Helpful.\n---\n\nGood clip.");
+      app.vault.seed(file.path, "---\nsource_enriched: true\ntitle: Good tips\nsummary: Helpful.\n---\n\nGood clip.", {
+        frontmatter: { source_enriched: true, title: "Good tips", summary: "Helpful." },
+      });
+      return { status: "enriched" as const };
+    };
+    const organize = new ClippingsController({
+      app,
+      settings: () => settings,
+      activity: () => new ActivityStore(),
+      enrichment: () => ({ enrichFile }) as never,
+      router: () => ({ complete: async () => ({ text: JSON.stringify([{ path: good.path, domain: "garden" }]) }) }) as never,
+      diagnostics: () => ({ log: () => {} }) as never,
+      providerErrorHint: () => null,
+    });
+
+    await organize.organizeClippings();
+
+    expect(bad.path).toBe("Clippings/bad.md");
+    expect(app.vault.getAbstractFileByPath("Library/garden/Good tips.md")).not.toBeNull();
+    expect(getNoticeMessages().at(-1)).toBe("Organized 1 clipping into Library/. 1 clip couldn't be enriched and stayed in Clippings/.");
+  });
+
+  it("still aborts organizing immediately on UtilityUnavailableError", async () => {
+    const app = new App();
+    const first = app.vault.seed("Clippings/first.md", "First.");
+    const second = app.vault.seed("Clippings/second.md", "Second.");
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), enrichAutoApply: true, sourceInboxFolder: "Clippings", clipOrganizedFolder: "Library" };
+    let calls = 0;
+    const enrichFile = async () => {
+      calls++;
+      return {
+        status: "failed" as const,
+        error: new UtilityUnavailableError("Utility backend unavailable", {
+          state: "unavailable-without-Claude",
+          backend: "ollama",
+          reason: "mobile-loopback",
+        }),
+      };
+    };
+    const organize = new ClippingsController({
+      app,
+      settings: () => settings,
+      activity: () => new ActivityStore(),
+      enrichment: () => ({ enrichFile }) as never,
+      router: () => ({ complete: async () => ({ text: "[]" }) }) as never,
+      diagnostics: () => ({ log: () => {} }) as never,
+      providerErrorHint: () => null,
+    });
+
+    await organize.organizeClippings();
+
+    expect(calls).toBe(1);
+    expect(first.path).toBe("Clippings/first.md");
+    expect(second.path).toBe("Clippings/second.md");
+    expect(getNoticeMessages().at(-1)).toBe("Organizing stopped — Utility backend unavailable");
   });
 });
