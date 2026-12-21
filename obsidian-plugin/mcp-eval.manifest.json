@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "probes": [
+    {
+      "id": "protocol-negotiation",
+      "probe": "protocol-negotiation",
+      "access": "read_only",
+      "bogus_version": "1999-01-01"
+    },
+    {
+      "id": "discovery-cost",
+      "probe": "discovery-cost",
+      "access": "read_only",
+      "max_tools": 16,
+      "max_schema_bytes": 32768
+    },
+    {
+      "id": "token-cost",
+      "probe": "token-cost",
+      "access": "read_only",
+      "max_total_tokens": 4000,
+      "max_tool_tokens": 500
+    },
+    {
+      "id": "surface-listing",
+      "probe": "surface-listing",
+      "access": "read_only",
+      "max_pages": 10
+    },
+    {
+      "id": "pagination",
+      "probe": "pagination",
+      "access": "read_only",
+      "max_pages": 10
+    },
+    {
+      "id": "note-read-missing-error",
+      "probe": "instruction-fidelity",
+      "tool": "note_read",
+      "access": "read_only",
+      "arguments": {
+        "path": "Notes/DoesNotExist.md"
+      },
+      "expect": {
+        "outcome": "error"
+      }
+    },
+    {
+      "id": "vault-search-curation-promoted",
+      "probe": "instruction-fidelity",
+      "tool": "vault_search",
+      "access": "read_only",
+      "arguments": {
+        "query": "pelican",
+        "limit": 5,
+        "curation_status": "promoted"
+      },
+      "expect": {
+        "outcome": "ok",
+        "required_result_paths": ["/structuredContent/results"]
+      }
+    },
+    {
+      "id": "note-read-slice",
+      "probe": "instruction-fidelity",
+      "tool": "note_read",
+      "access": "read_only",
+      "arguments": {
+        "path": "Notes/Pelican.md",
+        "offset": 0,
+        "maxChars": 24
+      },
+      "expect": {
+        "outcome": "ok",
+        "required_result_paths": [
+          "/structuredContent/path",
+          "/structuredContent/content",
+          "/structuredContent/truncated",
+          "/structuredContent/totalChars"
+        ],
+        "equals_paths": {
+          "/structuredContent/truncated": true
+        }
+      }
+    },
+    {
+      "id": "list-titles-paginated",
+      "probe": "instruction-fidelity",
+      "tool": "list_titles",
+      "access": "read_only",
+      "arguments": {
+        "limit": 1
+      },
+      "expect": {
+        "outcome": "ok",
+        "required_result_paths": ["/structuredContent/notes", "/structuredContent/nextCursor"]
+      }
+    },
+    {
+      "id": "frontmatter-query-promoted",
+      "probe": "instruction-fidelity",
+      "tool": "frontmatter_query",
+      "access": "read_only",
+      "arguments": {
+        "field": "curation_status",
+        "value": "promoted",
+        "limit": 10
+      },
+      "expect": {
+        "outcome": "ok",
+        "required_result_paths": ["/structuredContent/field", "/structuredContent/notes"]
+      }
+    },
+    {
+      "id": "output-schema-vault-search",
+      "probe": "output-schema",
+      "tool": "vault_search",
+      "access": "read_only",
+      "arguments": {
+        "query": "pelican",
+        "limit": 5
+      }
+    },
+    {
+      "id": "output-schema-note-read",
+      "probe": "output-schema",
+      "tool": "note_read",
+      "access": "read_only",
+      "arguments": {
+        "path": "Notes/Pelican.md"
+      }
+    },
+    {
+      "id": "output-schema-list-titles",
+      "probe": "output-schema",
+      "tool": "list_titles",
+      "access": "read_only",
+      "arguments": {
+        "limit": 10
+      }
+    },
+    {
+      "id": "output-schema-frontmatter-query",
+      "probe": "output-schema",
+      "tool": "frontmatter_query",
+      "access": "read_only",
+      "arguments": {
+        "field": "curation_status",
+        "limit": 10
+      }
+    },
+    {
+      "id": "output-schema-vault-tags",
+      "probe": "output-schema",
+      "tool": "vault_tags",
+      "access": "read_only",
+      "arguments": {}
+    },
+    {
+      "id": "output-schema-list-recent",
+      "probe": "output-schema",
+      "tool": "list_recent",
+      "access": "read_only",
+      "arguments": {
+        "limit": 10
+      }
+    },
+    {
+      "id": "payload-bounds-vault-search",
+      "probe": "payload-bounds",
+      "tool": "vault_search",
+      "access": "read_only",
+      "arguments": {
+        "query": "pelican"
+      },
+      "field": "query",
+      "size_bytes": 4096,
+      "expect_handled": true
+    },
+    {
+      "id": "degradation-over-n-vault-search",
+      "probe": "degradation-over-n",
+      "tool": "vault_search",
+      "access": "read_only",
+      "arguments": {
+        "query": "pelican",
+        "limit": 5
+      },
+      "max_attempts": 5
+    },
+    {
+      "id": "workflow-browse-search-read",
+      "probe": "workflow",
+      "access": "read_only",
+      "repetitions": 2,
+      "steps": [
+        {
+          "tool": "list_titles",
+          "arguments": {
+            "limit": 10
+          },
+          "expect": {
+            "outcome": "ok",
+            "required_result_paths": ["/structuredContent/notes"]
+          }
+        },
+        {
+          "tool": "vault_search",
+          "arguments": {
+            "query": "pelican",
+            "limit": 5
+          },
+          "expect": {
+            "outcome": "ok",
+            "required_result_paths": ["/structuredContent/results"]
+          }
+        },
+        {
+          "tool": "note_read",
+          "arguments": {
+            "path": "Notes/Pelican.md",
+            "offset": 0,
+            "maxChars": 200
+          },
+          "expect": {
+            "outcome": "ok",
+            "required_result_paths": ["/structuredContent/path", "/structuredContent/content"]
+          }
+        }
+      ]
+    }
+  ]
+}
