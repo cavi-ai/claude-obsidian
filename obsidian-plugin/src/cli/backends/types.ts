@@ -65,4 +65,8 @@ export interface CliBackend {
   parseLine(line: string): CliEvent[];
   /** The stream-json line (or backend-native message) for the request's last user message. Backends without stdin messaging return null; the caller appends the message to argv/env instead. */
   userMessageLine?(req: CompletionRequest, transcript: string | null): string | null;
+  /** Optional prompt text to pipe to stdin for per-turn backends instead of placing it in argv. */
+  stdinPrompt?(input: CliArgvInput): string | null;
+  /** Optional prompt text to pipe to stdin for single-turn completions on per-turn backends. */
+  completionStdinPrompt?(input: CliCompletionArgvInput): string | null;
 }

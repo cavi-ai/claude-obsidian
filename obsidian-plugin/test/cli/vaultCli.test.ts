@@ -5,9 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { App } from "obsidian";
 import { COMPANION_VAULT_CLI_SOURCE, companionDataDir, vaultCliScriptPath } from "../../src/cli/vaultCli";
 import { COMPANION_APP_DIR, companionDataDir as sharedCompanionDataDir } from "../../src/integrations/bridgePaths";
 import { GLOBAL_SKILL_HOSTS, buildCompanionVaultSkillMd } from "../../src/integrations/skillTemplate";
+import { McpHttpServer } from "../../src/mcp/server";
+import { VaultTools } from "../../src/mcp/vaultTools";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,7 +31,12 @@ async function makeTempDir(): Promise<string> {
 async function startMockMcpBridge(
   token: string,
   recorded: RecordedCall[],
-  options: { initializeResponse?: object; notificationStatus?: number } = {},
+  options: {
+    initializeResponse?: object;
+    notificationStatus?: number;
+    disableWrites?: boolean;
+    activeNote?: { path: string; selection?: string; excerpt?: string } | null;
+  } = {},
 ) {
   let activeSession = "sess-1";
   let staleOnce = false;
@@ -80,6 +88,14 @@ async function startMockMcpBridge(
           }));
           return;
         }
+        if (uri === "obsidian://active" && options.activeNote !== null) {
+          res.end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { contents: [{ uri, text: JSON.stringify(options.activeNote ?? { path: "Notes/Active.md", selection: "hi" }) }] },
+          }));
+          return;
+        }
         res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: "resource not found" } }));
         return;
       }
@@ -88,6 +104,14 @@ async function startMockMcpBridge(
         const name = String(msg.params?.name ?? "");
         const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
         res.writeHead(200, { "content-type": "application/json" });
+        if (options.disableWrites && name === "update_frontmatter") {
+          res.end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            error: { code: -32601, message: "Unknown tool: update_frontmatter" },
+          }));
+          return;
+        }
         const payload = { called: name, args };
         res.end(JSON.stringify({
           jsonrpc: "2.0",
@@ -228,23 +252,24 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     const platform = process.platform === "win32" ? "win32" : process.platform === "linux" ? "linux" : "darwin";
     const env = { HOME: tmp, USERPROFILE: tmp, XDG_CONFIG_HOME: tmp, APPDATA: tmp };
     const dataDir = companionDataDir(platform, tmp, env);
-    const vaultConnDir = path.join(dataDir, "vaults", "Work-deadbeef");
+    const vaultName = "Research..Archive";
+    const vaultConnDir = path.join(dataDir, "vaults", `${vaultName}-deadbeef`);
     await fs.mkdir(vaultConnDir, { recursive: true });
     const connPath = path.join(vaultConnDir, "bridge.json");
-    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token: secret, vault: "Work", vaultPath: "/vaults/Work" }), "utf8");
+    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token: secret, vault: vaultName }), "utf8");
     await fs.writeFile(path.join(dataDir, "bridge.json"), JSON.stringify({ url: bridge.url, token: secret, vault: "Default", vaultPath: "/vaults/Default" }), "utf8");
 
-    const status = await runCli(script, ["status", "--vault", "Work", "--no-launch"], env);
+    const status = await runCli(script, ["status", "--vault", vaultName, "--no-launch"], env);
     expect(status.code).toBe(0);
     expect(status.stdout).not.toContain(secret);
     expect(status.stderr).not.toContain(secret);
-    expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, vault: "Work" });
+    expect(JSON.parse(status.stdout)).toMatchObject({ ok: true, vault: vaultName });
 
     const vaults = await runCli(script, ["vaults"], env);
     expect(vaults.code).toBe(0);
     expect(vaults.stdout).not.toContain(secret);
     const list = JSON.parse(vaults.stdout) as { vaults: { name: string }[] };
-    expect(list.vaults.map((v) => v.name).sort()).toEqual(["Default", "Work"]);
+    expect(list.vaults.map((v) => v.name).sort()).toEqual(["Default", vaultName]);
 
     const search = await runCli(script, ["search", "rag", "--curation", "inbox", "--tag", "ai", "--limit", "5", "--connection", connPath, "--no-launch"], env);
     expect(search.code).toBe(0);
@@ -288,6 +313,154 @@ describe("COMPANION_VAULT_CLI_SOURCE real subprocess", () => {
     expect(res.stdout).not.toContain(badSecret);
     expect(res.stderr).not.toContain(badSecret);
     expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, code: "UNAUTHORIZED" });
+  });
+
+  it.each([
+    ".",
+    "..",
+    "../../escape",
+    "a/b",
+    "a\\b",
+  ])("rejects unsafe --vault selector (%s) with INVALID_VAULT", async (vault) => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    const res = await runCli(script, ["status", "--vault", vault, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(res.code).toBe(2);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, code: "INVALID_VAULT" });
+  });
+
+  it.each([
+    "https://example.com/mcp",
+    "http://10.0.0.1:22360/mcp",
+    "http://user@127.0.0.1:22360/mcp",
+  ])("refuses non-loopback or credentialed bridge URL (%s) without leaking token", async (url) => {
+    const tmp = await makeTempDir();
+    const secret = "never-send-this-token-999";
+    const script = path.join(tmp, "companion-vault.mjs");
+    const connPath = path.join(tmp, "bridge.json");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    await fs.writeFile(connPath, JSON.stringify({ url, token: secret }), "utf8");
+    const res = await runCli(script, ["status", "--connection", connPath, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(res.code).toBe(2);
+    expect(res.stdout).not.toContain(secret);
+    expect(res.stderr).not.toContain(secret);
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: false, code: "NON_LOOPBACK_URL" });
+  });
+
+  it("prints usage for --help without a bridge connection", async () => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    const result = await runCli(script, ["--help", "--connection", path.join(tmp, "missing.json"), "--no-launch"], {});
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("Usage: companion-vault");
+  });
+
+  it("persists a curation change through the MCP server", async () => {
+    const tmp = await makeTempDir();
+    const script = path.join(tmp, "companion-vault.mjs");
+    const connection = path.join(tmp, "bridge.json");
+    const token = "curation-test-token";
+    const app = new App();
+    const note = app.vault.seed("Notes/Clip.md", "---\ncuration_status: inbox\n---\n# Clip\n");
+    const tools = new VaultTools(app as never, { allowWrites: true, defaultFolder: "Claude" });
+    const bridge = new McpHttpServer({ port: 0, token, serverInfo: { name: "obsidian-vault", version: "1.0.0" } }, tools);
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    await bridge.start();
+    try {
+      const url = `http://127.0.0.1:${bridge.address()!.port}/mcp`;
+      await fs.writeFile(connection, JSON.stringify({ url, token }), "utf8");
+      const result = await runCli(script, ["curate", note.path, "promoted", "--connection", connection, "--no-launch", "--no-lens"], {});
+      expect(result.code).toBe(0);
+      expect(await app.vault.cachedRead(note)).toContain('curation_status: "promoted"');
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  it("reports invalid curation and disabled writes, and reads active notes", async () => {
+    const tmp = await makeTempDir();
+    const token = "curate-token";
+    const script = path.join(tmp, "companion-vault.mjs");
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+
+    const okBridge = await startMockMcpBridge(token, [], { activeNote: { path: "Notes/Current.md", selection: "focus" } });
+    const okConn = path.join(tmp, "ok.json");
+    await fs.writeFile(okConn, JSON.stringify({ url: okBridge.url, token }), "utf8");
+
+    const badStatus = await runCli(script, ["curate", "Notes/Clip.md", "maybe", "--connection", okConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(badStatus.code).toBe(1);
+    expect(badStatus.stderr).toMatch(/Usage: companion-vault curate/);
+
+    const active = await runCli(script, ["active", "--connection", okConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(active.code).toBe(0);
+    expect(JSON.parse(active.stdout)).toEqual({ path: "Notes/Current.md", selection: "focus" });
+
+    const roBridge = await startMockMcpBridge(token, [], { disableWrites: true, activeNote: null });
+    const roConn = path.join(tmp, "ro.json");
+    await fs.writeFile(roConn, JSON.stringify({ url: roBridge.url, token }), "utf8");
+
+    const denied = await runCli(script, ["curate", "Notes/Clip.md", "rejected", "--connection", roConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(denied.code).toBe(2);
+    expect(JSON.parse(denied.stdout)).toMatchObject({ ok: false, code: "WRITES_DISABLED" });
+
+    const missingActive = await runCli(script, ["active", "--connection", roConn, "--no-launch"], { HOME: tmp, XDG_CONFIG_HOME: tmp });
+    expect(missingActive.code).toBe(2);
+    expect(JSON.parse(missingActive.stdout)).toMatchObject({ ok: false, code: "NO_ACTIVE_NOTE" });
+  });
+
+  it("applies .vault-lens.json defaults, respects CLI overrides, and refuses credential keys", async () => {
+    const tmp = await makeTempDir();
+    const token = "lens-token";
+    const bridge = await startMockMcpBridge(token, []);
+    const script = path.join(tmp, "companion-vault.mjs");
+    const connPath = path.join(tmp, "bridge.json");
+    const repoDir = path.join(tmp, "repo");
+    await fs.mkdir(repoDir, { recursive: true });
+    await fs.writeFile(script, COMPANION_VAULT_CLI_SOURCE, "utf8");
+    await fs.writeFile(connPath, JSON.stringify({ url: bridge.url, token }), "utf8");
+    await fs.writeFile(path.join(repoDir, ".vault-lens.json"), JSON.stringify({ vault: "Research..Archive", tag: "ml", curation: "promoted", limit: 7 }), "utf8");
+
+    const runInRepo = async (args: string[]) => {
+      try {
+        const { stdout, stderr } = await execFileAsync(process.execPath, [script, ...args], {
+          cwd: repoDir,
+          env: { ...process.env, HOME: tmp, XDG_CONFIG_HOME: tmp },
+          timeout: 10_000,
+        });
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        return { code: typeof e.code === "number" ? e.code : 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
+      }
+    };
+
+    const withDefaults = await runInRepo(["search", "lora", "--connection", connPath, "--no-launch"]);
+    expect(withDefaults.code).toBe(0);
+    expect(JSON.parse(withDefaults.stdout)).toEqual({
+      called: "vault_search",
+      args: { query: "lora", tag: "ml", curation_status: "promoted", limit: 7 },
+    });
+
+    const overridden = await runInRepo(["search", "lora", "--tag", "blockchain", "--limit", "3", "--connection", connPath, "--no-launch"]);
+    expect(overridden.code).toBe(0);
+    expect(JSON.parse(overridden.stdout)).toEqual({
+      called: "vault_search",
+      args: { query: "lora", tag: "blockchain", curation_status: "promoted", limit: 3 },
+    });
+
+    const noLens = await runInRepo(["search", "lora", "--no-lens", "--connection", connPath, "--no-launch"]);
+    expect(noLens.code).toBe(0);
+    expect(JSON.parse(noLens.stdout)).toEqual({
+      called: "vault_search",
+      args: { query: "lora" },
+    });
+
+    await fs.writeFile(path.join(repoDir, ".vault-lens.json"), JSON.stringify({ token: "evil" }), "utf8");
+    const unsafe = await runInRepo(["search", "lora", "--connection", connPath, "--no-launch"]);
+    expect(unsafe.code).toBe(2);
+    expect(JSON.parse(unsafe.stdout)).toMatchObject({ ok: false, code: "UNSAFE_LENS" });
   });
 });
 

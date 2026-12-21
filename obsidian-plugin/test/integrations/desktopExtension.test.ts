@@ -416,4 +416,17 @@ describe("Claude Desktop extension proxy", () => {
     expect(readFileSync(record, "utf8").trim().split("\n")).toEqual(["obsidian://open?vault=Linux%20Vault"]);
     expect(replies.find((r) => r.id === 3)!.result).toEqual({ content: [{ type: "text", text: "Notes/Heron.md" }], isError: false });
   });
+
+  it.each([
+    "https://example.com/mcp",
+    "http://10.0.0.1:22360/mcp",
+    "http://user:pass@127.0.0.1:22360/mcp",
+  ])("refuses non-loopback or credentialed bridge URL (%s) without leaking the bearer token", async (badUrl) => {
+    const token = "super-secret-proxy-token-42";
+    const replies = await runProxy(home({ url: badUrl, token }).env, [INIT, CALL]);
+    const toolReply = replies.find((r) => r.id === 3)!;
+    expect(toolReply.result.isError).toBe(true);
+    expect(toolReply.result.content[0].text).toMatch(/non-loopback/i);
+    expect(JSON.stringify(replies)).not.toContain(token);
+  });
 });

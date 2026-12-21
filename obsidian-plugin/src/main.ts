@@ -19,6 +19,7 @@ import {
   buildCliChat,
   buildClipperSetup,
   buildDesktopIntegrations,
+  buildEditorArtifactFeature,
   buildLivingSources,
   buildNoteFlows,
   buildOnboarding,
@@ -42,10 +43,7 @@ import { ensureVaultFolder, uniqueNotePath } from "./vault/vaultFiles";
 import { listChatProjects } from "./projects/registry";
 import { ProjectPicker } from "./projects/ProjectPicker";
 import { projectSystemPrompt, projectNoteBody, type ChatProject } from "./projects/model";
-import { PROVENANCE_LANGUAGE } from "./research/draftSections";
 import type { LivingSources } from "./living/feature";
-import { LIVING_STATUS_LANGUAGE } from "./living/view";
-import { renderProvenanceReferences } from "./view/research/provenanceReferences";
 import type { ChatTurnService } from "./chat/turnService";
 import type { MemoryController } from "./memory/controller";
 import type { McpBridgeController } from "./mcp/bridgeController";
@@ -59,13 +57,10 @@ import { DEFAULT_SETTINGS, type PluginSettings, type ArtifactOpenTarget } from "
 import { DESIGN_SYSTEM_PROMPT } from "./artifacts/designSystem";
 import { AGENT_INSTRUCTION, PLAN_MODE_INSTRUCTION } from "./agent/prompt";
 import { inlineDiffExtension } from "./editor/inlineDiffExtension";
-import { reviewInlineWithKeys } from "./editor/reviewKeys";
 import { selectionActionExtension } from "./editor/selectionAction";
-import { editorViewOf } from "./editor/reviewEdits";
-import { inlinePromptExtension, openInlinePrompt } from "./editor/inlinePrompt";
-import { commitModalRewrite, inlineEditMenuTitle, planModalRewrite, runInlineEdit, type ModalRewrite } from "./editor/inlineEdit";
-import { DiffModal } from "./view/DiffModal";
-import { ARTIFACT_HEIGHT, renderArtifactInline, ArtifactModal, openArtifactExternally } from "./artifacts/renderInline";
+import { inlinePromptExtension } from "./editor/inlinePrompt";
+import type { EditorArtifactFeature } from "./editor/editorArtifactFeature";
+import { ArtifactModal, openArtifactExternally } from "./artifacts/renderInline";
 import { VaultTools } from "./mcp/vaultTools";
 import { MEMORY_NOTE_BASENAME } from "./memory/consolidate";
 import { ExternalMcpManager } from "./mcp/externalManager";
@@ -110,14 +105,13 @@ import {
 } from "./conversations/store";
 import { ConversationsController } from "./conversations/controller";
 import type { SessionActions } from "./conversations/sessionActions";
-import { normalizePath, TFile, TFolder, type Editor } from "obsidian";
+import { normalizePath, TFile, type Editor } from "obsidian";
 import type { SourceEnrichmentController } from "./sources/controller";
 import { OntologyRegistry } from "./ontology/registry";
 import { captureWebSource } from "./research/webCapture";
 import { requestUrlCaptureIo } from "./web/requestFetch";
 import type { WebCapture } from "./context/webCapture";
 import { ActivityStore } from "./activity/store";
-import { beginActivity } from "./activity/progress";
 import { EnrichDiagnostics } from "./sources/enrichDiagnostics";
 import type { DesktopIntegrationRuntime } from "./integrations/desktopCoordinator";
 import type { NoteFlows } from "./enrich/noteFlows";
@@ -475,30 +469,16 @@ export default class ClaudeCompanionPlugin extends Plugin {
     });
   }
 
+  private _editorArtifacts?: EditorArtifactFeature;
+  editorArtifacts(): EditorArtifactFeature {
+    return (this._editorArtifacts ??= buildEditorArtifactFeature(this));
+  }
+
   /** Inline interactive artifacts, rendered from claude-html fences. */
   private registerArtifactBlocks(): void {
-    // Inline interactive artifacts: ```claude-html ... ```
-    this.registerMarkdownCodeBlockProcessor("claude-html", (source, el, ctx) => {
-      let height = ARTIFACT_HEIGHT;
-      let title = "Claude artifact";
-      const info = ctx.getSectionInfo(el);
-      if (info) {
-        const fence = info.text.split("\n")[info.lineStart] ?? "";
-        const m = /height=(\d+)/.exec(fence);
-        if (m?.[1]) height = parseInt(m[1], 10);
-      }
-      const t = /<title>([^<]+)<\/title>/i.exec(source);
-      if (t?.[1]) title = t[1].trim();
-      renderArtifactInline(el, source, height, title, {
-        open: (h, ti) => this.openArtifact(h, ti),
-        openWith: (h, ti, target) => this.openArtifactWith(h, ti, target),
-        publish: (h, ti) => void this.publish().publishArtifact(h, ti),
-      });
+    this.editorArtifacts().registerArtifactBlocks((lang, handler) => {
+      this.registerMarkdownCodeBlockProcessor(lang, handler);
     });
-    this.registerMarkdownCodeBlockProcessor(PROVENANCE_LANGUAGE, (source, el, ctx) => {
-      renderProvenanceReferences(el, source, (path) => void this.app.workspace.openLinkText(path, ctx.sourcePath));
-    });
-    this.registerMarkdownCodeBlockProcessor(LIVING_STATUS_LANGUAGE, (_source, el, ctx) => this.livingSources().renderStatus(el, ctx.sourcePath));
   }
 
   /**
@@ -527,67 +507,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
   /** Right-click entries that mirror commands, on a selection and in the file explorer. */
   private registerContextMenus(): void {
-    this.registerEvent(
-      this.app.workspace.on("editor-menu", (menu, editor, view) => {
-        if (!(view instanceof MarkdownView) || !view.file) return;
-        menu.addItem((item) =>
-          item
-            .setTitle(inlineEditMenuTitle(editor.getSelection()))
-            .setIcon("sparkles")
-            .onClick(() => void this.startInlineEdit(editor, view)),
-        );
-      }),
-    );
-
-    this.registerEvent(
-      this.app.workspace.on("file-menu", (menu, file) => {
-        if (file instanceof TFile && file.extension === "md") {
-          menu.addItem((item) =>
-            item
-              .setTitle("Tidy with Claude…")
-              .setIcon("sparkles")
-              .onClick(() => void this.noteFlows().enrichNoteFlow(file)),
-          );
-          if (this.livingSources().kindOf(file)) {
-            menu.addItem((item) => item.setTitle("Open living view").setIcon("layout-dashboard").onClick(() => void this.livingSources().open(file)));
-          }
-          const published = this.publishing().publishedItems().some((entry) => entry.key === file.path);
-          menu.addItem((item) =>
-            item
-              .setTitle(published ? "Republish to GitHub Gist" : "Publish note to GitHub Gist")
-              .setIcon("share-2")
-              .onClick(() => void this.publish().publishNote(file.path)),
-          );
-          if (published) {
-            menu.addItem((item) =>
-              item
-                .setTitle("Copy published link")
-                .setIcon("link")
-                .onClick(() => void this.publish().copyLink(file.path)),
-            );
-            menu.addItem((item) =>
-              item
-                .setTitle("Unpublish from GitHub Gist")
-                .setIcon("trash")
-                .onClick(() => void this.publish().unpublish(file.path)),
-            );
-          }
-        } else if (file instanceof TFolder) {
-          menu.addItem((item) =>
-            item
-              .setTitle("Tidy notes with Claude…")
-              .setIcon("sparkles")
-              .onClick(() => void this.noteFlows().enrichFolderFlow(file)),
-          );
-          menu.addItem((item) =>
-            item
-              .setTitle("Organize notes into subfolders…")
-              .setIcon("folder-tree")
-              .onClick(() => void this.clippings().organizeFolder(file)),
-          );
-        }
-      }),
-    );
+    this.editorArtifacts().registerContextMenus((ref) => this.registerEvent(ref));
   }
 
   /** Everything `companionCommands` needs, so the definitions stay free of the plugin. */
@@ -621,49 +541,10 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
   /**
    * Edit with Claude at the cursor: the inline prompt opens over the
-   * selection (rewrite) or at the cursor (insert); the flow lives in
-   * editor/inlineEdit.ts and writes only through review.
+   * selection (rewrite) or at the cursor (insert); writes only through review.
    */
   async startInlineEdit(editor: Editor, view: MarkdownView): Promise<void> {
-    const file = view.file;
-    const cm = editorViewOf(editor);
-    if (!file || !cm) {
-      new Notice("Open a note in the editor to edit with Claude.");
-      return;
-    }
-    await runInlineEdit(
-      { doc: editor.getValue(), from: editor.posToOffset(editor.getCursor("from")), to: editor.posToOffset(editor.getCursor("to")) },
-      {
-        path: file.path,
-        inlineDiffEnabled: this.settings.inlineDiffEnabled,
-        openPrompt: (opts) => openInlinePrompt(cm, opts),
-        complete: async (req) => (await this.router().complete("chat", req)).text,
-        currentDoc: () => cm.state.doc.toString(),
-        review: (session) => reviewInlineWithKeys(this.app, cm, session),
-        reviewModal: (rewrite) => this.reviewRewriteInModal(file, cm.state.doc.toString(), rewrite),
-        notice: (message) => new Notice(message),
-        begin: (label) => beginActivity(this.activity, label),
-        failureMessage: (e) => {
-          const message = e instanceof Error ? e.message : String(e);
-          const hint = this.utilityRouting().providerErrorHint(message, this.router().resolve("chat").provider.id);
-          return `Edit failed — ${hint ?? message}`;
-        },
-      },
-    );
-  }
-
-  /**
-   * Inline diff off: per-hunk DiffModal review → vault.process apply. When the
-   * selection isn't unique in the note, the diff is planned against the
-   * selection alone and the apply is anchored at the editor offsets.
-   */
-  private async reviewRewriteInModal(file: TFile, content: string, rewrite: ModalRewrite): Promise<void> {
-    const prepared = planModalRewrite(content, rewrite);
-    const accepted = await new Promise<boolean[] | null>((resolve) =>
-      new DiffModal(this.app, { path: file.path, description: `Rewrite — ${rewrite.instruction}`, plan: prepared.plan }, resolve).open(),
-    );
-    if (!accepted) return;
-    await commitModalRewrite((transform) => this.app.vault.process(file, transform), prepared, accepted, (message) => new Notice(message));
+    return this.editorArtifacts().startInlineEdit(editor, view);
   }
 
   /** Group a folder's clippings into research themes and write its Triage.md board. */

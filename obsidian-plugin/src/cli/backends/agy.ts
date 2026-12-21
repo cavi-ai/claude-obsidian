@@ -10,28 +10,60 @@ const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : 
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
 const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
 
-function agyPrompt(systemPromptText: string | undefined, message: string | undefined): string {
+const MAX_AGY_ARGV_ARGUMENT_BYTES = 128 * 1024;
+export const AGY_PRINT_PREFIX = "--print=";
+const WINDOWS_COMMAND_LINE_LIMIT = 32_767;
+const PROMPT_LIMIT_GUIDANCE = "Reduce the vault context budget or switch to Claude Code / Codex CLI.";
+
+function agyPrintArg(systemPromptText: string | undefined, message: string | undefined): string {
   const msg = message ?? "";
-  return systemPromptText ? `${systemPromptText}\n\n${msg}` : msg;
+  const prompt = systemPromptText ? `${systemPromptText}\n\n${msg}` : msg;
+  const argument = AGY_PRINT_PREFIX + prompt;
+  // Linux on 4 KiB pages counts the entire argument, including its NUL.
+  const bytes = new TextEncoder().encode(argument).byteLength + 1;
+  if (bytes > MAX_AGY_ARGV_ARGUMENT_BYTES) {
+    throw new Error(
+      `Antigravity prompt exceeds the ${MAX_AGY_ARGV_ARGUMENT_BYTES}-byte command-line limit (${bytes} bytes). ${PROMPT_LIMIT_GUIDANCE}`,
+    );
+  }
+  return argument;
+}
+
+function windowsArgumentLength(argument: string): number {
+  if (argument && !/[ \t"]/.test(argument)) return argument.length;
+  // libuv wraps the argument, escapes quotes, and doubles backslashes before a quote or at the end.
+  let length = argument.length + 2;
+  for (const match of argument.matchAll(/\\+|"/g)) {
+    const end = match.index + match[0].length;
+    if (match[0] === '"' || end === argument.length || argument[end] === '"') length += match[0].length;
+  }
+  return length;
+}
+
+export function checkAgyWindowsCommandLine(executable: string, argv: string[]): void {
+  // The executable, spaces, and terminating NUL also count toward CreateProcessW's limit.
+  const length = argv.reduce((total, arg) => total + windowsArgumentLength(arg) + 1, windowsArgumentLength(executable) + 1);
+  if (length > WINDOWS_COMMAND_LINE_LIMIT) {
+    throw new Error(`Antigravity prompt exceeds the Windows command-line limit. ${PROMPT_LIMIT_GUIDANCE}`);
+  }
 }
 
 export function buildAgyArgv(input: CliArgvInput): string[] {
   const argv = ["--output-format", "stream-json", "--disable-slash-commands", "--sandbox"];
   if (input.model) argv.push("--model", input.model);
   if (input.resumeSessionId) argv.push("--conversation", input.resumeSessionId);
-  if (input.message !== undefined) argv.push(`--print=${agyPrompt(input.systemPromptText, input.message)}`);
+  if (input.message !== undefined) argv.push(agyPrintArg(input.systemPromptText, input.message));
   return argv;
 }
 
 export function buildAgyCompletionArgv(input: CliCompletionArgvInput): string[] {
-  const prompt = agyPrompt(input.systemPromptText, input.message);
   return [
     "--output-format",
     "stream-json",
     "--disable-slash-commands",
     "--sandbox",
     ...(input.model ? ["--model", input.model] : []),
-    `--print=${prompt}`,
+    agyPrintArg(input.systemPromptText, input.message),
   ];
 }
 
