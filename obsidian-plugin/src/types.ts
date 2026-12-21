@@ -79,6 +79,8 @@ export interface McpServerConfig {
   transport: "http" | "stdio";
   /** HTTP transport: the server's streamable-HTTP endpoint. */
   url: string;
+  /** Optional non-secret SecretStorage key holding a bearer token for HTTP servers. */
+  authSecretId?: string;
   /** stdio transport (desktop only): command + space-separated args. */
   command: string;
   args: string;

@@ -4,6 +4,41 @@ All notable changes to **Companion for Claude** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] — 2026-12-20
+
+### Added
+- Antigravity (`agy`) CLI backend with model discovery, MCP bridge configuration snippets, and a 3-step guided provider setup wizard.
+- Cross-project `companion-vault` Node CLI and compact global `SKILL.md` installable from Desktop Integrations for on-demand vault recall without global MCP schema overhead.
+- `curation_status` (`inbox`, `promoted`, `rejected`) filtering on `vault_search` and `companion-vault`.
+- Scoped MCP tool profiles (`read-lite`, `research`, `full`), pagination (`limit`/`cursor`) on `list_titles` and `frontmatter_query`, and `offset`/`maxChars` slicing on `note_read`.
+- SecretStorage-backed bearer token authentication for external HTTP MCP servers.
+- Shared Reddit post capture on iOS.
+- Read-only `mcpeval` probe manifest (`obsidian-plugin/mcp-eval.manifest.json`) and verification harness (`pnpm run mcp:eval`).
+- Automated `obsidian-agent` submodule sync workflow, updated `claude-plugin` pin to `b90b13a`, and release gating against the pinned agent registry.
+
+### Changed
+- Extracted `CliChatFeature` and vault/workspace event wiring out of `main.ts`, and turn execution orchestration out of `ChatView.run`.
+- Unified lexical URL and endpoint safety policy in `src/net/urlPolicy.ts` and shared cross-platform bridge paths in `src/integrations/bridgePaths.ts`.
+- Cached per-note base64-encoded chunk vectors in `SemanticStore` to speed up incremental index saves.
+- Compacted embedded plugin assets.
+- Updated `defuddle` and development/CI tooling dependencies.
+
+### Fixed
+- Fixed Linux XDG paths for `bridge.json` / desktop extension assets and `xdg-open` auto-launch.
+- Hardened `ExternalMcpManager` transport cleanup, quoted CLI argument parsing, and per-server test generation counters.
+- Terminated active `DeviceChatClient` Web Workers on plugin unload, returned HTTP 202 for all-notification JSON-RPC batches, and hydrated `_mcpServersSnapshot` on load.
+- Enriched URL-only shares from the source page, fixed capture retries, and deduplicated overlapping notes in `gatherContext` with clamped selection budgets.
+- Tracked all `NoteFlows` modals on disposal, protected Tidy frontmatter keys, released stale chat turns, and prevented dropdown listener leaks.
+- Prevented silent metered Anthropic fallback when an explicitly selected desktop CLI is signed out, flushed trailing NDJSON on exit, and ignored stale child exits.
+- Isolated MCP tokens and renewed sessions cleanly; fixed MCP framing and Inbox counts.
+
+### Security
+- Blocked loopback, private, link-local, and metadata URLs in web capture, `web_fetch`, and source imports before calling `requestUrl`.
+- Moved Claude CLI `--mcp-config` bearer tokens from argv to a `0o600` temp file removed on session release.
+- Hardened `withCsp` HTML5 tag scanning, comment skipping, and WHATWG ASCII whitespace/prolog handling in rendered artifacts.
+- Hardened MCP stdio transport error/buffer bounds and capped HTTP sessions with a 413 guard and safe drain handling.
+- Updated `cross-spawn` and `css-what` past security advisories.
+
 ## [0.51.0] — 2026-11-16
 
 ### Added

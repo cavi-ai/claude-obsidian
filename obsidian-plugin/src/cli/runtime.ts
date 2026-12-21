@@ -2,6 +2,7 @@
 
 import type { CliChild } from "./session";
 import type { CliBackend } from "./backends/types";
+import { AGY_PRINT_PREFIX, checkAgyWindowsCommandLine } from "./backends/agy";
 import { claudeExecutableCandidates } from "../integrations/desktopRuntime";
 import type { DesktopPlatform } from "../integrations/desktop";
 import { listCodexModels, parseAgyModels, parseOpenCodeModels, type CliModel } from "./modelDiscovery";
@@ -20,6 +21,8 @@ export interface CliRuntime {
   listModels?(backend: CliBackend, executable: string): Promise<CliModel[]>;
   /** 0600 file in the OS temp dir; removed by removeFile. Never inside the vault. Persistent backends only. */
   writeSystemPromptFile(text: string): Promise<string>;
+  /** 0600 JSON file in the OS temp dir for MCP config so bearer tokens never sit on argv; removed by removeFile. */
+  writeMcpConfigFile?(json: string): Promise<string>;
   removeFile(path: string): Promise<void>;
   spawn(executable: string, argv: string[], cwd: string, env?: Record<string, string>): CliChild;
 }
@@ -182,10 +185,18 @@ export function createNodeCliRuntime(): CliRuntime {
       await fs.writeFile(file, text, { mode: 0o600 });
       return file;
     },
+    async writeMcpConfigFile(json) {
+      const file = path.join(os.tmpdir(), `claude-companion-mcp-${crypto.randomUUID()}.json`);
+      await fs.writeFile(file, json, { mode: 0o600 });
+      return file;
+    },
     async removeFile(file) {
       await fs.rm(file, { force: true });
     },
     spawn(executable, argv, cwd, env) {
+      if (platform === "win32" && argv.some((argument) => argument.startsWith(AGY_PRINT_PREFIX))) {
+        checkAgyWindowsCommandLine(executable, argv);
+      }
       return spawn(executable, argv, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv(env) }) as unknown as CliChild;
     },
   };

@@ -1,6 +1,8 @@
 // Wires the feature objects: utility routing, clipper, onboarding, note flows, views, shell, research, desktop integrations, orders, publishing and living views.
 
 import { htmlToMarkdown, Platform, requestUrl } from "obsidian";
+import { CliChatFeature, type CliChatFeatureDeps } from "../cli/chatFeature";
+import { EditorArtifactFeature } from "../editor/editorArtifactFeature";
 import { NoteFlows } from "../enrich/noteFlows";
 import { DesktopFeature, type DesktopFeatureDeps } from "../integrations/desktopFeature";
 import { LivingSources } from "../living/feature";
@@ -239,5 +241,80 @@ export function buildLivingSources(host: LivingSourcesHost): LivingSources {
     ...(typeof DOMParser === "undefined" ? {} : {
       transcript: (url: string) => fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
     }),
+  });
+}
+
+export type CliChatHost = Pick<
+  ClaudeCompanionPlugin,
+  | "agentTools"
+  | "app"
+  | "chatProjectFor"
+  | "composeSystemPrompt"
+  | "manifest"
+  | "memoryNotePath"
+  | "promptTemplates"
+  | "router"
+  | "setConversationCliSession"
+  | "settings"
+  | "vaultBasePath"
+>;
+
+export interface CliChatWiring {
+  runtimeOverride: CliChatFeatureDeps["runtimeOverride"];
+}
+
+export function buildCliChat(host: CliChatHost, wiring: CliChatWiring): CliChatFeature {
+  return new CliChatFeature({
+    app: host.app,
+    settings: () => host.settings,
+    manifestVersion: () => host.manifest.version,
+    router: () => host.router(),
+    agentTools: () => host.agentTools(),
+    vaultBasePath: () => host.vaultBasePath(),
+    memoryNotePath: () => host.memoryNotePath(),
+    promptTemplates: () => host.promptTemplates(),
+    chatProjectFor: (id) => host.chatProjectFor(id),
+    composeSystemPrompt: (opts) => host.composeSystemPrompt(opts),
+    setConversationCliSession: (id, sessionId) => host.setConversationCliSession(id, sessionId),
+    runtimeOverride: wiring.runtimeOverride,
+  });
+}
+
+export type EditorArtifactsHost = Pick<
+  ClaudeCompanionPlugin,
+  | "activity"
+  | "app"
+  | "clippings"
+  | "livingSources"
+  | "noteFlows"
+  | "openArtifact"
+  | "openArtifactWith"
+  | "publish"
+  | "publishing"
+  | "router"
+  | "settings"
+  | "utilityRouting"
+>;
+
+export function buildEditorArtifactFeature(host: EditorArtifactsHost): EditorArtifactFeature {
+  return new EditorArtifactFeature({
+    app: host.app,
+    settings: () => host.settings,
+    activity: host.activity,
+    router: () => host.router(),
+    providerErrorHint: (message, providerId) => host.utilityRouting().providerErrorHint(message, providerId),
+    openArtifact: (html, title) => host.openArtifact(html, title),
+    openArtifactWith: (html, title, target) => host.openArtifactWith(html, title, target),
+    publishArtifact: (html, title) => host.publish().publishArtifact(html, title),
+    renderLivingStatus: (el, sourcePath) => host.livingSources().renderStatus(el, sourcePath),
+    hasLivingKind: (file) => Boolean(host.livingSources().kindOf(file)),
+    openLiving: (file) => host.livingSources().open(file),
+    enrichNoteFlow: (file) => host.noteFlows().enrichNoteFlow(file),
+    enrichFolderFlow: (folder) => host.noteFlows().enrichFolderFlow(folder),
+    organizeFolder: (folder) => host.clippings().organizeFolder(folder),
+    publishedKeys: () => host.publishing().publishedItems().map((entry) => entry.key),
+    publishNote: (path) => host.publish().publishNote(path),
+    copyPublishedLink: (path) => host.publish().copyLink(path),
+    unpublishNote: (path) => host.publish().unpublish(path),
   });
 }
