@@ -18,9 +18,21 @@ export function requestUrlFetch(request: (param: RequestUrlParam) => Promise<Req
     });
     const body = typeof init?.body === "string" ? init.body : undefined;
     const sent = request({ url, method: init?.method ?? "GET", headers, ...(body !== undefined ? { body } : {}), throw: false });
-    const response = await (signal
-      ? Promise.race([sent, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), { once: true }))])
-      : sent);
+    let response: RequestUrlResponse;
+    if (signal) {
+      let onAbort!: () => void;
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      try {
+        response = await Promise.race([sent, aborted]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    } else {
+      response = await sent;
+    }
     const empty = response.status === 204 || response.status === 304;
     return new Response(empty ? null : response.arrayBuffer, { status: response.status, headers: response.headers });
   };

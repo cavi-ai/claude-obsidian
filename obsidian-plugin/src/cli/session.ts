@@ -157,9 +157,19 @@ export class CliSession implements AgentTurnRunner {
     this.stderrTail = "";
     const argv = backend.buildArgv(input);
     const env = backend.env?.(input);
-    this.child = this.attach(spawnTurn(argv, env));
+    const stdinText = backend.stdinPrompt?.(input) ?? null;
+    const child = this.attach(spawnTurn(argv, env));
+    this.child = child;
     this.firstMessage = false;
-    return new Promise<AgentTurnResult>((resolve) => this.beginTurn(handlers, resolve));
+    return new Promise<AgentTurnResult>((resolve) => {
+      const turn = this.beginTurn(handlers, resolve);
+      if (stdinText !== null) {
+        child.stdin.write(stdinText, (err) => {
+          if (err) turn.settle({ text: "", trace: [], error: new Error(`Could not write to ${backend.label}: ${err.message}`) });
+        });
+      }
+      child.stdin.end();
+    });
   }
 
   /** Per-turn only: the system prompt and any conversation transcript, folded into the very first turn's message. */

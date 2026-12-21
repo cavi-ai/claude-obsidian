@@ -134,13 +134,13 @@ describe("runCliCompletion", () => {
     expect(t.children[0]!.signals[0]).toBe("SIGTERM");
   });
 
-  it("codex per-turn: folds the prompt into argv and resolves accumulated text on exit 0", async () => {
+  it("codex per-turn: pipes the prompt over stdin with '-' in argv and resolves accumulated text on exit 0", async () => {
     const t = setup(codexBackend);
     const p = runCliCompletion(t.deps, req, "/v");
     await tick();
     const c = t.children[0]!;
-    expect(t.argvs[0]!.at(-1)).toBe("sys\n\nhello");
-    expect(c.stdin.writes).toHaveLength(0);
+    expect(t.argvs[0]!.at(-1)).toBe("-");
+    expect(c.stdin.writes).toEqual(["sys\n\nhello"]);
     expect(c.stdin.ended).toBe(true);
     feed(c, '{"type":"item.completed","item":{"type":"agent_message","text":"hi there"}}\n');
     c.emit("exit", 0);

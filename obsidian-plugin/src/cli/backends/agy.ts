@@ -10,9 +10,18 @@ const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : 
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
 const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
 
+export const MAX_AGY_ARGV_PROMPT_BYTES = 128 * 1024;
+
 function agyPrompt(systemPromptText: string | undefined, message: string | undefined): string {
   const msg = message ?? "";
-  return systemPromptText ? `${systemPromptText}\n\n${msg}` : msg;
+  const prompt = systemPromptText ? `${systemPromptText}\n\n${msg}` : msg;
+  const bytes = new TextEncoder().encode(prompt).byteLength;
+  if (bytes > MAX_AGY_ARGV_PROMPT_BYTES) {
+    throw new Error(
+      `Antigravity prompt exceeds the ${MAX_AGY_ARGV_PROMPT_BYTES}-byte command-line limit (${bytes} bytes). Reduce the vault context budget or switch to Claude Code / Codex CLI.`,
+    );
+  }
+  return prompt;
 }
 
 export function buildAgyArgv(input: CliArgvInput): string[] {

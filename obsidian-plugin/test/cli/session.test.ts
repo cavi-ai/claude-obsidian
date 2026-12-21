@@ -343,18 +343,20 @@ describe("CliSession per-turn (codex, opencode)", () => {
     return { s, children, calls };
   }
 
-  it("spawns a fresh child per run(), the trailing argv is the system-prompt-prefixed message", async () => {
+  it("spawns a fresh child per run(), passes '-' in argv, and writes the system-prompt-prefixed message to stdin", async () => {
     const { s, children, calls } = perTurnSession();
     const turn = s.run(req, { onText: () => undefined });
     expect(children).toHaveLength(1);
-    expect(calls[0]!.argv[calls[0]!.argv.length - 1]).toBe("SYSTEM PROMPT\n\nhello");
+    expect(calls[0]!.argv[calls[0]!.argv.length - 1]).toBe("-");
+    expect(children[0]!.stdin.writes).toEqual(["SYSTEM PROMPT\n\nhello"]);
+    expect(children[0]!.stdin.ended).toBe(true);
     feed(children[0]!, '{"type":"thread.started","thread_id":"th1"}\n{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}\n{"type":"turn.completed","usage":{}}\n');
     const r = await turn;
     expect(r.text).toBe("hi");
     expect(s.sessionId()).toBe("th1");
   });
 
-  it("threads the resume id into the second turn's argv and does not re-prepend the system prompt", async () => {
+  it("threads the resume id into the second turn's argv and writes only the message to stdin", async () => {
     const { s, children, calls } = perTurnSession();
     const first = s.run(req, { onText: () => undefined });
     feed(children[0]!, '{"type":"thread.started","thread_id":"th1"}\n{"type":"turn.completed","usage":{}}\n');
@@ -363,7 +365,9 @@ describe("CliSession per-turn (codex, opencode)", () => {
     expect(children).toHaveLength(2);
     const argv2 = calls[1]!.argv;
     expect(argv2[argv2.indexOf("resume") + 1]).toBe("th1");
-    expect(argv2[argv2.length - 1]).toBe("hello");
+    expect(argv2[argv2.length - 1]).toBe("-");
+    expect(children[1]!.stdin.writes).toEqual(["hello"]);
+    expect(children[1]!.stdin.ended).toBe(true);
     feed(children[1]!, '{"type":"turn.completed","usage":{}}\n');
     await second;
   });
@@ -448,9 +452,27 @@ describe("CliSession per-turn (codex, opencode)", () => {
     const turn = s.run(req, { onText: () => undefined });
     const argv = calls[0]!.argv;
     expect(argv[argv.indexOf("resume") + 1]).toBe("th-existing");
-    expect(argv[argv.length - 1]).toBe("hello");
+    expect(argv[argv.length - 1]).toBe("-");
+    expect(children[0]!.stdin.writes).toEqual(["hello"]);
+    expect(children[0]!.stdin.ended).toBe(true);
     feed(children[0]!, '{"type":"turn.completed","usage":{}}\n');
     await turn;
+  });
+
+  it("settles with an error when writing the per-turn prompt to stdin fails", async () => {
+    const child = new FakeChild();
+    child.stdin.write = (_chunk: string, cb?: (err?: Error | null) => void) => {
+      cb?.(new Error("EPIPE"));
+      return false;
+    };
+    const s = new CliSession({
+      backend: codexBackend,
+      spawnTurn: () => child,
+      argvTemplate,
+      systemPromptText: "SYSTEM PROMPT",
+    });
+    const r = await s.run(req, { onText: () => undefined });
+    expect(r.error?.message).toMatch(/Could not write to Codex: EPIPE/);
   });
 
   it("interrupt during drain settles the turn as aborted without waiting for close", async () => {

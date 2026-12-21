@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { agyBackend, buildAgyArgv, buildAgyCompletionArgv, parseAgyLine } from "../../../src/cli/backends/agy";
+import { agyBackend, buildAgyArgv, buildAgyCompletionArgv, MAX_AGY_ARGV_PROMPT_BYTES, parseAgyLine } from "../../../src/cli/backends/agy";
 import { parseAgyModels } from "../../../src/cli/modelDiscovery";
 import type { CliArgvInput } from "../../../src/cli/backends/types";
 
@@ -77,6 +77,12 @@ describe("buildAgyArgv and buildAgyCompletionArgv", () => {
       "--sandbox",
       "--print=",
     ]);
+  });
+
+  it("rejects prompts exceeding MAX_AGY_ARGV_PROMPT_BYTES with actionable guidance", () => {
+    const huge = "x".repeat(MAX_AGY_ARGV_PROMPT_BYTES + 1);
+    expect(() => buildAgyArgv({ ...baseInput, message: huge })).toThrow(/command-line limit/i);
+    expect(() => buildAgyCompletionArgv({ model: "", cwd: "/tmp/vault", message: huge })).toThrow(/command-line limit/i);
   });
 });
 
