@@ -8,7 +8,7 @@ A monorepo for **Companion for Claude**, with a pinned reference to the separate
 universal Obsidian agent plugin:
 
 - **`obsidian-plugin/`** — *Claude Companion*, the Obsidian community plugin (TypeScript). The bulk of the code. Chat panel, vault-aware context, interactive `claude-html` artifacts, local-model routing, and a local MCP server that exposes the vault.
-- **`claude-plugin/`** — compatibility-named submodule of
+- **`agent-plugin/`** — pinned submodule of
   [`obsidian-agent`](https://github.com/cavi-ai/obsidian-agent). Its portable
   workflows use the official Obsidian CLI across Claude, Codex, Gemini,
   OpenCode, and AgentSkills hosts. It does not require Companion or MCP.
@@ -40,7 +40,7 @@ pnpm run verify:worker-bundle   # embed-worker bundle check
 pnpm run test:e2e    # build + Playwright against real Obsidian
 ```
 
-CI (`.github/workflows/obsidian-plugin-ci.yml`) runs `verify:version`, typecheck, lint, `test:coverage`, `audit`, `docs:verify`, `skills:verify`, build, `bundle:check`, and `verify:worker-bundle` on Node 22, then an e2e job against real Obsidian in Docker; `main.js` is a build output, never committed. It is path-filtered to `obsidian-plugin/**`, the `claude-plugin` pin, `CHANGELOG.md`, and the workflow file, and checks out submodules recursively so the registry drift test runs.
+CI (`.github/workflows/obsidian-plugin-ci.yml`) runs `verify:version`, typecheck, lint, `test:coverage`, `audit`, `docs:verify`, `skills:verify`, build, `bundle:check`, and `verify:worker-bundle` on Node 22, then an e2e job against real Obsidian in Docker; `main.js` is a build output, never committed. It is path-filtered to `obsidian-plugin/**`, the `agent-plugin` pin, `CHANGELOG.md`, and the workflow file, and checks out submodules recursively so the registry drift test runs.
 
 ## Architecture (obsidian-plugin)
 
@@ -64,7 +64,7 @@ CI (`.github/workflows/obsidian-plugin-ci.yml`) runs `verify:version`, typecheck
   self-contained prompts. A workflow names the universal `capability` it adapts
   and, for a lensed capability, its `lens`; the registry drift test checks that
   identity, portability, and lens coverage against the pinned
-  `claude-plugin/capabilities.json` without adding Companion metadata upstream.
+  `agent-plugin/capabilities.json` without adding Companion metadata upstream.
   Pure data.
 - **`orders/`** — standing orders: prompt-template notes with a `schedule` or `on_note` frontmatter trigger run while Obsidian is open. `order.ts` parses a trigger, `schedule.ts` finds due slots, `match.ts` picks the armed orders a new note triggers, `state.ts` holds per-order arming, fired notes and the hourly cap; `runner.ts` runs one order with read tools plus `propose_note_edit` only, `editQueue.ts` holds the proposed edits for Inbox review, `output.ts` renders the run note under `Claude/Orders/`, and `controller.ts` sequences runs serially behind injected IO. `queueReview.ts` re-plans a queued edit against the live note before review. `ordersFeature.ts` wires the controller, persisted state and vault watchers, reached through `plugin.orders()`; the rest is pure.
 - **`indexing/`** — `frontmatter.ts` builds YAML frontmatter (title/tags/summary/type) on every saved artifact/chat so they index in the tag pane, search, and Dataview; `autoTagger.ts` (+ `taggerParse.ts`) uses the local model to suggest tags reusing existing vault tags.

@@ -120,7 +120,7 @@ Browser/session cookies from claude.ai are not accepted credentials.
 One standalone Obsidian product plus an optional universal-agent reference:
 
 - `obsidian-plugin/` — Companion for Claude, the Obsidian community plugin.
-- `claude-plugin/` — compatibility-named pinned submodule of
+- `agent-plugin/` — pinned submodule of
   [`obsidian-agent`](https://github.com/cavi-ai/obsidian-agent), whose portable
   workflows use the official Obsidian CLI and do not depend on Companion or MCP.
   Companion-native adaptations live in this repository and use Companion's own

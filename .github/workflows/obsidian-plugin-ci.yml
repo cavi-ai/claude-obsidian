@@ -5,8 +5,8 @@ on:
     branches: [main]
     paths:
       - "obsidian-plugin/**"
-      - "claude-plugin"
-      - "claude-plugin/**"
+      - "agent-plugin"
+      - "agent-plugin/**"
       - "CHANGELOG.md"
       - "README.md"
       - "guides/**"
@@ -22,8 +22,8 @@ on:
   pull_request:
     paths:
       - "obsidian-plugin/**"
-      - "claude-plugin"
-      - "claude-plugin/**"
+      - "agent-plugin"
+      - "agent-plugin/**"
       - "CHANGELOG.md"
       - "README.md"
       - "guides/**"

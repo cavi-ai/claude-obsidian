@@ -31,7 +31,7 @@ jobs:
 
       - name: Require the pinned Obsidian Agent registry
         run: |
-          if [ ! -f claude-plugin/capabilities.json ]; then
+          if [ ! -f agent-plugin/capabilities.json ]; then
             echo "::error::The pinned Obsidian Agent registry is required for release verification."
             exit 1
           fi

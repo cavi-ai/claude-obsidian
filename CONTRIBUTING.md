@@ -5,7 +5,7 @@ Thanks for helping make Companion for Claude better.
 ## Repository layout
 
 - `obsidian-plugin/` contains the Claude Companion Obsidian plugin.
-- `claude-plugin/` is a compatibility-named, pinned submodule of the universal
+- `agent-plugin/` is a pinned submodule of the universal
   [`obsidian-agent`](https://github.com/cavi-ai/obsidian-agent) plugin. Companion
   owns its own native workflow adaptations; do not add Companion or MCP metadata
   back to the universal registry.

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SecretStorage-backed bearer token authentication for external HTTP MCP servers.
 - Shared Reddit post capture on iOS.
 - Read-only `mcpeval` probe manifest (`obsidian-plugin/mcp-eval.manifest.json`) and verification harness (`pnpm run mcp:eval`).
-- Automated `obsidian-agent` submodule sync workflow, updated `claude-plugin` pin to `b90b13a`, and release gating against the pinned agent registry.
+- Automated `obsidian-agent` submodule sync workflow, updated `agent-plugin` pin to `b90b13a`, and release gating against the pinned agent registry.
 
 ### Changed
 - Extracted `CliChatFeature` and vault/workspace event wiring out of `main.ts`, and turn execution orchestration out of `ChatView.run`.
