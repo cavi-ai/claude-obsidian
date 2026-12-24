@@ -197,7 +197,10 @@ export class McpHttpServer {
     }
 
     if (!this.authorized(req)) {
-      res.writeHead(401, { "content-type": "application/json" });
+      res.writeHead(401, {
+        "content-type": "application/json",
+        "www-authenticate": 'Bearer realm="obsidian-vault"',
+      });
       res.end(JSON.stringify({ error: "Unauthorized: missing or invalid bearer token." }));
       return;
     }

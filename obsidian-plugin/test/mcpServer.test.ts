@@ -65,11 +65,13 @@ describe("MCP bridge — transport & auth", () => {
   it("rejects requests without a bearer token (401)", async () => {
     const res = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, { token: null });
     expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe('Bearer realm="obsidian-vault"');
   });
 
   it("rejects a wrong bearer token (401)", async () => {
     const res = await rpc({ jsonrpc: "2.0", id: 1, method: "ping" }, { token: "nope" });
     expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe('Bearer realm="obsidian-vault"');
   });
 
   it("refuses to start without a bearer token", async () => {
