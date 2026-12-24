@@ -17,7 +17,7 @@ proof-of-concept payloads.
 
 Useful reports include:
 
-- affected component (`obsidian-plugin`, `claude-plugin`, or repository tooling);
+- affected component (`obsidian-plugin`, `agent-plugin`, or repository tooling);
 - version, commit, and platform;
 - impact and the minimum steps needed to reproduce;
 - whether the issue can expose vault contents, API keys, MCP bearer tokens, or

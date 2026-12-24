@@ -146,7 +146,7 @@ This repository contains two related products with separate jobs:
 
 - [`obsidian-plugin/`](./) is **Companion for Claude**, the
   Obsidian community plugin described on this page.
-- [`claude-plugin/`](https://github.com/cavi-ai/obsidian-agent) is the pinned
+- [`agent-plugin/`](https://github.com/cavi-ai/obsidian-agent) is the pinned
   **obsidian-agent** project: portable workflows for Claude, Codex, Gemini,
   OpenCode, and AgentSkills hosts using the official Obsidian CLI. It does not
   require Companion or MCP.

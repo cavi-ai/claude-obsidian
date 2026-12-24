@@ -35,18 +35,18 @@ jobs:
           submodules: false
           token: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
 
-      - name: Update claude-plugin submodule
+      - name: Update agent-plugin submodule
         id: sub
         run: |
           set -euo pipefail
-          git submodule update --init claude-plugin
-          OLD_SHA="$(git -C claude-plugin rev-parse HEAD)"
-          git -C claude-plugin fetch origin main
-          git -C claude-plugin checkout --detach FETCH_HEAD
-          NEW_SHA="$(git -C claude-plugin rev-parse HEAD)"
+          git submodule update --init agent-plugin
+          OLD_SHA="$(git -C agent-plugin rev-parse HEAD)"
+          git -C agent-plugin fetch origin main
+          git -C agent-plugin checkout --detach FETCH_HEAD
+          NEW_SHA="$(git -C agent-plugin rev-parse HEAD)"
           if [ "$OLD_SHA" = "$NEW_SHA" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "claude-plugin is already at $NEW_SHA"
+            echo "agent-plugin is already at $NEW_SHA"
             exit 0
           fi
           {
@@ -57,7 +57,7 @@ jobs:
             echo "short_new=${NEW_SHA:0:7}"
             DELIM="OA_LOG_$(date +%s)_$$"
             echo "log<<${DELIM}"
-            git -C claude-plugin log --oneline "${OLD_SHA}..${NEW_SHA}"
+            git -C agent-plugin log --oneline "${OLD_SHA}..${NEW_SHA}"
             echo "${DELIM}"
           } >> "$GITHUB_OUTPUT"
 
@@ -107,15 +107,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add claude-plugin
+          git add agent-plugin
           if ! git diff --quiet -- obsidian-plugin/src/workflows/skillRegistry.generated.ts; then
             git add obsidian-plugin/src/workflows/skillRegistry.generated.ts
           fi
-          git commit -m "chore: bump claude-plugin to ${SHORT_NEW}"
+          git commit -m "chore: bump agent-plugin to ${SHORT_NEW}"
           git push --force-with-lease="${BRANCH_REF}:${EXPECTED_SHA}" origin "HEAD:${BRANCH_REF}"
 
-          TITLE="chore: bump claude-plugin to ${SHORT_NEW}"
-          BODY=$(printf "Updates the \`claude-plugin\` (\`obsidian-agent\`) submodule pin from \`%s\` to \`%s\` and refreshes the generated skill registry if changed.\n\n### Commits\n\n\`\`\`\n%s\n\`\`\`\n\n### Verification\n\n- \`pnpm run skills:build\`\n- \`pnpm run skills:verify\`\n- \`pnpm exec vitest run test/registryDrift.test.ts test/skillRegistry.test.ts test/skillRegistryBundle.test.ts\`\n" "$SHORT_OLD" "$SHORT_NEW" "$SUB_LOG")
+          TITLE="chore: bump agent-plugin to ${SHORT_NEW}"
+          BODY=$(printf "Updates the \`agent-plugin\` (\`obsidian-agent\`) submodule pin from \`%s\` to \`%s\` and refreshes the generated skill registry if changed.\n\n### Commits\n\n\`\`\`\n%s\n\`\`\`\n\n### Verification\n\n- \`pnpm run skills:build\`\n- \`pnpm run skills:verify\`\n- \`pnpm exec vitest run test/registryDrift.test.ts test/skillRegistry.test.ts test/skillRegistryBundle.test.ts\`\n" "$SHORT_OLD" "$SHORT_NEW" "$SUB_LOG")
           EXISTING="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [ -n "$EXISTING" ]; then
             gh pr edit "$EXISTING" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
