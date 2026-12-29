@@ -37,7 +37,7 @@ export function postAuthor(url: string | undefined, title: unknown, body: string
         if (typeof heading !== "string") continue;
         const line = heading.trimStart().replace(/^#{1,6} +/, "");
         const handle = /^Post by (@\w{1,15})(?=[:\r\n]|$)/i.exec(line)
-          ?? /^[^@\r\n]{1,80}\((@\w{1,15})\) (?:on |\/ )(?:X|Twitter)\b/i.exec(line);
+          ?? /^[^@\r\n]{1,80}\((@\w{1,15})\) (?:on |\/ )(?:X|Twitter)(?=[ \t]*(?:[:\r\n]|$))/i.exec(line);
         if (handle) return handle[1];
       }
       return undefined;

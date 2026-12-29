@@ -140,6 +140,19 @@ afterEach(() => {
 });
 
 describe("source enrichment wiring", () => {
+  it.each([
+    "https://www.youtube.com/watch?v=abc123XYZ00&list=playlist#details",
+    "https://youtu.be/abc123XYZ00?si=share-code",
+  ])("sends only the video ID in the caption request from %s", async (url) => {
+    const fetchHtml = vi.fn(async () => "");
+    await youtube.fetchVideoTranscript(url, {
+      fetchHtml,
+      parseHtml: () => { throw new Error("No HTML to parse"); },
+      fetch: vi.fn(),
+    });
+    expect(fetchHtml).toHaveBeenCalledExactlyOnceWith("https://www.youtube.com/watch?v=abc123XYZ00");
+  });
+
   it("keeps automatic YouTube requests separate from utility model approval", async () => {
     vi.stubGlobal("DOMParser", class {});
     const { app, plugin, router } = mobilePlugin();

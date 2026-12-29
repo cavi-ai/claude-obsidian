@@ -26,6 +26,73 @@ const YOUTUBE_CLIP = [
 ].join("\n");
 
 describe("enrichCapture — YouTube clips", () => {
+  it.each(["populated clip", "URL-only share"])("rejects secret-bearing YouTube URLs before fetching a %s", async (kind) => {
+    const app = new App();
+    const url = `https://www.youtube.com/watch?v=abc123XYZ00&token=${LEAK}`;
+    const content = kind === "populated clip" ? YOUTUBE_CLIP.replace("https://www.youtube.com/watch?v=abc123XYZ00", url) : url;
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const complete = vi.fn(async () => JSON.stringify({ title: "Tide Talk", channel: "Ocean Lab", summary: "A talk about tides." }));
+    const fetchTranscript = vi.fn(async () => null);
+    const captureWeb = vi.fn(async () => ({ title: "Tide Talk", author: "Ocean Lab", markdown: "A talk about tides." }));
+
+    await expect(enrichCapture({ ...deps(app, complete), fetchTranscript, captureWeb }, {
+      kind: "markdown", path: file.path, basename: file.basename, content,
+    })).rejects.toThrow("provenance.url: contains secret-bearing content");
+
+    expect(fetchTranscript).not.toHaveBeenCalled();
+    expect(captureWeb).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+    expect(await app.vault.read(file)).toBe(content);
+  });
+
+  it.each([
+    "https://www.youtube.com/watch?v=abc123XYZ00",
+    YOUTUBE_CLIP.replace("A talk from Ocean Lab.\n", ""),
+  ])("fills a missing YouTube clip body with readable page text (%#)", async (content) => {
+    const app = new App();
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const pageText = "Ocean Lab explains how the moon drives tides.";
+    const result = await enrichCapture({
+      ...deps(app, async () => JSON.stringify({ summary: "A talk about tides." })),
+      fetchTranscript: async () => null,
+      captureWeb: async () => ({ title: "Tide Talk", author: "Ocean Lab", markdown: pageText }),
+    }, { kind: "markdown", path: file.path, basename: file.basename, content });
+
+    expect(result.readFromPage).toBe(true);
+    expect(markdownBody(await app.vault.read(file))).toBe(`${pageText}\n`);
+  });
+
+  it("uses retrieved captions to enrich a URL-only share when the page cannot be read", async () => {
+    const app = new App();
+    const content = "https://www.youtube.com/watch?v=abc123XYZ00";
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const complete: EnrichDeps["complete"] = async (_system, prompt) => {
+      if (prompt.includes("<transcript>")) {
+        return JSON.stringify({ summary: "How the moon drives tides.", chapters: [{ start: "0:00", title: "Tides" }] });
+      }
+      expect(prompt).toContain("Welcome to Ocean Lab's Tide Talk.");
+      return JSON.stringify({ title: "Tide Talk", channel: "Ocean Lab" });
+    };
+    const result = await enrichCapture({
+      ...deps(app, complete),
+      captureWeb: async () => undefined,
+      fetchTranscript: async () => ({
+        segments: [{ start: 0, text: "Welcome to Ocean Lab's Tide Talk." }, { start: 30, text: "The moon drives tides." }],
+        chapters: [],
+      }),
+    }, { kind: "markdown", path: file.path, basename: file.basename, content });
+
+    const saved = await app.vault.read(file);
+    expect(result.readFromPage).toBe(false);
+    expect(parseYaml(saved.split("---")[1]!)).toMatchObject({
+      source_enriched: true,
+      title: "Tide Talk",
+      channel: "Ocean Lab",
+      transcript_summary: "How the moon drives tides.",
+    });
+    expect(markdownBody(saved)).toBe(content);
+  });
+
   it.each([
     ["source URL", YOUTUBE_CLIP.replace("abc123XYZ00", "otherVideo1")],
     ["transcript", YOUTUBE_CLIP + "**0:00** · Tides.\n**0:30** · Waves."],
@@ -873,6 +940,12 @@ describe("enrichCapture — author and list property normalization", () => {
   ])("recognizes a post heading when %s omits the handle", async (path, body) => {
     const { fm } = await clip(`source: https://${path}\nauthor: null`, {}, body);
     expect(fm.author).toBe("@Owner_1");
+  });
+
+  it("does not treat a prose mention as the byline of a handle-free X share", async () => {
+    const { fm, system } = await clip("source: https://x.com/i/status/123", {}, "Thanks to Alice (@Alice) on X for the data.");
+    expect(fm.author).toBe("Unknown author");
+    expect(system).toContain("- author (");
   });
 
   it.each([

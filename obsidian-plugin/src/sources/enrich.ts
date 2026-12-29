@@ -14,7 +14,7 @@ import { validateEnrichment, validateMergedSourceProvenance } from "./enrichment
 import { prepareSourceMarkdown } from "./sourceMarkdown";
 import type { WebCapture, WebCaptureResult } from "../research/webCapture";
 import { analyzeVideo, CHAPTER_MAP_SCHEMA, videoFields } from "../living/chapterMap";
-import { parseTranscript, youtubeId, type Transcript } from "../living/transcript";
+import { parseTranscript, transcriptLines, youtubeId, type Transcript } from "../living/transcript";
 
 export interface EnrichDeps {
   app: App;
@@ -200,6 +200,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const noteUrl = prepared && parseClipUrl(prepared);
   const url = capture.kind === "markdown" ? capture.url ?? noteUrl : undefined;
   const videoUrl = type === "video" && url && youtubeId(url) ? url : undefined;
+  if (videoUrl) validateMergedSourceProvenance({ url: videoUrl });
   const noteTranscript = videoUrl && prepared ? parseTranscript(prepared.body) : null;
   const transcript = noteTranscript ?? (videoUrl ? await fetchCaptions(deps, videoUrl) : null);
   const captionsUnavailable = videoUrl !== undefined && transcript === null;
@@ -212,7 +213,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const needsPageMetadata = !prefilled.title || !prefilled.channel;
   const page = capture.kind === "markdown" && (!transcript || needsPageMetadata)
     ? await readClipPage(deps, capture).catch((error: unknown) => {
-        if (captionsUnavailable && !needsPageMetadata && error instanceof ClipPageError) return undefined;
+        if (error instanceof ClipPageError && (transcript || (captionsUnavailable && !needsPageMetadata))) return undefined;
         throw error;
       })
     : undefined;
@@ -240,6 +241,9 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
     const video = await enrichVideo(deps, transcript, title);
     Object.assign(derived, video);
     prefilled.summary ??= clampSummary(video.transcript_summary);
+    if (!pageBody && !noteTranscript && needsPageMetadata) {
+      content = `${content.trimEnd()}\n\nTranscript excerpt:\n${transcriptLines(transcript, 2000)}`;
+    }
   }
   deps.assertActive?.();
   const { fields } = await extractFields(schema, content, derived, { complete: deps.complete }, 2, prefilled);
@@ -296,7 +300,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
           );
         }
       },
-      videoUrl ? undefined : pageBody,
+      pageBody,
     );
     return { file, type, record, readFromPage: pageBody !== undefined, ...(captionsUnavailable ? { captionsUnavailable } : {}) };
   }
