@@ -116,6 +116,21 @@ describe("settings definitions", () => {
     expect(tab.getControlValue("artifactBaseTags")).toBe("one, two, three");
   });
 
+  it("keeps YouTube caption retrieval opt-in when automatic enrichment is enabled", async () => {
+    const plugin = stubPlugin();
+    const tab = new ClaudeCompanionSettingTab(new App() as never, plugin);
+    const capture = settingsSections(tab.getSettingsCatalog()).find((section) => section.id === "capture");
+    expect(capture?.items).toContainEqual(expect.objectContaining({
+      name: "Fetch YouTube captions",
+      control: { type: "toggle", key: "sourceFetchYoutubeCaptions" },
+    }));
+    await tab.setControlValue("sourceEnrichOnCreate", true);
+    expect(plugin.settings.sourceCaptureConsent).toBe("allow");
+    expect(tab.getControlValue("sourceFetchYoutubeCaptions")).toBe(false);
+    await tab.setControlValue("sourceFetchYoutubeCaptions", true);
+    expect(plugin.settings.sourceFetchYoutubeCaptions).toBe(true);
+  });
+
   it("edits the new-chat context defaults through nested codec keys", async () => {
     const plugin = stubPlugin();
     const tab = new ClaudeCompanionSettingTab(new App() as never, plugin);

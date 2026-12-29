@@ -51,6 +51,7 @@ export interface SourceEnrichmentControllerDeps {
   enrichApp: EnrichDeps["app"];
   /** Reads the source page of a clip that arrived empty; absent where no DOM is available. */
   captureWeb?: WebCapture | undefined;
+  fetchTranscript?: EnrichDeps["fetchTranscript"];
   vault: {
     cachedRead: (path: string) => Promise<string>;
   };
@@ -409,11 +410,14 @@ export class SourceEnrichmentController {
       this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
       this.markEnrichRecentlyWritten(res.file.path, lifecycleGeneration);
       if (activityId) {
+        const detail = res.captionsUnavailable
+          ? "Typed as video. Transcript summary unavailable."
+          : res.readFromPage ? `Typed as ${res.type}, read from its page` : `Typed as ${res.type}`;
         this.deps.activity().finish(activityId, {
           completed: 1,
           total: 1,
           succeeded: 1,
-          details: [{ label: res.file.path, message: res.readFromPage ? `Typed as ${res.type}, read from its page` : `Typed as ${res.type}`, state: "success" }],
+          details: [{ label: res.file.path, message: detail, state: "success" }],
         });
       }
       return { status: "enriched" };
@@ -491,6 +495,7 @@ export class SourceEnrichmentController {
       now: () => new Date().toISOString(),
       assertActive: () => this.deps.assertUtilityLifecycleActive(lifecycleGeneration),
       captureWeb: this.deps.captureWeb,
+      fetchTranscript: this.deps.fetchTranscript,
     };
   }
 }

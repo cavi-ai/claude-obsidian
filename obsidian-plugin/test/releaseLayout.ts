@@ -18,3 +18,7 @@ export function sourceInput(relative: "native-ios/Resources/Model.json" | ".gith
 export function documentationAsset(name: string, fromSourceRoot = false): string {
   return path.join(sourceLayout && fromSourceRoot ? sourceRoot : pluginRoot, "assets", name);
 }
+
+export function documentationGuide(name: string): string {
+  return path.join(sourceLayout ? sourceRoot : pluginRoot, "guides", `${name}.md`);
+}

@@ -280,7 +280,10 @@ export class InboxView extends ItemView {
     const list = section.createDiv({ cls: "cc-inbox-list" });
     for (const item of typed.slice(0, TYPED_LIST_LIMIT)) {
       this.renderInboxRow(list, item, {
-        meta: { cls: `cc-inbox-type cc-inbox-type-${item.type}`, text: item.type },
+        meta: {
+          cls: `cc-inbox-type cc-inbox-type-${item.type}`,
+          text: item.needsTranscript ? "video · Transcript summary unavailable" : item.type,
+        },
       });
     }
   }

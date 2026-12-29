@@ -2913,6 +2913,16 @@ body.is-mobile.keyboard-animating .workspace-leaf-content .view-content.cc-chat-
 
 .cc-related-link-all:hover { background: var(--background-modifier-hover); }
 
+/* Generated questions keep a portable H1. Collapse the native title
+   only while that heading is present. Focus restores inline renaming. */
+.cc-question-title:has(.HyperMD-header-1, h1) .inline-title:not(:focus-within) {
+  height: 0;
+  min-height: 0;
+  margin-block: 0;
+  padding-block: 0;
+  overflow: hidden;
+}
+
 .cc-research-desk,
 .cc-discovery-modal {
   --cc-research-surface: color-mix(in srgb, var(--cc-surface-raised) 88%, var(--cc-accent) 12%);
