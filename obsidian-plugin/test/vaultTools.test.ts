@@ -484,6 +484,15 @@ describe("note_create with ontology", () => {
     expect(body).toBe(`# ${input.title}\n\n${question}\n\n${content}`);
   });
 
+  it.each(["-->", "--!>"])("keeps one visible question after an HTML comment ending with %s", async (close) => {
+    const { vt, input } = await study();
+    const content = `<!-- Working notes\n${close}\n\n${input.properties.question}\n\n## Scope\n\nThree estuaries.`;
+    await vt.call("note_create", { ...input, content });
+    const markdown = await vt.call("note_read", { path: "Research/Tides/Questions/Q1 Seasonal effects.md" });
+    const body = markdown.slice(markdown.indexOf("\n---\n") + 5).trim();
+    expect(body).toBe(`# ${input.title}\n\n${content}`);
+  });
+
   it("keeps the supplied context and one visible question when generating headings", async () => {
     const { vt, input } = await study();
     const question = input.properties.question;

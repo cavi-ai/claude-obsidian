@@ -33,8 +33,8 @@ function hasQuestionStatement(lines: readonly string[], question: string): boole
       }
       if (line.trim() === question) return true;
     }
-    for (const [marker] of line.matchAll(/<!--|-->|%%/g)) {
-      if (marker === commentEnd) commentEnd = undefined;
+    for (const [marker] of line.matchAll(/<!--|--!?>|%%/g)) {
+      if (marker === commentEnd || (commentEnd === "-->" && marker === "--!>")) commentEnd = undefined;
       else if (!commentEnd && marker === "<!--") commentEnd = "-->";
       else if (!commentEnd && marker === "%%") commentEnd = "%%";
     }
