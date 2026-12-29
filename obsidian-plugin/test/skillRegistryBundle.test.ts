@@ -6,6 +6,19 @@ import { compressedSkillRegistry } from "../tools/compress-skill-registry.mjs";
 import { SKILLS } from "../src/workflows/skillRegistry.generated";
 import * as agent from "../src/agent/prompt";
 import * as artifacts from "../src/artifacts/designSystem";
+import { SEED_TYPES, seedFiles } from "../src/ontology/seed";
+
+it("keeps every bundled ontology type and rendered schema note identical", async () => {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL("../src/ontology/seed.ts", import.meta.url))],
+    bundle: true, write: false, minify: true, platform: "browser", format: "cjs", target: "es2021",
+    plugins: [compressedSkillRegistry()],
+  });
+  const sandbox = { module: { exports: {} as typeof import("../src/ontology/seed") }, Uint8Array, TextDecoder };
+  runInNewContext(result.outputFiles[0]!.text, sandbox);
+  expect(sandbox.module.exports.SEED_TYPES).toEqual(SEED_TYPES);
+  expect(sandbox.module.exports.seedFiles()).toEqual(seedFiles());
+});
 
 it("keeps the agent and artifact instructions identical after bundling", async () => {
   const result = await build({
