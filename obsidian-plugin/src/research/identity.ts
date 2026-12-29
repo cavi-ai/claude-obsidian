@@ -81,6 +81,11 @@ export function findDuplicate<T extends ResearchSourceRecord>(candidate: T, exis
     if (match) return match;
   }
 
+  const canonical = canonicalSourceId(candidate);
+  if (canonical) {
+    const match = eligible.find(source => canonicalSourceId(source) === canonical);
+    if (match) return match;
+  }
   const fingerprint = bibliographyFingerprint(candidate);
   if (fingerprint) {
     const match = eligible.find((source) => bibliographyFingerprint(source) === fingerprint);

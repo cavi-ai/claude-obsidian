@@ -189,4 +189,25 @@ describe("Claude models from the Models API", () => {
     expect(ping).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 1 });
     expect(utility!.thinking).toEqual({ type: "between_tools" });
   });
+
+  it("discovers Claude utility capabilities on a local chat backend only when work is routed to Claude", async () => {
+    const { registry, settings } = rig({ chatBackend: "claude-cli" });
+    settings.model = "claude-haiku-4-5-20251001";
+    settings.utilityBackend = "claude";
+    const router = new ProviderRouter(settings, undefined, {
+      modelCapabilities: id => registry.capabilities(id),
+      refreshModelCatalog: () => registry.refresh(true),
+    });
+    expect(await registry.refresh()).toBe(false);
+    expect(requestUrlMock).not.toHaveBeenCalled();
+    requestUrlMock.mockResolvedValueOnce({ status: 200, json: MODELS_API_RESPONSE, text: "" });
+    requestUrlMock.mockResolvedValueOnce({ status: 200, json: { content: [{ type: "text", text: "ok" }] }, text: "" });
+
+    const selection = router.resolveUtilityForRuntime({ isMobile: false });
+    if (selection.state !== "configured-provider") throw new Error(`Unexpected utility route: ${selection.state}`);
+    await expect(router.completeResolved(selection, { system: "", user: "Summarize", thinking: { type: "disabled" } })).resolves.toMatchObject({ text: "ok" });
+
+    expect(requestUrlMock.mock.calls.map(([request]) => request.method)).toEqual(["GET", "POST"]);
+    expect(JSON.parse(requestUrlMock.mock.calls[1]![0].body)).toMatchObject({ temperature: 0, thinking: { type: "disabled" } });
+  });
 });

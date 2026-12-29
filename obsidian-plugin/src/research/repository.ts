@@ -31,7 +31,7 @@ export interface ResearchRepositoryIO {
   listMarkdown(): Promise<ResearchNoteInput[]>;
   listProjectMarkdown?(projectPath: string): Promise<ResearchNoteInput[]>;
   pathExists?(path: string): boolean;
-  fillWebCapture?(source: ResearchSourceRecord, text: string, fingerprint: string): Promise<void>;
+  fillWebCapture?(source: ResearchSourceRecord, text: string, fingerprint: string, metadata: Pick<ResearchSourceRecord, "authors" | "published">): Promise<void>;
   createWithParents(path: string, content: string): Promise<void>;
   updateFrontmatter(path: string, mutator: (frontmatter: Record<string, unknown>) => void): Promise<void>;
   updateText?(path: string, updater: (content: string) => string): Promise<void>;
@@ -165,23 +165,35 @@ async function contentFingerprint(content: string | Uint8Array): Promise<string>
 
 interface RepositoryOperations {
   binaryRefreshes: Map<string, Promise<string | undefined>>;
-  questionWrites: Map<string, Promise<QuestionRecord>>;
+  projectWrites: Map<string, Promise<unknown>>;
 }
 
 const pendingOperations = new WeakMap<object, RepositoryOperations>();
 
 export class ResearchRepository {
   private readonly binaryRefreshes: Map<string, Promise<string | undefined>>;
-  private readonly questionWrites: Map<string, Promise<QuestionRecord>>;
+  private readonly projectWrites: Map<string, Promise<unknown>>;
 
   constructor(private readonly io: ResearchRepositoryIO, scope: object = io) {
     let operations = pendingOperations.get(scope);
     if (!operations) {
-      operations = { binaryRefreshes: new Map(), questionWrites: new Map() };
+      operations = { binaryRefreshes: new Map(), projectWrites: new Map() };
       pendingOperations.set(scope, operations);
     }
     this.binaryRefreshes = operations.binaryRefreshes;
-    this.questionWrites = operations.questionWrites;
+    this.projectWrites = operations.projectWrites;
+  }
+
+  /** Serialize duplicate checks and writes across repository instances for one project. */
+  private async serializeProjectWrite<T>(project: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.projectWrites.get(project) ?? Promise.resolve();
+    const write = previous.then(task, task);
+    this.projectWrites.set(project, write);
+    try {
+      return await write;
+    } finally {
+      if (this.projectWrites.get(project) === write) this.projectWrites.delete(project);
+    }
   }
 
   private refreshBinaryFingerprint(asset: string): Promise<string | undefined> {
@@ -276,10 +288,7 @@ export class ResearchRepository {
     }
     const path = recordPath(record.project, record.type, record.title);
     if (folder !== undefined && folder !== parentFolder(path)) throw new Error(`Use folder ${parentFolder(path)} or omit folder.`);
-    // The MCP surface creates a new repository per call. Serialize the read and
-    // write across instances for this project so each caller sees the last save.
-    const previous = this.questionWrites.get(record.project) ?? Promise.resolve();
-    const write = previous.catch(() => undefined).then(async () => {
+    return this.serializeProjectWrite(record.project, async () => {
       const snapshot = await this.loadProject(record.project);
       if (record.about && ![snapshot.project, ...snapshot.sources, ...snapshot.evidence, ...snapshot.claims, ...snapshot.questions, ...snapshot.documents]
         .some((item) => item.path === record.about)) throw new Error("about must link to a record in this project");
@@ -289,17 +298,20 @@ export class ResearchRepository {
       await this.createRecord(question, { notes, tags });
       return question;
     });
-    this.questionWrites.set(record.project, write);
-    try {
-      return await write;
-    } finally {
-      if (this.questionWrites.get(record.project) === write) this.questionWrites.delete(record.project);
-    }
   }
 
   async importSource(projectPath: string, input: ImportSourceInput): Promise<ImportSourceResult> {
-    const authors = input.authors ? [...input.authors] : undefined;
-    const provenance = input.discoveryProvenance?.map(({ adapter, externalId }) => ({ adapter, externalId }));
+    const snapshot: ImportSourceInput = {
+      ...input,
+      ...(input.authors ? { authors: [...input.authors] } : {}),
+      ...(input.discoveryProvenance ? { discoveryProvenance: input.discoveryProvenance.map(({ adapter, externalId }) => ({ adapter, externalId })) } : {}),
+      ...(input.capturedContent instanceof Uint8Array ? { capturedContent: input.capturedContent.slice() } : {}),
+    };
+    return this.serializeProjectWrite(projectPath, () => this.writeSource(projectPath, snapshot));
+  }
+
+  private async writeSource(projectPath: string, input: ImportSourceInput): Promise<ImportSourceResult> {
+    const { authors, discoveryProvenance: provenance } = input;
     const project = await this.loadProject(projectPath);
     if (input.asset) safePath(input.asset);
     if (input.capturedContent instanceof Uint8Array && !input.asset) throw new Error("Binary source capture requires an asset path");
@@ -340,7 +352,7 @@ export class ResearchRepository {
         && normalizeUrl(duplicate.url) === normalizeUrl(candidate.url)
         && !duplicate.asset && !duplicate.contentFingerprint && duplicate.capturedContent === undefined
         && candidate.capturedContent?.trim() && fingerprint && this.io.fillWebCapture) {
-      await this.io.fillWebCapture(duplicate, candidate.capturedContent, fingerprint);
+      await this.io.fillWebCapture(duplicate, candidate.capturedContent, fingerprint, candidate);
       return { kind: "duplicate", path: duplicate.path, captured: true };
     }
     if (duplicate) return { kind: "duplicate", path: duplicate.path };

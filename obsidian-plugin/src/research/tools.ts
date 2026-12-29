@@ -65,7 +65,7 @@ export class ResearchTools {
     private readonly captureWeb?: WebCapture,
     private readonly resolveZotero?: ZoteroResolve,
     /** Runs the source-enrichment pipeline on a freshly imported source note. */
-    private readonly enrichSource?: (path: string) => Promise<void>,
+    private readonly enrichSource?: (path: string) => Promise<boolean | void>,
   ) {}
 
   /** Every research tool, in discovery order. */
@@ -171,12 +171,9 @@ export class ResearchTools {
     const extras: Record<string, unknown> = {};
     if (autoCapture !== undefined) extras.captured = result.kind === "created" ? autoCapture : result.captured === true;
     if (zoteroResolved !== undefined) extras.zotero_resolved = zoteroResolved;
-    // Freshly created sources get the same summary/key-claims/topics pass a
-    // clipped source gets; a duplicate already carries (or skips) its own.
-    if (result.kind === "created" && this.enrichSource) {
+    if ((result.kind === "created" || result.captured) && this.enrichSource) {
       try {
-        await this.enrichSource(result.path);
-        extras.enriched = true;
+        extras.enriched = (await this.enrichSource(result.path)) !== false;
       } catch {
         extras.enriched = false;
       }

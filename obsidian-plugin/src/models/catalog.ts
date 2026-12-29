@@ -9,6 +9,8 @@ export interface ModelCapabilities {
   temperature: boolean;
   /** How thinking is requested: adaptive, always on, a token budget, or not at all. */
   thinking: ThinkingMode;
+  /** The model also accepts a thinking budget alongside its preferred adaptive mode. */
+  alsoSupportsThinkingBudget?: true;
   /** Accepted effort levels in increasing order; empty when the model takes none. */
   effortLevels: readonly string[];
   /** The request value that turns adaptive thinking off. */
@@ -55,8 +57,10 @@ export interface ListedModel {
 
 /** One provider's side of the catalog. */
 export interface ModelSource {
-  /** Changes with the credential or endpoint; null when the provider must not be asked. */
+  /** Changes with the credential or endpoint; null when no credential is configured. */
   identity(): string | null;
+  /** Whether a picker may discover models before a request has been routed to this provider. */
+  canDiscover?(): boolean;
   /** Names the endpoint without its credential; null when there is none. */
   scope(): string | null;
   list(): Promise<ModelInfo[]>;
@@ -101,7 +105,7 @@ export class ModelCatalog {
 
   /** Picker choices: the reported list for the current identity, else the baseline. */
   models(): ListedModel[] {
-    return this.loadedFor && this.loadedFor === this.deps.source.identity() ? this.listed : this.deps.baseline;
+    return this.loadedFor && this.deps.source.canDiscover?.() !== false && this.loadedFor === this.deps.source.identity() ? this.listed : this.deps.baseline;
   }
 
   /** What the provider at the current endpoint reported about a model. */
@@ -122,7 +126,8 @@ export class ModelCatalog {
   }
 
   /** Resolves true when the picker list or the reported facts changed. Only reuses a list for the same credential and endpoint. */
-  refresh(): Promise<boolean> {
+  refresh(forRequest = false): Promise<boolean> {
+    if (!forRequest && this.deps.source.canDiscover?.() === false) return Promise.resolve(false);
     const identity = this.deps.source.identity();
     const invalidated = this.loadedFor !== null && identity !== this.loadedFor;
     if (invalidated) {
@@ -174,13 +179,14 @@ function isStrings(value: unknown): value is string[] {
 
 function readCapabilities(raw: unknown): ModelCapabilities | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const { temperature, thinking, effortLevels, thinkingOff } = raw as Record<string, unknown>;
+  const { temperature, thinking, effortLevels, thinkingOff, alsoSupportsThinkingBudget } = raw as Record<string, unknown>;
   if (typeof temperature !== "boolean" || typeof thinking !== "string" || !THINKING_MODES.includes(thinking)) return undefined;
   if (!isStrings(effortLevels)) return undefined;
   return {
     temperature,
     thinking: thinking as ThinkingMode,
     effortLevels,
+    ...(thinking === "adaptive" && alsoSupportsThinkingBudget === true ? { alsoSupportsThinkingBudget: true } : {}),
     ...(typeof thinkingOff === "string" && THINKING_OFF.includes(thinkingOff) ? { thinkingOff: thinkingOff as "disabled" | "between_tools" } : {}),
   };
 }

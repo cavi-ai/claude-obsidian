@@ -29,7 +29,7 @@ describe("limitsFor", () => {
       outputCostPerM: 25,
     });
   });
-  it("matches dated snapshots by family prefix", () => {
+  it("matches dated snapshots by their undated id", () => {
     expect(limitsFor("claude-sonnet-4-6-20250930").outputCostPerM).toBe(15);
   });
   it("falls back to defaults for unknown models", () => {
@@ -70,8 +70,8 @@ describe("addUsage / sessionCost", () => {
     // sonnet: $3 in + $15 out = $18
     expect(sessionCost(s, "claude-sonnet-4-6")).toBeCloseTo(18, 5);
   });
-  it("has no cost for a model with no price on record", () => {
-    expect(sessionCost({ ...EMPTY_SESSION, inputTokens: 1_000_000, requests: 1 }, "vendor-model-1")).toBeNull();
+  it.each(["vendor-model-1", "claude-sonnet-5-7"])("has no cost for unpriced model %s", model => {
+    expect(sessionCost({ ...EMPTY_SESSION, inputTokens: 1_000_000, requests: 1 }, model)).toBeNull();
   });
 });
 

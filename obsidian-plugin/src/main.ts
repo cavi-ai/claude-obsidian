@@ -786,7 +786,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this._opencodeProvider ??= new CliProvider(opencodeBackend, runtime, () => this.vaultBasePath());
     this._agyProvider ??= new CliProvider(agyBackend, runtime, () => this.vaultBasePath());
     if (!this._router) {
-      this._router = new ProviderRouter(this.settings, () => this.utilityRouting().resolveSession(), {
+      const router: ProviderRouter = new ProviderRouter(this.settings, () => this.utilityRouting().resolveSession(), {
         cliRuntime: runtime,
         isMobile: Platform.isMobile,
         cliProvider: this._cliProvider,
@@ -795,7 +795,9 @@ export default class ClaudeCompanionPlugin extends Plugin {
         agyProvider: this._agyProvider,
         deviceProvider: new DeviceProvider(this.settings.chatBackend === "device" ? this.deviceChat() : null),
         modelCapabilities: (modelId) => this.claudeModels().capabilities(modelId),
+        refreshModelCatalog: () => router === this.router() ? this.claudeModels().refresh(true) : undefined,
       });
+      this._router = router;
     }
     return this._router;
   }

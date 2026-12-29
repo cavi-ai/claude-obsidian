@@ -4,7 +4,7 @@ import type { AgentTurnDeps, AgentTurnHandlers } from "../../src/agent/loop";
 import { defaultChatControls } from "../../src/claude/chatControls";
 import type { Conversation } from "../../src/conversations/store";
 import { DEFAULT_SETTINGS } from "../../src/types";
-import type { ToolUseBlock } from "../../src/providers/types";
+import type { CompletionRequest, ToolUseBlock } from "../../src/providers/types";
 import { ChatSession } from "../../src/view/chat/chatSession";
 import { TurnRunners, type TurnRunnersDeps, type TurnRunnersHost } from "../../src/view/chat/turnRunners";
 import { curatedModels } from "../fakes/curatedModels";
@@ -146,6 +146,20 @@ describe("TurnRunners.streamTurn", () => {
 });
 
 describe("TurnRunners.agentTurn", () => {
+  it("uses the prompt template model's thinking budget and omits unsupported effort", async () => {
+    const { runners, chat, deps } = rig();
+    chat.controls.thinking = true;
+    deps.turnOverrides.mockReturnValue({ model: "claude-haiku-4-5-20251001", maxTokens: 4096 });
+    const run = vi.fn(async (_request: CompletionRequest) => emptyResult);
+    vi.mocked(providerTurnRunner).mockResolvedValue({ run } as never);
+
+    await runners.agentTurn([], handlers, new AbortController().signal, "c1");
+
+    const [request] = run.mock.calls[0]!;
+    expect(request).toMatchObject({ model: "claude-haiku-4-5-20251001", thinking: { type: "enabled", budget_tokens: 2048 } });
+    expect(request).not.toHaveProperty("outputConfig");
+  });
+
   it("fetches external MCP tools only in chat mode", async () => {
     const { runners, chat, plugin } = rig();
     vi.mocked(providerTurnRunner).mockResolvedValue({ run: vi.fn(async () => emptyResult) } as never);

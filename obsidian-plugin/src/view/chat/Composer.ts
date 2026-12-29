@@ -476,8 +476,15 @@ export class Composer {
     const claudeModels = this.plugin.claudeModels();
     const catalog = new ModelCatalogSource(this.plugin, () => this.controls.model, Platform.isMobile, claudeModels);
     this.modelCatalog = catalog;
+    let modelInfo = claudeModels.info(this.controls.model);
     const updateOptions = (groups = catalog.snapshot()) => {
-      if (this.modelCatalog === catalog && select.isConnected !== false) reconcileModelOptions(select, groups, catalog.selected());
+      if (this.modelCatalog !== catalog || select.isConnected === false) return;
+      reconcileModelOptions(select, groups, catalog.selected());
+      const current = claudeModels.info(this.controls.model);
+      if (current === modelInfo) return;
+      modelInfo = current;
+      this.renderKnobs();
+      this.deps.updateUsageBar();
     };
     reconcileModelOptions(select, catalog.snapshot(), catalog.selected());
     void catalog.refresh(updateOptions);

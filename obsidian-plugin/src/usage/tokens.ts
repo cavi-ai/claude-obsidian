@@ -5,6 +5,7 @@
 // important when paying per token with an API key.
 
 import type { TokenUsage } from "../claude/sse";
+import { undatedModelId } from "../claude/modelList";
 
 export interface ModelLimits {
   /** Total context window (input + output) in tokens. */
@@ -16,21 +17,25 @@ export interface ModelLimits {
   outputCostPerM: number;
 }
 
+function standardLimits(inputCostPerM: number, outputCostPerM: number): ModelLimits {
+  return { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM, outputCostPerM };
+}
+
 // Approximate public values (verified against Anthropic docs 2026-12-21);
 // a custom/unknown model falls back to DEFAULT_LIMITS.
 const LIMITS: Record<string, ModelLimits> = {
-  "claude-fable-5-2": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 8, outputCostPerM: 40 },
-  "claude-fable-5-1": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 10, outputCostPerM: 50 },
-  "claude-fable-5": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 10, outputCostPerM: 50 },
-  "claude-opus-5-6": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 4, outputCostPerM: 20 },
-  "claude-opus-5-5": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 4, outputCostPerM: 20 },
-  "claude-opus-5": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 5, outputCostPerM: 25 },
-  "claude-opus-4-8": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 5, outputCostPerM: 25 },
-  "claude-sonnet-5-6": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 2, outputCostPerM: 10 },
-  "claude-sonnet-5-5": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 2, outputCostPerM: 10 },
-  "claude-sonnet-5": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 2, outputCostPerM: 10 },
-  "claude-sonnet-4-6": { contextWindow: 1_000_000, maxOutput: 128_000, inputCostPerM: 3, outputCostPerM: 15 },
-  "claude-haiku-4-5-20251001": { contextWindow: 200_000, maxOutput: 64_000, inputCostPerM: 1, outputCostPerM: 5 },
+  "claude-fable-5-2": standardLimits(8, 40),
+  "claude-fable-5-1": standardLimits(10, 50),
+  "claude-fable-5": standardLimits(10, 50),
+  "claude-opus-5-6": standardLimits(4, 20),
+  "claude-opus-5-5": standardLimits(4, 20),
+  "claude-opus-5": standardLimits(5, 25),
+  "claude-opus-4-8": standardLimits(5, 25),
+  "claude-sonnet-5-6": standardLimits(2, 10),
+  "claude-sonnet-5-5": standardLimits(2, 10),
+  "claude-sonnet-5": standardLimits(2, 10),
+  "claude-sonnet-4-6": standardLimits(3, 15),
+  "claude-haiku-4-5": { contextWindow: 200_000, maxOutput: 64_000, inputCostPerM: 1, outputCostPerM: 5 },
 };
 
 // Prompt-cache pricing relative to the base input rate (5-minute TTL).
@@ -40,13 +45,8 @@ const CACHE_READ_MULT = 0.1;
 export const DEFAULT_LIMITS: ModelLimits = { contextWindow: 200_000, maxOutput: 8_000, inputCostPerM: 3, outputCostPerM: 15 };
 
 function knownLimits(modelId: string): ModelLimits | null {
-  if (LIMITS[modelId]) return LIMITS[modelId];
-  // Match by family prefix so dated snapshots resolve (e.g. ...-20250930).
-  for (const [id, lim] of Object.entries(LIMITS)) {
-    const family = id.replace(/-\d{8}$/, "");
-    if (modelId.startsWith(family)) return lim;
-  }
-  return null;
+  const id = undatedModelId(modelId);
+  return Object.hasOwn(LIMITS, id) ? LIMITS[id]! : null;
 }
 
 export function limitsFor(modelId: string): ModelLimits {

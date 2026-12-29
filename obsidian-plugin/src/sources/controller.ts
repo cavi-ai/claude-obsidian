@@ -1,14 +1,14 @@
 import type { PluginSettings } from "../types";
 import type { EnrichDeps } from "./enrich";
 import { ClipPageError, enrichCapture } from "./enrich";
-import { isEmptySource, isSourceEnriched, shouldEnrich } from "./watcher";
+import { isEmptySource, isSourceEnriched, managedNoteType, shouldEnrich } from "./watcher";
 import { parseClipUrl } from "./detect";
 import { KeyedSerialQueue } from "./keyedSerialQueue";
 import { errorHint, type ErrorHintProvider } from "../providers/errorHints";
 import { UtilityUnavailableError } from "../providers/endpointPolicy";
 import type { EnrichDiagnostics } from "./enrichDiagnostics";
 import { TFile } from "obsidian";
-import { applySourceFrontmatter, sourceProperties } from "./frontmatterMerge";
+import { applySourceFrontmatter } from "./frontmatterMerge";
 import { prepareSourceMarkdown, SourcePropertiesError } from "./sourceMarkdown";
 import { extractResearchSourceEnrichment } from "../research/enrichSource";
 import type { WebCapture } from "../research/webCapture";
@@ -238,8 +238,9 @@ export class SourceEnrichmentController {
       total: 1,
     });
     try {
-      const content = prepareSourceMarkdown(await this.deps.vault.cachedRead(file.path)).content;
-      sourceProperties(content);
+      const original = await this.deps.vault.cachedRead(file.path);
+      const { content, properties } = prepareSourceMarkdown(original);
+      if (properties.type !== "research-source") throw new Error("Expected a research source note.");
       const selection = await this.deps.router().utilitySelection();
       const enrichDeps = this.buildEnrichDeps(selection, lifecycleGeneration);
       const enrichment = await extractResearchSourceEnrichment({ content }, { complete: enrichDeps.complete });
@@ -256,6 +257,9 @@ export class SourceEnrichmentController {
         ...(enrichment.topics ? { topics: enrichment.topics } : {}),
         tags: [...this.deps.settings().sourceBaseTags, ...this.resolveTopics(enrichment.topics ?? [])],
         enriched_by: enrichDeps.enrichedBy,
+      }, (_frontmatter, current) => {
+        this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
+        if (current !== original) throw new Error("Research source changed during enrichment. Retry with the current note.");
       });
       this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
       this.markEnrichRecentlyWritten(file.path, lifecycleGeneration);
@@ -371,6 +375,13 @@ export class SourceEnrichmentController {
       if (sizeFailure) return sizeFailure;
       // A failed read falls through so the enrichment run reports it on its activity.
       const content = file.extension === "md" ? prefetchedContent ?? await this.deps.vault.cachedRead(file.path).catch(() => undefined) : prefetchedContent;
+      const managed = file.extension === "md" && content !== undefined && managedNoteType(content);
+      if (managed === "research-source") return this.performEnrichResearchSource(file, generation);
+      if (managed) {
+        const reason = "Research records cannot be enriched as clippings.";
+        if (notify) this.deps.notice(reason);
+        return { status: "skipped", reason };
+      }
       const skip = content !== undefined && file.extension === "md" && isSourceEnriched(content)
         ? `${file.basename} is already enriched.`
         : isEmptySource(file, content) ? `${file.basename} is empty.` : undefined;

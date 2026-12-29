@@ -4,6 +4,7 @@ import { assertBodyPreserved, containsSecretBearingContent, EnrichmentQualityErr
 import { authorNames } from "./author";
 import { prepareSourceMarkdown, renderSourceMarkdown } from "./sourceMarkdown";
 import { clipNeedsPage, sourceUrlFromProperties } from "./detect";
+import { isResearchType } from "../research/types";
 
 export type MergedFrontmatterValidator = (frontmatter: Readonly<Record<string, unknown>>, current: string) => void;
 
@@ -59,6 +60,9 @@ export function mergeSourceMarkdown(
 ): string {
   const prepared = prepareSourceMarkdown(content);
   const { properties: frontmatter, body, eol } = prepared;
+  if (fm.source_enriched === true && (isResearchType(frontmatter.type) || frontmatter.type === "triage")) {
+    throw new EnrichmentQualityError(["Research records cannot be enriched as clippings."]);
+  }
   if (fm.source_enriched === true && typeof fm.author === "string") {
     for (const [key, value] of Object.entries(clipBylineRepairs(frontmatter, fm.type === "video"))) {
       frontmatter[key] = value;

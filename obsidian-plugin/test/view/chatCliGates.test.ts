@@ -282,6 +282,27 @@ describe("ChatView composer control order", () => {
 });
 
 describe("ChatView composer model discovery", () => {
+  it("adds supported controls to the mounted composer after initial discovery", async () => {
+    const fetch = vi.fn(async () => ({ data: [{
+      type: "model", id: DEFAULT_SETTINGS.model, max_input_tokens: 350_000,
+      capabilities: { thinking: { supported: true, types: { enabled: { supported: true } } } },
+    }] }));
+    const registry = catalogOver(() => "test-credential", fetch);
+    const { controlsEl, view } = renderedControls({ chatBackend: "claude" }, registry);
+    const gauge = new FakeElement();
+    const { header } = view as unknown as { header: { mountUsage(parent: HTMLElement): void } };
+    header.mountUsage(gauge as unknown as HTMLElement);
+    const select = controlsEl.querySelector("select");
+    const thinking = () => controlsEl.querySelectorAll("button").find(button => button.getAttribute("aria-label") === "Extended thinking");
+    expect(thinking()).toBeUndefined();
+
+    await registry.refresh();
+
+    await vi.waitFor(() => expect(thinking()).toBeDefined());
+    expect(controlsEl.querySelector("select")).toBe(select);
+    expect(gauge.querySelector(".cc-usage-text")?.textContent).toContain("350k ctx");
+  });
+
   it.each([{ type: "pointerdown" }, { type: "keydown", key: " " }])("refreshes the mounted select on $type", async event => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

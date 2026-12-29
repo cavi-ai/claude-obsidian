@@ -24,6 +24,7 @@ export function capabilitiesFromApi(raw: unknown): ModelCapabilities | undefined
     // The API reports no sampling field. The models that take a thinking budget, or do not think, take sampling parameters.
     temperature: budget || !thinks,
     thinking: mode,
+    ...(mode === "adaptive" && budget ? { alsoSupportsThinkingBudget: true } : {}),
     effortLevels: supported(effort) ? EFFORT_FIELDS.filter((level) => supported((effort as Record<string, unknown>)[level])) : [],
     ...(mode === "adaptive" && off ? { thinkingOff: off } : {}),
   };

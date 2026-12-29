@@ -5,6 +5,8 @@
 import { type App, TFile } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import { errorMessage } from "../records";
+import { sourceUrlFromProperties } from "../sources/detect";
+import { prepareSourceMarkdown, renderSourceMarkdown } from "../sources/sourceMarkdown";
 import { completeJsonWithRepair } from "../providers/jsonRepair";
 import type { ProviderSelection } from "../providers/router";
 import { ensureVaultFolder, uniqueNotePath } from "../vault/vaultFiles";
@@ -28,10 +30,11 @@ export interface LivingSourcesDeps {
   now?(): Date;
 }
 
-/** A video note's URL: the enriched `url`, else the clipper's `source`. */
-function videoUrl(fm: Record<string, unknown>): string | null {
-  for (const value of [fm.url, fm.source]) if (typeof value === "string" && /^https?:\/\//i.test(value.trim())) return value.trim();
-  return null;
+function videoSource(raw: string, cached: Record<string, unknown>) {
+  const prepared = prepareSourceMarkdown(raw);
+  const properties = "source" in prepared.properties || "url" in prepared.properties ? prepared.properties : cached;
+  const url = sourceUrlFromProperties({ url: properties.url }) ?? sourceUrlFromProperties({ source: properties.source });
+  return { prepared, body: noteBody(raw), url: url ?? null };
 }
 
 /** What a chapter map is built from: the video URL and any transcript the note holds. */
@@ -213,8 +216,8 @@ export class LivingSources {
       return buildViewNote({ ...binding, title: `${title} — ${KIND_LABEL[kind]}`, hash: fingerprint(text), html: renderArgumentMap(map, input) });
     }
     if (kind === "chapter-map") {
-      const body = noteBody(await this.app.vault.read(source));
-      const url = videoUrl(fm);
+      const original = await this.app.vault.read(source);
+      const { prepared, body, url } = videoSource(original, fm);
       const id = url ? youtubeId(url) : null;
       assertActive?.();
       const transcript = parseTranscript(body) ?? (url && id && this.deps.transcript ? await this.deps.transcript(url) : null);
@@ -231,9 +234,11 @@ export class LivingSources {
       const complete = await this.mapCompletion(CHAPTER_MAP_SCHEMA, 3000, assertActive);
       const map = await analyzeVideo(input, complete);
       assertActive?.();
-      await this.app.fileManager.processFrontMatter(source, (front: Record<string, unknown>) => {
+      await this.app.vault.process(source, current => {
         assertActive?.();
-        Object.assign(front, videoFields(map));
+        if (current !== original) throw new Error("Video note changed during analysis. Retry with the current note.");
+        for (const [key, value] of Object.entries(videoFields(map))) prepared.document.set(key, value);
+        return renderSourceMarkdown(prepared);
       });
       return buildViewNote({
         ...binding,
@@ -283,7 +288,8 @@ export class LivingSources {
   private async sourceFingerprint(source: TFile, kind: LivingKind): Promise<string> {
     if (kind === "argument-map") return fingerprint(noteBody(await this.app.vault.read(source)));
     if (kind === "chapter-map") {
-      return fingerprint(videoKey(videoUrl(this.app.metadataCache.getFileCache(source)?.frontmatter ?? {}), noteBody(await this.app.vault.read(source))));
+      const { url, body } = videoSource(await this.app.vault.read(source), this.app.metadataCache.getFileCache(source)?.frontmatter ?? {});
+      return fingerprint(videoKey(url, body));
     }
     const asset = this.assetOf(source);
     if (!asset) throw new Error("The dataset's CSV is not in the vault");

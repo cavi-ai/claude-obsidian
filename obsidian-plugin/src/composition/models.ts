@@ -1,4 +1,4 @@
-// Wires the model catalog: the Anthropic adapter is asked only on the direct API backends with a credential.
+// Picker discovery is limited to Claude API chat. Routed Anthropic requests can also refresh the catalog.
 
 import type ClaudeCompanionPlugin from "../main";
 import { CLAUDE_MODELS } from "../claude/models";
@@ -13,7 +13,8 @@ export function buildClaudeModels(host: ModelsHost): ModelCatalog {
   const backendUsesApi = (): boolean => host.settings.chatBackend === "auto" || host.settings.chatBackend === "claude";
   return new ModelCatalog({
     source: {
-      identity: () => (backendUsesApi() ? host.router().anthropic.modelsIdentity() : null),
+      identity: () => host.router().anthropic.modelsIdentity(),
+      canDiscover: backendUsesApi,
       scope: () => host.router().anthropic.modelsScope(),
       list: async () => parseModelList(await host.router().anthropic.listModels()),
       canonicalId: undatedModelId,

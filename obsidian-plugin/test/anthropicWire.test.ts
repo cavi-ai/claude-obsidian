@@ -173,11 +173,25 @@ describe("buildRequestBody", () => {
     expect(body.output_config).toEqual({ effort: "high" });
   });
 
-  it("sends required fields only for a model the provider did not report", () => {
-    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "vendor-model-1", temperature: 0.2, thinking: { type: "disabled" } }, false, apiKeyAuth));
+  it.each([{ type: "disabled" }, { type: "adaptive" }, { type: "enabled", budget_tokens: 2048 }] as const)("sends required fields only for an unreported model with $type thinking", thinking => {
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "vendor-model-1", temperature: 0.2, thinking, outputConfig: { effort: "high" } }, false, apiKeyAuth));
     expect(body).not.toHaveProperty("temperature");
     expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("output_config");
     expect(body).toMatchObject({ model: "vendor-model-1", max_tokens: baseReq.maxTokens });
+  });
+
+  it("drops adaptive thinking and effort for a budget-only model", () => {
+    const model = "claude-haiku-4-5-20251001";
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "adaptive" }, outputConfig: { effort: "high" } }, true, apiKeyAuth, capsOf(model)));
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("output_config");
+  });
+
+  it("keeps a fixed thinking budget when an adaptive model also reports budget support", () => {
+    const thinking = { type: "enabled", budget_tokens: 2048 } as const;
+    const body = JSON.parse(buildRequestBody({ ...baseReq, maxTokens: 4096, thinking }, true, apiKeyAuth, capsOf(baseReq.model)));
+    expect(body.thinking).toEqual(thinking);
   });
 });
 

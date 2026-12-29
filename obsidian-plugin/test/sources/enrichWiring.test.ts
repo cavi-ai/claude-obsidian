@@ -774,6 +774,33 @@ describe("source enrichment wiring", () => {
     expect(getNoticeMessages().at(-1)).toMatch(/^Organizing stopped — extraction failed/);
   });
 
+  it("protects research records and personal or edited triage notes across reruns", async () => {
+    const { app, file, plugin, router } = mobilePlugin();
+    await app.vault.modify(file, "---\nsource_enriched: true\n---\nA clipping.");
+    const personal = app.vault.seed("Clippings/Triage.md", "Personal notes");
+    const record = "---\ntype: research-question\n---\nSensitive question";
+    const question = app.vault.seed("Clippings/Questions/Survey.md", record);
+    const utility = vi.spyOn(router.ollama, "complete");
+    const chat = vi.spyOn(router.anthropic, "complete").mockResolvedValue(
+      JSON.stringify({ groups: [{ theme: "Tides", paths: [file.path, question.path] }] }),
+    );
+    const run = () => (plugin as unknown as PrivateEnrich).triageClippings();
+    expect((await plugin.enrichment().runEnrich(question, false)).status).toBe("skipped");
+    await run();
+    expect(await app.vault.read(personal)).toBe("Personal notes");
+    const output = app.vault.getMarkdownFiles().find(f => f.path === "Clippings/Triage 2.md")!;
+    expect(await app.vault.read(output)).toContain("Tides");
+    await run();
+    expect(app.vault.getAbstractFileByPath("Clippings/Triage 3.md")).toBeNull();
+    await app.vault.modify(output, (await app.vault.read(output)) + "Keep me.");
+    await run();
+    expect(await app.vault.read(output)).toContain("Keep me.");
+    expect(app.vault.getAbstractFileByPath("Clippings/Triage 3.md")).not.toBeNull();
+    expect(await app.vault.read(question)).toBe(record);
+    expect(utility).not.toHaveBeenCalled();
+    expect(JSON.stringify(chat.mock.calls)).not.toContain("Sensitive question");
+  });
+
   it("aborts triage on denied enrichment before excerpts reach the chat provider or a board is written", async () => {
     Platform.isMobile = true;
     Platform.isDesktop = false;

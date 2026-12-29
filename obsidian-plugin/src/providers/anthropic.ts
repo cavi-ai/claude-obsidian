@@ -30,7 +30,8 @@ function acceptedThinking(requested: CompletionRequest["thinking"], caps: ModelC
     if (caps.thinking === "adaptive" && caps.thinkingOff) return { type: caps.thinkingOff };
     return caps.thinking === "budget" ? { type: "disabled" } : undefined;
   }
-  return caps.thinking === "always" && requested.type !== "adaptive" ? undefined : requested;
+  if (requested.type === "enabled") return caps.thinking === "budget" || caps.alsoSupportsThinkingBudget ? requested : undefined;
+  return caps.thinking === "adaptive" || caps.thinking === "always" ? requested : undefined;
 }
 
 /**
@@ -73,9 +74,10 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
   if (thinking) {
     payload.thinking = req.thinkingDisplay && thinking.type === "adaptive" ? { ...thinking, display: req.thinkingDisplay } : thinking;
   }
-  if (req.outputConfig) {
+  const effort = req.outputConfig?.effort;
+  if (effort && caps.effortLevels.includes(effort)) {
     const off = thinking?.type === "disabled" || thinking?.type === "between_tools";
-    payload.output_config = off ? { ...req.outputConfig, effort: effortWithThinkingOff(caps, req.outputConfig.effort) } : req.outputConfig;
+    payload.output_config = { effort: off ? effortWithThinkingOff(caps, effort) : effort };
   }
   return JSON.stringify(payload);
 }
@@ -83,6 +85,8 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
 export interface AnthropicProviderOptions {
   /** The optional request fields a model accepts, as the model catalog holds them. */
   capabilities?: (modelId: string) => ModelCapabilities;
+  /** Discover the request fields before sending a completion. */
+  refreshModelCatalog?: () => Promise<unknown> | undefined;
   /** The model the connection test sends its ping to. */
   testModel?: () => string;
 }
@@ -141,6 +145,9 @@ export class AnthropicProvider implements Provider {
     }
     let emitted = false;
     try {
+      if (req.signal?.aborted) return;
+      await this.options.refreshModelCatalog?.();
+      if (req.signal?.aborted) return;
       let buffer = "";
       let full = "";
       let stopReason: string | undefined;
@@ -227,6 +234,9 @@ export class AnthropicProvider implements Provider {
   async complete(req: CompletionRequest): Promise<string> {
     const auth = this.auth();
     if (!auth) throw new ProviderError("No Anthropic credential set.");
+    req.signal?.throwIfAborted();
+    await this.options.refreshModelCatalog?.();
+    req.signal?.throwIfAborted();
     const res = await requestUrl({ url: messagesUrl(auth), method: "POST", headers: this.headers(auth), body: this.body(req, false, auth), throw: false });
     if (res.status < 200 || res.status >= 300) {
       throw new ProviderError(extractApiError(res.text, res.status), res.status);

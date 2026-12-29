@@ -5,7 +5,7 @@
 import type { ButtonComponent, DropdownComponent, SettingGroupItem, TextComponent } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import type ClaudeCompanionPlugin from "../main";
-import { detectedOllamaChoice, mergeDetectedModels, ollamaHostKey, ollamaKey } from "../providers/localModels";
+import { detectedOllamaChoice, mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "../providers/localModels";
 import { DEFAULT_SETTINGS } from "../types";
 import type { ProviderStatus } from "../providers/types";
 
@@ -13,6 +13,7 @@ import type { ProviderStatus } from "../providers/types";
 export interface DetectedModels {
   ollama: { host: string; models: ReadonlyMap<string, readonly string[]> } | null;
   endpoint: string[] | null;
+  endpointCurrent?: () => boolean;
 }
 
 export interface LocalModelsItemsContext {
@@ -46,10 +47,12 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
         const fill = (): void => {
           const models = detected.ollama?.host === host ? detected.ollama.models : undefined;
           const current = plugin.settings.ollamaModel;
-          if (models?.size) {
+          const chat = [...(models ?? [])].filter(([, caps]) => supportsOllamaChat(caps)).map(([id]) => id);
+          const embedding = [...(models ?? [])].some(([id, caps]) => ollamaKey(id) === ollamaKey(current) && !supportsOllamaChat(caps));
+          if (chat.length && !embedding) {
             text.inputEl.remove();
             dropdown.selectEl.empty();
-            for (const id of mergeDetectedModels([...models.keys()], current, ollamaKey)) dropdown.addOption(id, id);
+            for (const id of mergeDetectedModels(chat, current, ollamaKey)) dropdown.addOption(id, id);
             dropdown.setValue(current.trim());
             setting.controlEl.insertBefore(dropdown.selectEl, button.buttonEl);
           } else {
@@ -159,13 +162,22 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
       name: "Endpoint model",
       desc: "Choose a model the server exposes, or type its id. Click Detect to refresh the list.",
       render: (setting) => {
+        const identity = () => {
+          const { openaiCompatHost: host, openaiCompatKey: key } = plugin.settings;
+          return () => plugin.settings.openaiCompatHost === host && plugin.settings.openaiCompatKey === key;
+        };
+        if (!detected.endpointCurrent?.()) detected.endpoint = null;
         const models = detected.endpoint;
+        let current = identity();
+        let request = 0;
+        let button: ButtonComponent;
         if (models && models.length > 0) {
           setting.addDropdown((dd) => {
             const merged = mergeDetectedModels(models, plugin.settings.openaiCompatModel);
             for (const m of merged) dd.addOption(m, m);
             const current = plugin.settings.openaiCompatModel.trim() || merged[0] || "";
             dd.setValue(current).onChange(async (v) => {
+              if (!detected.endpointCurrent?.()) return;
               plugin.settings.openaiCompatModel = v;
               await plugin.saveSettings();
               plugin.refreshViews();
@@ -180,29 +192,45 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
             }),
           );
         }
-        setting.addButton((btn) =>
-          btn
+        setting.addButton((btn) => {
+          button = btn
             .setButtonText("Detect")
             .setTooltip("Query the endpoint for the models it serves")
             .onClick(async () => {
-              await plugin.saveSettings();
+              const attempt = ++request;
+              const valid = () => attempt === request && current();
               btn.setButtonText("Detecting…").setDisabled(true);
-              const found = await plugin.router().openaiCompat.listModels();
-              detected.endpoint = found;
-              if (found.length === 0) {
-                new Notice("No models detected. Check the endpoint host, and that the server has a model loaded.");
-              } else {
-                if (!plugin.settings.openaiCompatModel.trim()) {
-                  const first = found[0];
-                  if (first) plugin.settings.openaiCompatModel = first;
+              try {
+                await plugin.saveSettings();
+                if (!valid()) return;
+                const found = await plugin.router().openaiCompat.listModels();
+                if (!valid()) return;
+                detected.endpoint = found;
+                detected.endpointCurrent = current;
+                if (found[0] && !plugin.settings.openaiCompatModel.trim()) {
+                  plugin.settings.openaiCompatModel = found[0];
                   await plugin.saveSettings();
+                  if (!valid()) return;
                 }
-                new Notice(`Detected ${found.length} model(s).`);
+                new Notice(found.length ? `Detected ${found.length} model(s).` :
+                  "No models detected. Check the endpoint host, and that the server has a model loaded.");
+                plugin.refreshViews();
+                ctx.update();
+              } finally {
+                if (attempt === request) btn.setButtonText("Detect").setDisabled(false);
               }
-              plugin.refreshViews();
-              ctx.update();
-            }),
-        );
+            });
+        });
+        const unsubscribe = plugin.onSettingsChanged(() => {
+          if (current()) return;
+          current = identity();
+          request++;
+          button.setButtonText("Detect").setDisabled(false);
+          detected.endpoint = null;
+          delete detected.endpointCurrent;
+          if (models?.length) ctx.update();
+        });
+        return () => { request++; unsubscribe(); };
       },
     },
     {

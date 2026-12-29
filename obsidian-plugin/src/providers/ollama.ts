@@ -4,7 +4,7 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
-import { mergeDetectedModels, ollamaHostKey, ollamaKey } from "./localModels";
+import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "./localModels";
 
 /**
  * How long a failed capability probe is remembered before retrying. Short
@@ -134,6 +134,9 @@ export class OllamaProvider implements Provider {
         if (!names.some((name) => ollamaKey(name) === ollamaKey(requiredModel))) {
           return { ok: false, detail: `Ollama model "${requiredModel}" is not installed. Pull it or use Detect models.` };
         }
+        if (!supportsOllamaChat(await this.capabilities(requiredModel))) {
+          return { ok: false, detail: "This Ollama model only generates embeddings. Select a chat model." };
+        }
       }
       return { ok: true, detail: `Connected — ${names.length} model(s): ${names.slice(0, 6).join(", ")}${names.length > 6 ? "…" : ""}` };
     } catch (err) {
@@ -152,6 +155,15 @@ export class OllamaProvider implements Provider {
       console.debug("Claude Companion: failed to list Ollama models", e);
       return [];
     }
+  }
+
+  async listChatModels(): Promise<string[]> {
+    const available: string[] = [];
+    for (const id of await this.listModels()) {
+      const caps = await this.capabilities(id);
+      if (supportsOllamaChat(caps)) available.push(id);
+    }
+    return available;
   }
 
   /**

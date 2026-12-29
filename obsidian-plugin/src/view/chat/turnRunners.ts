@@ -12,6 +12,7 @@ import { reviewAndApply } from "../../edit/reviewAndApply";
 import type { ApiMessage, CompletionRequest, Provider, ToolResultBlock, ToolUseBlock } from "../../providers/types";
 import { transcriptText, type Conversation } from "../../conversations/store";
 import { shapeRequest } from "../../claude/chatControls";
+import { UNREPORTED } from "../../models/catalog";
 import { streamAttempt } from "../../providers/chatTurn";
 
 export type TurnRunnersHost = Pick<
@@ -64,20 +65,16 @@ export class TurnRunners {
     const model = onClaude
       ? (overrides.model ?? controls.model)
       : local!.model;
-    const shapedFor = onClaude ? model : controls.model;
-    const shape = shapeRequest({ ...controls, model: shapedFor }, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(shapedFor));
+    const caps = onClaude ? this.plugin.claudeModels().capabilities(model) : UNREPORTED;
+    const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps);
 
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ project: this.chat.project, compact: provider.id === "device" }),
       messages: apiMessages,
       model,
-      maxTokens: shape.maxTokens,
+      ...shape,
       signal,
     };
-    if (onClaude && shape.temperature !== undefined) request.temperature = shape.temperature;
-    if (onClaude && shape.thinking !== undefined) request.thinking = shape.thinking;
-    if (onClaude && shape.thinkingDisplay !== undefined) request.thinkingDisplay = shape.thinkingDisplay;
-    if (onClaude && shape.outputConfig !== undefined) request.outputConfig = shape.outputConfig;
     return streamAttempt(provider, request, handlers, signal);
   }
 
@@ -95,7 +92,9 @@ export class TurnRunners {
   ): Promise<AgentTurnResult> {
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
     const overrides = this.deps.turnOverrides();
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(this.chat.controls.model));
+    const model = overrides.model ?? providerModel;
+    const shapedFor = provider.id === "anthropic" ? model : this.chat.controls.model;
+    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(shapedFor));
     const run = this.chat.mode.run;
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };
@@ -105,15 +104,11 @@ export class TurnRunners {
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ agent: true, plan: run === "plan", project: this.chat.project }),
       messages: apiMessages,
-      model: overrides.model ?? providerModel,
-      maxTokens: shape.maxTokens,
+      model,
+      ...shape,
       signal,
       tools: access.offered([...toAnthropicTools(vaultDefs), PROPOSE_EDIT_TOOL, ...externalTools]),
     };
-    if (shape.temperature !== undefined) request.temperature = shape.temperature;
-    if (shape.thinking !== undefined) request.thinking = shape.thinking;
-    if (shape.thinkingDisplay !== undefined) request.thinkingDisplay = shape.thinkingDisplay;
-    if (shape.outputConfig !== undefined) request.outputConfig = shape.outputConfig;
 
     const deps: AgentTurnDeps = {
       stream: (req, h) => provider.stream(req, h),

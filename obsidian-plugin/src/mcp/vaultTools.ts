@@ -62,7 +62,7 @@ export interface VaultToolsOptions {
   /** Semantic neighbours of a note; absent disables related_notes. */
   related?: ((path: string, k: number) => Promise<{ path: string; score: number }[]>) | undefined;
   /** Enrichment pipeline for newly imported research sources; absent imports stay unenriched. */
-  enrichSource?: ((path: string) => Promise<void>) | undefined;
+  enrichSource?: ((path: string) => Promise<boolean | void>) | undefined;
   /** Memory write-back; absent disables memory_record. `source`, when set, overrides the caller's. */
   memoryRecord?: {
     enabled: () => boolean;

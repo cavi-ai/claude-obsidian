@@ -38,7 +38,7 @@ describe("request fields from the Models API", () => {
   });
   it("Opus 4.6 / Sonnet 4.6 — adaptive thinking, sampling accepted, max effort without xhigh", () => {
     for (const id of ["claude-opus-4-6", "claude-sonnet-4-6"]) {
-      expect(capsOf(id)).toEqual({ temperature: true, thinking: "adaptive", effortLevels: ["low", "medium", "high", "max"], thinkingOff: "disabled" });
+      expect(capsOf(id)).toEqual({ temperature: true, thinking: "adaptive", alsoSupportsThinkingBudget: true, effortLevels: ["low", "medium", "high", "max"], thinkingOff: "disabled" });
     }
   });
   it("a model that does not think takes sampling parameters and no thinking field", () => {

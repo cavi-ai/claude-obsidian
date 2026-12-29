@@ -1,8 +1,9 @@
 import { chatBackendForRuntime } from "./runtimeBackend";
 import type { PluginSettings } from "../types";
 import type { Provider, ProviderId, TaskRole, CompletionRequest } from "./types";
-import { AnthropicProvider } from "./anthropic";
+import { AnthropicProvider, type AnthropicProviderOptions } from "./anthropic";
 import { OllamaProvider } from "./ollama";
+import { ollamaKey, supportsOllamaChat } from "./localModels";
 import { OpenAICompatProvider } from "./openaiCompat";
 import { DeviceProvider } from "./device";
 import { CliProvider } from "./cliProvider";
@@ -144,7 +145,7 @@ export class ProviderRouter {
   constructor(
     private settings: PluginSettings,
     private utilitySelectionResolver?: UtilitySelectionResolver,
-    private options: { isMobile?: boolean; cliRuntime?: CliRuntime | null; cliProvider?: CliProvider; codexProvider?: CliProvider; opencodeProvider?: CliProvider; agyProvider?: CliProvider; deviceProvider?: Provider; modelCapabilities?: (modelId: string) => ModelCapabilities } = {},
+    private options: { isMobile?: boolean; cliRuntime?: CliRuntime | null; cliProvider?: CliProvider; codexProvider?: CliProvider; opencodeProvider?: CliProvider; agyProvider?: CliProvider; deviceProvider?: Provider; modelCapabilities?: (modelId: string) => ModelCapabilities; refreshModelCatalog?: AnthropicProviderOptions["refreshModelCatalog"] } = {},
   ) {
     this.anthropicEnv = readAnthropicEnv();
     this.anthropic = new AnthropicProvider({
@@ -155,6 +156,7 @@ export class ProviderRouter {
       env: this.anthropicEnv,
     }, {
       ...(options.modelCapabilities ? { capabilities: options.modelCapabilities } : {}),
+      ...(options.refreshModelCatalog ? { refreshModelCatalog: options.refreshModelCatalog } : {}),
       testModel: () => resolveModelId(settings.model, settings.customModel),
     });
     this.ollama = new OllamaProvider(settings.ollamaHost, settings.ollamaModel);
@@ -478,14 +480,18 @@ export class ProviderRouter {
     const now = Date.now();
     if (this._localProbe && now - this._localProbe.at < 15000) return this._localProbe.fallback;
     let fallback: { provider: Provider; model: string } | null = null;
-    if (this.ollama.hasCredentials() && (await this.ollama.listModels()).length > 0) {
-      fallback = { provider: this.ollama, model: this.settings.ollamaModel };
+    const model = this.settings.ollamaModel.trim();
+    const endpointModel = this.settings.openaiCompatModel.trim();
+    if (this.ollama.hasCredentials() && model &&
+        (await this.ollama.listModels()).some(id => ollamaKey(id) === ollamaKey(model)) &&
+        supportsOllamaChat(await this.ollama.capabilities(model))) {
+      fallback = { provider: this.ollama, model };
     } else if (
       this.openaiCompat.hasCredentials() &&
-      this.settings.openaiCompatModel.trim() &&
-      (await this.openaiCompat.listModels()).length > 0
+      endpointModel &&
+      (await this.openaiCompat.listModels()).includes(endpointModel)
     ) {
-      fallback = { provider: this.openaiCompat, model: this.settings.openaiCompatModel };
+      fallback = { provider: this.openaiCompat, model: endpointModel };
     }
     this._localProbe = { fallback, at: now };
     return fallback;

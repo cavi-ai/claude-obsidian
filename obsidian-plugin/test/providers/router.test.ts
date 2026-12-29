@@ -319,6 +319,25 @@ describe("ProviderRouter.complete utility privacy boundary", () => {
 });
 
 describe("ProviderRouter.localFallback", () => {
+  it.each(["missing", "embedding"])("skips a %s Ollama chat model", async (model) => {
+    const router = new ProviderRouter(settings({ ollamaModel: model, openaiCompatHost: "http://localhost:1234", openaiCompatModel: "local" }));
+    vi.spyOn(router.ollama, "listModels").mockResolvedValue(["embedding:latest"]);
+    vi.spyOn(router.ollama, "capabilities").mockResolvedValue(["embedding"]);
+    vi.spyOn(router.openaiCompat, "listModels").mockResolvedValue(["local"]);
+    expect((await router.localFallback())?.provider).toBe(router.openaiCompat);
+  });
+
+  it("requires the configured endpoint ID and accepts Ollama's latest alias", async () => {
+    const router = new ProviderRouter(settings({ ollamaModel: "chat", openaiCompatHost: "http://localhost:1234", openaiCompatModel: "missing" }));
+    vi.spyOn(router.ollama, "listModels").mockResolvedValue([]);
+    vi.spyOn(router.openaiCompat, "listModels").mockResolvedValue(["another"]);
+    await expect(router.localFallback()).resolves.toBeNull();
+    const local = new ProviderRouter(settings({ ollamaModel: "chat" }));
+    vi.spyOn(local.ollama, "listModels").mockResolvedValue(["chat:latest"]);
+    vi.spyOn(local.ollama, "capabilities").mockResolvedValue(["completion"]);
+    expect((await local.localFallback())?.provider).toBe(local.ollama);
+  });
+
   it("prefers Ollama when reachable", async () => {
     const r = new ProviderRouter(settings({ ollamaModel: "qwen2.5" }));
     vi.spyOn(r.ollama, "listModels").mockResolvedValue(["qwen2.5"]);
