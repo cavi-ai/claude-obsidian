@@ -5,10 +5,14 @@ on:
     branches: [main]
     paths:
       - "obsidian-plugin/**"
+      - "!obsidian-plugin/README.md"
+      - "!obsidian-plugin/assets/**"
       - ".github/workflows/codeql.yml"
   pull_request:
     paths:
       - "obsidian-plugin/**"
+      - "!obsidian-plugin/README.md"
+      - "!obsidian-plugin/assets/**"
       - ".github/workflows/codeql.yml"
   schedule:
     - cron: "17 8 * * 1"

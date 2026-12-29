@@ -8,6 +8,9 @@ on:
       - "agent-plugin"
       - "agent-plugin/**"
       - "CHANGELOG.md"
+      - "README.md"
+      - "assets/**"
+      - "guides/**"
       - ".github/workflows/release-obsidian-plugin.yml"
       - ".github/workflows/obsidian-plugin-ci.yml"
   pull_request:
@@ -16,6 +19,9 @@ on:
       - "agent-plugin"
       - "agent-plugin/**"
       - "CHANGELOG.md"
+      - "README.md"
+      - "assets/**"
+      - "guides/**"
       - ".github/workflows/release-obsidian-plugin.yml"
       - ".github/workflows/obsidian-plugin-ci.yml"
   workflow_dispatch:
@@ -32,9 +38,7 @@ defaults:
     working-directory: obsidian-plugin
 
 jobs:
-  merged-pr:
-    # A main push whose exact tree passed this workflow on its merged pull request skips the suites.
-    # The job runs on every event so jobs that need the suites do not inherit a skip.
+  route:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -42,10 +46,37 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      docs-only: ${{ steps.paths.outputs.docs-only }}
       tested: ${{ steps.pr.outputs.tested }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: paths
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: ${{ github.workspace }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ]; then
+            exit 0
+          fi
+          if ! git cat-file -e "$BASE_SHA^{commit}"; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" || exit 0
+          fi
+          if git diff --quiet --no-renames --ignore-submodules=none "$BASE_SHA" HEAD -- \
+            obsidian-plugin agent-plugin CHANGELOG.md \
+            .github/workflows/release-obsidian-plugin.yml .github/workflows/obsidian-plugin-ci.yml \
+            ':(exclude)obsidian-plugin/README.md' ':(exclude)obsidian-plugin/assets'; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A main push whose exact tree passed this workflow on its merged pull request skips the suites.
       - id: pr
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.paths.outputs.docs-only != 'true'
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,13 +86,43 @@ jobs:
           tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha || true)
           [ -n "$tree" ] && [ "$tree" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$head" --jq .commit.tree.sha || true)" ] || exit 0
           workflow=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&head_sha=$head" --jq "[.workflow_runs[] | select(.path == \"${workflow%@*}\")] | length" || echo 0)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&head_sha=$head" --jq "[.workflow_runs[] | select(.path == \"${workflow%@*}\")][0].id // empty" || true)
+          [ -n "$run" ] || exit 0
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "typecheck · lint · test · build" and .conclusion == "success")] | length' || echo 0)
           if [ "$passed" -gt 0 ]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
+
+  docs:
+    name: Documentation validation
+    needs: route
+    if: needs.route.outputs.docs-only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.32.1
+
+      - name: Use Node 22.24.0
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22.24.0"
+          cache: pnpm
+          cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
+
+      - name: Verify documentation and screenshots
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm run docs:verify
+          pnpm exec vitest run test/readmeCaptureQuality.test.ts
 
   verify:
     name: typecheck · lint · test · build
-    needs: [merged-pr]
-    if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    needs: route
+    if: needs.route.outputs.docs-only != 'true' && needs.route.outputs.tested != 'true'
     runs-on: ubuntu-latest
     steps:
       # The adapter drift test reads the pinned obsidian-agent registry; it skips
@@ -159,8 +220,8 @@ jobs:
   e2e-image:
     # Pull requests read image layers from the main branch cache. A main push whose suites were skipped refreshes it here.
     name: e2e · image cache
-    needs: [merged-pr]
-    if: ${{ needs.merged-pr.outputs.tested == 'true' }}
+    needs: route
+    if: needs.route.outputs.tested == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
