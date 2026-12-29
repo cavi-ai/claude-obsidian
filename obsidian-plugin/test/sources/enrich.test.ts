@@ -766,6 +766,26 @@ describe("enrichCapture — clip that arrived empty", () => {
     expect(await app.vault.read(file as TFile)).toBe(changed);
   });
 
+  it.each([
+    ["source: https://example.com/old", "source: https://example.com/new"],
+    ["url: https://example.com/old", ""],
+    ["", "url: https://example.com/new"],
+    ["source: https://example.com/old\nurl: https://example.com/old", "source: https://example.com/old\nurl: https://example.com/new"],
+  ])("refuses stale metadata on a populated article when %s changes to %s", async (initial, edited) => {
+    const app = new App();
+    const note = (fields: string) => ["---", "title: Coastal study", "site: Field notes", fields, "---", "A populated article."].join("\n");
+    const before = note(initial);
+    const file = app.vault.seed("Clippings/article.md", before);
+    const complete = async () => {
+      await app.vault.modify(file as TFile, note(edited));
+      return reply;
+    };
+    await expect(enrichCapture(deps(app, complete), {
+      kind: "markdown", path: file.path, basename: file.basename, content: before,
+    })).rejects.toThrow("source URL changed");
+    expect(await app.vault.read(file as TFile)).toBe(note(edited));
+  });
+
   it("leaves a clip that has a body to the clip", async () => {
     const app = new App();
     const withBody = `${EMPTY}\nClipped text.\n`;

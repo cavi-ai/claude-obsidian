@@ -197,7 +197,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const schema = getSchema(type, deps.overrides);
 
   const derived: Record<string, FieldValue> = {};
-  const noteUrl = capture.kind === "markdown" ? parseClipUrl(capture.content) : undefined;
+  const noteUrl = prepared && parseClipUrl(prepared);
   const url = capture.kind === "markdown" ? capture.url ?? noteUrl : undefined;
   const videoUrl = type === "video" && url && youtubeId(url) ? url : undefined;
   const noteTranscript = videoUrl && prepared ? parseTranscript(prepared.body) : null;
@@ -271,14 +271,16 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
       sourceFrontmatter(record, deps.baseTags, deps.resolveTags),
       (frontmatter, current) => {
         deps.assertActive?.();
-        if ((pageBody !== undefined || videoUrl || account) && parseClipUrl(current) !== noteUrl) {
+        const provenance = validateMergedSourceProvenance(frontmatter);
+        const live = prepareSourceMarkdown(current);
+        // Check the pre-merge note, including a changed url masked by source.
+        if (parseClipUrl(live) !== noteUrl || live.properties.url !== properties.url || live.properties.source !== properties.source) {
           throw new ClipPageError("This clip's source URL changed while enrichment was running. No changes were saved. Retry from the Source Inbox.");
         }
-        if (videoUrl && JSON.stringify(parseTranscript(prepareSourceMarkdown(current).body)) !== JSON.stringify(noteTranscript)) {
+        if (videoUrl && JSON.stringify(parseTranscript(live.body)) !== JSON.stringify(noteTranscript)) {
           throw new ClipPageError("This clip's transcript changed while enrichment was running. No changes were saved. Retry from the Source Inbox.");
         }
         const context = { captureBasename: capture.basename };
-        const provenance = validateMergedSourceProvenance(frontmatter);
         validateEnrichment(
           mergedSourceRecord(frontmatter, schema, provenance.url, provenance.assetPath),
           schema,
