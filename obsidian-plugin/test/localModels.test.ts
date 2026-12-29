@@ -1,5 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { distinctModels, mergeDetectedModels } from "../src/providers/localModels";
+import { detectedOllamaChoice, distinctModels, mergeDetectedModels, ollamaKey } from "../src/providers/localModels";
+import { DEFAULT_SETTINGS } from "../src/types";
+
+describe("Ollama detection", () => {
+  it("replaces only an unavailable initial choice on Detect", () => {
+    const initial = DEFAULT_SETTINGS.ollamaModel;
+    expect(detectedOllamaChoice(["qwen:4b"], initial, initial)).toBe("qwen:4b");
+    expect(detectedOllamaChoice(["qwen:4b", initial + ":latest"], initial, initial)).toBe(initial);
+    expect(detectedOllamaChoice(["qwen:4b"], "saved:tag", initial)).toBe("saved:tag");
+    expect(detectedOllamaChoice([], initial, initial)).toBe(initial);
+  });
+  it("preserves tagged variants and ports and uses the saved spelling once", () => {
+    const name = "example.test:8080/org/model";
+    expect(mergeDetectedModels([name, name + ":latest", name + ":4b"], name + ":latest", ollamaKey))
+      .toEqual([name + ":latest", name + ":4b"]);
+  });
+});
 
 describe("distinctModels", () => {
   it("keeps label suffixes unique across repeated normalization", () => {

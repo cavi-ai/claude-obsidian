@@ -1,5 +1,5 @@
 import { CLAUDE_MODELS } from "../claude/models";
-import { mergeDetectedModels } from "../providers/localModels";
+import { mergeDetectedModels, ollamaKey } from "../providers/localModels";
 import type { ProviderId } from "../providers/types";
 import type { ClaudeModel } from "../types";
 
@@ -34,7 +34,7 @@ export function mobileModelChoices(input: {
     label: model.label,
     provider: "claude",
   }));
-  for (const model of mergeDetectedModels(input.ollamaModels, input.configuredOllamaModel)) {
+  for (const model of mergeDetectedModels(input.ollamaModels, input.configuredOllamaModel, ollamaKey)) {
     choices.push({ value: `ollama:${model}`, label: `${model} · local`, provider: "local" });
   }
   if (input.openaiCompatHost.trim()) {

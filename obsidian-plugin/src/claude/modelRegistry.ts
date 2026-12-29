@@ -22,20 +22,21 @@ export class ClaudeModelRegistry {
   constructor(private deps: ModelRegistryDeps) {}
 
   models(): ClaudeModel[] {
-    return this.current;
+    return this.loadedFor && this.loadedFor === this.deps.identity() ? this.current : CLAUDE_MODELS;
   }
 
-  /** Fetches once per credential and again when stale; resolves true when the list changed. Failures keep the current list. */
+  /** Only reuse a previous list for the same credential and gateway. */
   refresh(): Promise<boolean> {
     const identity = this.deps.identity();
-    if (identity === null) {
+    const invalidated = this.loadedFor !== null && identity !== this.loadedFor;
+    if (invalidated) {
       this.current = CLAUDE_MODELS;
       this.loadedFor = null;
-      return Promise.resolve(false);
     }
+    if (identity === null) return Promise.resolve(invalidated);
     if (identity === this.loadedFor && Date.now() - this.loadedAt < STALE_AFTER_MS) return Promise.resolve(false);
     if (this.inflight?.identity === identity) return this.inflight.promise;
-    const promise = this.load(identity);
+    const promise = this.load(identity).then(changed => changed || invalidated);
     this.inflight = { identity, promise };
     return promise;
   }

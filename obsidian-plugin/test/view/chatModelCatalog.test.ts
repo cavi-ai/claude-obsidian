@@ -9,6 +9,16 @@ import type { ComposerHost } from "../../src/view/chat/hosts";
 const cli = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"] as const;
 
 describe("shared backend and model catalog", () => {
+  it("folds only the implicit Ollama latest tag and keeps the selected spelling", () => {
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "local" as const, openaiCompatHost: "http://model.example" };
+    const groups = modelCatalog({
+      settings, claudeModel: settings.model, isMobile: false,
+      detected: { ollama: ["llama3.1:latest", "llama3.1:8b"], endpoint: ["llama3.1", "llama3.1:latest"] },
+    }, "picker");
+    expect(groups.find(g => g.backend === "local")?.choices.map(c => c.value)).toEqual([selectedModelValue(settings, settings.model, false), "ollama:llama3.1:8b"]);
+    expect(groups.find(g => g.backend === "custom")?.choices).toHaveLength(2);
+  });
+
   it("keeps distinct providers and CLI snapshots while collapsing repeats within each list", () => {
     const settings = { ...structuredClone(DEFAULT_SETTINGS), ollamaModel: "shared", openaiCompatHost: "http://model.example", openaiCompatModel: "shared", codexModel: "shared" };
     const groups = modelCatalog({

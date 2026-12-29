@@ -6,6 +6,7 @@ import type ClaudeCompanionPlugin from "../main";
 import type { SemanticController } from "../semantic/controller";
 import { BUILTIN_EMBEDDING_MODELS, builtinModelById } from "../semantic/transformers/model";
 import type { PluginSettings } from "../types";
+import { ollamaKey } from "../providers/localModels";
 import { cachedModelHint, selectEmbedding, showCachedModelHint } from "./actions";
 import { renderIndexRebuild, setSemanticActionBusy } from "./semanticRebuild";
 
@@ -170,7 +171,7 @@ export function semanticItems(ctx: SemanticItemsContext): SettingGroupItem[] {
             .router()
             .ollama.listModels()
             .then((models) => {
-              for (const m of models) if (m !== cur) dd.addOption(m, m);
+              for (const m of models) if (ollamaKey(m) !== ollamaKey(cur)) dd.addOption(m, m);
             })
             .catch(() => {
               /* Ollama not reachable — leave just the current value. */

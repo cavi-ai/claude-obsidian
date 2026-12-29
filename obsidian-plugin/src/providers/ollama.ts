@@ -4,7 +4,7 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
-import { mergeDetectedModels } from "./localModels";
+import { mergeDetectedModels, ollamaKey } from "./localModels";
 
 /**
  * How long a failed capability probe is remembered before retrying. Short
@@ -128,11 +128,10 @@ export class OllamaProvider implements Provider {
         return { ok: false, detail: `Ollama not reachable at ${this.base()} (status ${res.status}).` };
       }
       const data = res.json as { models?: Array<{ name: string }> };
-      const names = (data.models ?? []).map((m) => m.name);
+      const names = mergeDetectedModels((data.models ?? []).map((m) => m?.name), "", ollamaKey);
       if (names.length === 0) return { ok: requiredModel === undefined, detail: `Reachable, but no models pulled. Try: ollama pull ${requiredModel ?? this.defaultModel}` };
       if (requiredModel !== undefined) {
-        const withTag = (name: string): string => name.lastIndexOf(":") > name.lastIndexOf("/") ? name : `${name}:latest`;
-        if (!names.some((name) => withTag(name) === withTag(requiredModel))) {
+        if (!names.some((name) => ollamaKey(name) === ollamaKey(requiredModel))) {
           return { ok: false, detail: `Ollama model "${requiredModel}" is not installed. Pull it or use Detect models.` };
         }
       }
@@ -148,7 +147,7 @@ export class OllamaProvider implements Provider {
       const res = await requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false });
       if (res.status < 200 || res.status >= 300) return [];
       const data = res.json as { models?: Array<{ name: string }> };
-      return mergeDetectedModels((data.models ?? []).map((m) => m?.name));
+      return mergeDetectedModels((data.models ?? []).map((m) => m?.name), "", ollamaKey);
     } catch (e) {
       console.debug("Claude Companion: failed to list Ollama models", e);
       return [];

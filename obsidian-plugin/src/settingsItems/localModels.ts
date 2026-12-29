@@ -5,7 +5,8 @@
 import { type SettingGroupItem } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import type ClaudeCompanionPlugin from "../main";
-import { mergeDetectedModels } from "../providers/localModels";
+import { detectedOllamaChoice, mergeDetectedModels, ollamaKey } from "../providers/localModels";
+import { DEFAULT_SETTINGS } from "../types";
 import type { ProviderStatus } from "../providers/types";
 
 /** Models found by the last Detect, kept by the settings tab across re-renders. */
@@ -39,7 +40,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
         if (models && models.length > 0) {
           setting.addDropdown((dd) => {
             const current = plugin.settings.ollamaModel.trim();
-            for (const m of mergeDetectedModels(models, current)) dd.addOption(m, m);
+            for (const m of mergeDetectedModels(models, current, ollamaKey)) dd.addOption(m, m);
             dd.setValue(current).onChange(async (v) => {
               plugin.settings.ollamaModel = v;
               await plugin.saveSettings();
@@ -65,10 +66,11 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
               if (found.length === 0) {
                 new Notice("No Ollama models detected. Is `ollama serve` running, and have you pulled a model?");
               } else {
-                if (!plugin.settings.ollamaModel.trim()) {
-                  const first = found[0];
-                  if (first) plugin.settings.ollamaModel = first;
+                const choice = detectedOllamaChoice(found, plugin.settings.ollamaModel, DEFAULT_SETTINGS.ollamaModel);
+                if (choice !== plugin.settings.ollamaModel) {
+                  plugin.settings.ollamaModel = choice;
                   await plugin.saveSettings();
+                  plugin.refreshViews();
                 }
                 new Notice(`Detected ${found.length} model(s).`);
               }

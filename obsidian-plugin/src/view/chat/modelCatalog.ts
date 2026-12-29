@@ -1,6 +1,6 @@
 import { CLAUDE_MODELS, modelLabel, resolveModelId } from "../../claude/models";
 import { DEVICE_MODELS } from "../../device/models";
-import { distinctModels, mergeDetectedModels } from "../../providers/localModels";
+import { distinctModels, mergeDetectedModels, ollamaKey } from "../../providers/localModels";
 import { chatBackendForRuntime } from "../../providers/runtimeBackend";
 import type { CliBackendId } from "../../providers/router";
 import type { CliModel } from "../../cli/modelDiscovery";
@@ -70,7 +70,7 @@ export function modelCatalog(input: {
       ).map(model => ({ value: `${backend}:${model.id}`, label: model.label }))));
     }
   }
-  const local = mergeDetectedModels(detected.ollama ?? [], settings.ollamaModel);
+  const local = mergeDetectedModels(detected.ollama ?? [], settings.ollamaModel, ollamaKey);
   if (local.length) groups.push(group("local", local.map(id => ({ value: `ollama:${id}`, label: id }))));
   if (settings.openaiCompatHost.trim() || settings.chatBackend === "custom") {
     const endpoint = mergeDetectedModels(detected.endpoint ?? [], settings.openaiCompatModel);
