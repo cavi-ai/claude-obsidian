@@ -62,7 +62,8 @@ function hasLocator(evidence: EvidenceRecord): boolean {
 export function isStaleEvidence(evidence: EvidenceRecord, source: ResearchSourceRecord | undefined): boolean {
   if (!source) return false;
   if (source.contentFingerprintUnavailable) return false;
-  if (source.sourceKind === "web" && source.url && (!source.contentFingerprint || !evidence.sourceFingerprint)) return true;
+  if (source.sourceKind === "web" && source.url && evidence.reviewState === "reviewed" &&
+      (!source.contentFingerprint || !evidence.sourceFingerprint)) return true;
   if (source.asset && source.contentFingerprint && !evidence.sourceFingerprint) return true;
   return Boolean(evidence.sourceFingerprint && source.contentFingerprint !== evidence.sourceFingerprint);
 }

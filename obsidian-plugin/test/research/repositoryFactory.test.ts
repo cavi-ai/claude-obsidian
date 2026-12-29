@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App, stringifyYaml } from "obsidian";
 import { createResearchRepository } from "../../src/research/repositoryFactory";
 import { ResearchTools } from "../../src/research/tools";
-import { isTrustedEvidence } from "../../src/research/graph";
+import { isStaleEvidence, isTrustedEvidence } from "../../src/research/graph";
 import { auditProject } from "../../src/research/audit";
 
 const projectPath = "Research/P/Project.md";
@@ -10,6 +10,26 @@ const project = { title: "Current project", type: "research-project", project: `
 const note = (frontmatter: Record<string, unknown>, body: string) => `---\n${stringifyYaml(frontmatter)}---\n\n${body}\n`;
 
 describe("research repository vault reads", () => {
+  it("distinguishes proposals, matching fingerprints and stale reviewed web evidence", async () => {
+    const app = new App();
+    app.vault.seed(projectPath, note(project, "# Current project"));
+    const path = "Research/P/Sources/Study.md";
+    app.vault.seed(path, note({
+      title: "Study", type: "research-source", project: project.project, source_kind: "web",
+      url: "https://example.org/study", content_fingerprint: "sha256:current",
+    }, "# Study\n\nStudy results."));
+    const repo = createResearchRepository(app, { ensureFolder: async () => undefined });
+    const [source] = (await repo.loadProject(projectPath)).sources;
+    const passage = {
+      type: "evidence" as const, title: "Passage", path: "Research/P/Evidence/Passage.md", project: projectPath,
+      source: path, locatorKind: "page" as const, locatorValue: "1", excerpt: "Study results.", reviewState: "reviewed" as const,
+    };
+    expect(isStaleEvidence({ ...passage, reviewState: "proposed" }, source)).toBe(false);
+    expect(isTrustedEvidence(passage, source)).toBe(false);
+    expect(isTrustedEvidence({ ...passage, sourceFingerprint: "sha256:current" }, source)).toBe(true);
+    expect(isStaleEvidence({ ...passage, sourceFingerprint: "sha256:old" }, source)).toBe(true);
+  });
+
   it("requires review against the recovered capture and reports the actual enrichment outcome", async () => {
     const app = new App();
     app.vault.seed(projectPath, note(project, "# Current project"));

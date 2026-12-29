@@ -238,11 +238,6 @@ export class ResearchRepository {
         if (record) records.push(record);
         continue;
       }
-      if (record.sourceKind === "web" && record.url && !record.asset && !record.capturedContent?.trim()) {
-        const { contentFingerprint: _storedFingerprint, ...metadata } = record;
-        records.push(metadata);
-        continue;
-      }
       if (record.capturedContent !== undefined) {
         const { contentFingerprint: _storedFingerprint, ...withoutStoredFingerprint } = record;
         records.push({ ...withoutStoredFingerprint, contentFingerprint: await contentFingerprint(record.capturedContent) });
