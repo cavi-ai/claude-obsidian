@@ -4,9 +4,11 @@ import { gzipSync, strToU8 } from "fflate";
 import ts from "typescript";
 import z85 from "../src/z85.json" with { type: "json" };
 
-const scriptExports = new Map([
+const scriptNames = new Map([
   ["vaultCli.ts", "COMPANION_VAULT_CLI_SOURCE"],
   ["desktopExtension.ts", "PROXY_SOURCE"],
+  ["chapterMap.ts", "SCRIPT"],
+  ["datasetExplorer.ts", "SCRIPT"],
 ]);
 
 function encodeBytes(bytes) {
@@ -35,7 +37,7 @@ function scriptPart(part) {
 
 function compressScript(source, filename) {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
-  const name = scriptExports.get(path.basename(filename));
+  const name = scriptNames.get(path.basename(filename));
   const declaration = file.statements.filter(ts.isVariableStatement)
     .flatMap((statement) => [...statement.declarationList.declarations])
     .find((candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === name);
@@ -60,7 +62,7 @@ export function compressedEmbeddedAssets() {
   return {
     name: "compressed-embedded-assets",
     setup(build) {
-      build.onLoad({ filter: /[/\\](?:vaultCli|desktopExtension)\.ts$/ }, async ({ path: filename }) => ({
+      build.onLoad({ filter: /[/\\](?:vaultCli|desktopExtension|living[/\\](?:chapterMap|datasetExplorer))\.ts$/ }, async ({ path: filename }) => ({
         contents: compressScript(await readFile(filename, "utf8"), filename),
         loader: "ts",
         resolveDir: path.dirname(filename),

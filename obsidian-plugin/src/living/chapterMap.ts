@@ -211,7 +211,7 @@ const CSS = `
 .lv-line.is-hit { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 `;
 
-const SCRIPT = `
+const SCRIPT = String.raw`
 var data = JSON.parse(document.getElementById("lv-data").textContent);
 var lines = document.getElementById("lv-lines"), filter = document.getElementById("lv-filter");
 function fmt(s) { var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60); return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); }
