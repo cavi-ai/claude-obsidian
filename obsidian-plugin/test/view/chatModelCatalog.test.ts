@@ -9,6 +9,43 @@ import type { ComposerHost } from "../../src/view/chat/hosts";
 const cli = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"] as const;
 
 describe("shared backend and model catalog", () => {
+  it("keeps distinct providers and CLI snapshots while collapsing repeats within each list", () => {
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), ollamaModel: "shared", openaiCompatHost: "http://model.example", openaiCompatModel: "shared", codexModel: "shared" };
+    const groups = modelCatalog({
+      settings, claudeModel: DEFAULT_SETTINGS.model, isMobile: false, availableCli: [...cli],
+      detected: { codex: [{ id: "shared", label: "Alpha" }, { id: " shared ", label: "Duplicate" }, { id: "snap", label: "Alpha" }, { id: "", label: "Empty" }] },
+    }, "picker");
+    const choices = groups.flatMap(group => group.choices);
+    expect(choices.filter(c => c.value.endsWith(":shared")).map(c => c.value)).toEqual(["codex-cli:shared", "ollama:shared", "custom:shared"]);
+    expect(choices.filter(c => c.value === "codex-cli:")).toHaveLength(1);
+    expect(choices.find(c => c.value === "codex-cli:snap")?.label).toBe("Alpha · snap");
+  });
+
+  it("retains just one current option when the connection changes repeatedly", () => {
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    const select = new FakeElement("select");
+    const claudeModel = DEFAULT_SETTINGS.model;
+    for (const backend of ["auto", "claude-cli", "claude", "auto"] as const) {
+      settings.chatBackend = backend;
+      const groups = modelCatalog({ settings, claudeModel, isMobile: false, availableCli: [...cli] }, "picker");
+      const selected = selectedModelValue(settings, claudeModel, false);
+      reconcileModelOptions(select as unknown as HTMLSelectElement, groups, selected);
+      const values = select.querySelectorAll("option").map(node => node.getAttribute("value"));
+      expect(new Set(values).size).toBe(values.length);
+      expect(values).toContain(selected);
+      expect(select.value).toBe(selected);
+      expect(select.querySelector("optgroup")?.getAttribute("label")).toBe(groups[0]!.label);
+    }
+  });
+
+  it("keeps the API and Auto choices on mobile with a synced desktop connection", () => {
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli" as const };
+    const groups = modelCatalog({ settings, claudeModel: "custom:tag", isMobile: true, availableCli: [...cli] }, "picker");
+    const values = groups.flatMap(group => group.choices.map(c => c.value));
+    expect(values.filter(value => value.endsWith(":custom:tag"))).toEqual(["claude:custom:tag", "auto:custom:tag"]);
+    expect(values.some(value => value.includes("-cli:"))).toBe(false);
+  });
+
   it.each(["auto", "claude", "claude-cli", "codex-cli", "opencode-cli", "agy-cli", "local", "custom", "device"] as const)("keeps all configured routes reachable from %s", (chatBackend) => {
     const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend, openaiCompatHost: "http://model.example/v1", openaiCompatModel: "my/endpoint", codexModel: "my-codex", opencodeModel: "provider/custom", ollamaModel: "my-ollama" };
     const groups = modelCatalog({ settings, claudeModel: "custom-claude", isMobile: false, availableCli: [...cli] });
@@ -82,6 +119,39 @@ describe("shared backend and model catalog", () => {
     modal.close();
     modal.renderCatalog(source.snapshot());
     expect(content.children).toHaveLength(0);
+  });
+
+  it("moves reused rows between model and shortcut groups during discovery", async () => {
+    let finish!: (models: string[]) => void;
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.chatBackend = "auto";
+    const host = { settings, router: () => ({ ollama: { listModels: () => new Promise(resolve => { finish = resolve; }) } }) } as unknown as ComposerHost;
+    const model = DEFAULT_SETTINGS.model;
+    const source = new ModelCatalogSource(host, () => model, false);
+    const modal = new ModelPickerModal(new App(), source, vi.fn(), vi.fn());
+    modal.open();
+    try {
+      const content = modal.contentEl as unknown as FakeElement;
+      const row = (route: string) => content.querySelectorAll("button").find(node => node.getAttribute("data-model-value") === `${route}:${model}`)!;
+      const auto = row("auto");
+      const api = row("claude");
+      expect(auto.closest("section")?.getAttribute("data-backend")).toBe("claude");
+      expect(api.closest("section")?.getAttribute("data-backend")).toBe("claude-routes");
+      api.focus();
+
+      settings.chatBackend = "claude";
+      finish(["discovered"]);
+
+      await vi.waitFor(() => expect(content.querySelectorAll("button").some(node => node.getAttribute("data-model-value") === "ollama:discovered")).toBe(true));
+      expect(row("auto")).toBe(auto);
+      expect(row("claude")).toBe(api);
+      expect(auto.closest("section")?.getAttribute("data-backend")).toBe("claude-routes");
+      expect(api.closest("section")?.getAttribute("data-backend")).toBe("claude");
+      expect(api.getAttribute("aria-pressed")).toBe("true");
+      expect(fakeDocument.activeElement).toBe(api);
+    } finally {
+      modal.close();
+    }
   });
 
   it("lets keyboard search select a backend without losing the route", () => {

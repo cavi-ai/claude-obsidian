@@ -4,6 +4,7 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
+import { mergeDetectedModels } from "./localModels";
 
 /**
  * How long a failed capability probe is remembered before retrying. Short
@@ -147,7 +148,7 @@ export class OllamaProvider implements Provider {
       const res = await requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false });
       if (res.status < 200 || res.status >= 300) return [];
       const data = res.json as { models?: Array<{ name: string }> };
-      return (data.models ?? []).map((m) => m.name);
+      return mergeDetectedModels((data.models ?? []).map((m) => m?.name));
     } catch (e) {
       console.debug("Claude Companion: failed to list Ollama models", e);
       return [];

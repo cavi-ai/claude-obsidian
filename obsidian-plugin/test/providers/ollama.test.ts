@@ -35,6 +35,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("reports each valid Ollama model once for setup and dropdowns", async () => {
+  requestUrlMock.mockResolvedValueOnce({ status: 200, json: { models: [{ name: "model:small" }, { name: " model:small " }, null, {}, { name: "model:large" }] } });
+  await expect(new OllamaProvider("http://x", "m").listModels()).resolves.toEqual(["model:small", "model:large"]);
+});
+
 describe("OllamaProvider — stream", () => {
   it("parses NDJSON lines into text and cancels the reader", async () => {
     const lines = [`${JSON.stringify({ message: { content: "Hel" }, done: false })}\n`, `${JSON.stringify({ message: { content: "lo" }, done: true })}\n`];

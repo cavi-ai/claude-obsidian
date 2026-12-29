@@ -38,10 +38,9 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
         const models = detected.ollama;
         if (models && models.length > 0) {
           setting.addDropdown((dd) => {
-            for (const m of models) dd.addOption(m, m);
-            // Keep the current value selectable even if not in the detected list.
-            if (!models.includes(plugin.settings.ollamaModel)) dd.addOption(plugin.settings.ollamaModel, `${plugin.settings.ollamaModel} (current)`);
-            dd.setValue(plugin.settings.ollamaModel).onChange(async (v) => {
+            const current = plugin.settings.ollamaModel.trim();
+            for (const m of mergeDetectedModels(models, current)) dd.addOption(m, m);
+            dd.setValue(current).onChange(async (v) => {
               plugin.settings.ollamaModel = v;
               await plugin.saveSettings();
             });
@@ -66,7 +65,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
               if (found.length === 0) {
                 new Notice("No Ollama models detected. Is `ollama serve` running, and have you pulled a model?");
               } else {
-                if (!found.includes(plugin.settings.ollamaModel)) {
+                if (!plugin.settings.ollamaModel.trim()) {
                   const first = found[0];
                   if (first) plugin.settings.ollamaModel = first;
                   await plugin.saveSettings();
@@ -155,7 +154,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
               if (found.length === 0) {
                 new Notice("No models detected. Check the endpoint host, and that the server has a model loaded.");
               } else {
-                if (!found.includes(plugin.settings.openaiCompatModel)) {
+                if (!plugin.settings.openaiCompatModel.trim()) {
                   const first = found[0];
                   if (first) plugin.settings.openaiCompatModel = first;
                   await plugin.saveSettings();

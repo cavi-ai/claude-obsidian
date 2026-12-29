@@ -42,6 +42,16 @@ describe("parseModelList", () => {
 });
 
 describe("mergeModelLists", () => {
+  it("keeps curated metadata and distinguishes snapshots with the same display name", () => {
+    const merged = mergeModelLists([
+      { id: " claude-sonnet-5-5 ", label: "Other name" },
+      { id: "snap", label: "Claude Sonnet 5.5" },
+      { id: "snap ", label: "Duplicate" },
+      { id: "  ", label: "Empty" },
+    ], curated);
+    expect(merged).toEqual([...curated, { id: "snap", label: "Claude Sonnet 5.5 · snap" }]);
+  });
+
   it("keeps curated order and labels, then fetched-only models newest first", () => {
     const merged = mergeModelLists(parseModelList(response), curated);
     expect(merged.map((m) => m.id)).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "claude-new-6", "claude-old-4"]);
