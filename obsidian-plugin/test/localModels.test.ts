@@ -1,5 +1,19 @@
 import { describe, it, expect } from "vitest";
-import { mergeDetectedModels } from "../src/providers/localModels";
+import { distinctModels, mergeDetectedModels } from "../src/providers/localModels";
+
+describe("distinctModels", () => {
+  it("keeps label suffixes unique across repeated normalization", () => {
+    const models = distinctModels([
+      { id: "alpha", label: "Alpha" },
+      { id: "other", label: "Alpha · snap" },
+      { id: "another", label: "ALPHA · SNAP (2)" },
+      { id: "snap", label: "Alpha" },
+    ]);
+    expect(models.slice(0, 3).map(model => model.label)).toEqual(["Alpha", "Alpha · snap", "ALPHA · SNAP (2)"]);
+    expect(new Set(models.map(model => model.label.toLowerCase())).size).toBe(models.length);
+    expect(distinctModels(models)).toEqual(models);
+  });
+});
 
 describe("mergeDetectedModels", () => {
   it("returns the detected list unchanged when it already holds the configured model", () => {

@@ -119,6 +119,11 @@ describe("OpenAICompatProvider — embed + models", () => {
     await expect(new OpenAICompatProvider("http://x", "m", "").embed("e", ["a", "b"])).rejects.toThrow(/no embeddings/);
   });
 
+  it("keeps valid endpoint IDs once even when a response mixes repeated and malformed entries", async () => {
+    requestUrlMock.mockResolvedValueOnce({ status: 200, json: { data: [{ id: " id:1 " }, null, { id: 1 }, { id: "id:1" }, { id: "id:2" }] } });
+    await expect(new OpenAICompatProvider("http://x", "m", "").listModels()).resolves.toEqual(["id:1", "id:2"]);
+  });
+
   it("lists model ids for the settings dropdown", async () => {
     requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ id: "m1" }, { id: "m2" }, {}] } });
     await expect(new OpenAICompatProvider("http://x", "m", "").listModels()).resolves.toEqual(["m1", "m2"]);
