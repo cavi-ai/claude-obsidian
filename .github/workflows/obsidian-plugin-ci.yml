@@ -145,8 +145,18 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
       - name: Build the Obsidian test image
-        run: docker build --file e2e/rig/Dockerfile --tag companion-e2e .
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: obsidian-plugin
+          file: obsidian-plugin/e2e/rig/Dockerfile
+          tags: companion-e2e
+          load: true
+          cache-from: type=gha,scope=companion-e2e
+          cache-to: type=gha,scope=companion-e2e,mode=max
 
       - name: Run the Playwright suite against Obsidian
         run: |
@@ -163,3 +173,26 @@ jobs:
         with:
           name: e2e-traces
           path: ${{ runner.temp }}/e2e
+
+  e2e-image:
+    # Pull requests read image layers from the main branch cache. A main push whose suites were skipped refreshes it here.
+    name: e2e · image cache
+    needs: [merged-pr]
+    if: ${{ needs.merged-pr.outputs.tested == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Refresh the cached image layers
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: obsidian-plugin
+          file: obsidian-plugin/e2e/rig/Dockerfile
+          cache-from: type=gha,scope=companion-e2e
+          cache-to: type=gha,scope=companion-e2e,mode=max
