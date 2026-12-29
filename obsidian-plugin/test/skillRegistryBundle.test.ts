@@ -4,6 +4,24 @@ import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { compressedSkillRegistry } from "../tools/compress-skill-registry.mjs";
 import { SKILLS } from "../src/workflows/skillRegistry.generated";
+import * as agent from "../src/agent/prompt";
+import * as artifacts from "../src/artifacts/designSystem";
+
+it("keeps the agent and artifact instructions identical after bundling", async () => {
+  const result = await build({
+    stdin: {
+      contents: 'export * from "./src/agent/prompt.ts"; export * from "./src/artifacts/designSystem.ts";',
+      resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+    },
+    bundle: true, write: false, platform: "browser", format: "cjs", target: "es2021",
+    plugins: [compressedSkillRegistry()],
+  });
+  const sandbox = { module: { exports: {} }, Uint8Array, TextDecoder };
+  const bundle = result.outputFiles[0]!.text;
+  runInNewContext(bundle, sandbox);
+  expect(sandbox.module.exports).toEqual({ ...agent, ...artifacts });
+  expect(bundle).not.toContain("properties.project");
+});
 
 it("preserves every workflow field and prompt in the compressed browser bundle", async () => {
   const result = await build({

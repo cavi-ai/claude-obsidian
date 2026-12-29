@@ -152,52 +152,54 @@ is on `PATH`. Try a portable command such as
 
 ## The tool reference
 
-With the default ontology enabled, eleven read/audit tools are served. Sixteen
-mutations appear only when *Allow writes* is on — so a client can inspect the
-ontology and audit a research project even when writing is off.
+Check `tools/list` for the current session. The `read-lite` and `research`
+profiles are read-only subsets. Writes require the `full` profile and
+*Allow writes*. Some tools also depend on individual feature settings.
 
-### Reads (always)
+### Reads
 
 | Tool | Purpose |
 |---|---|
 | `vault_search` | Search by meaning and keyword; returns matches with a snippet |
-| `note_read` | Read a note's full Markdown by vault path |
+| `related_notes` | Find semantic neighbors when the index is available |
+| `note_read` | Read Markdown by path. Use `offset` and `maxChars` to page through long notes |
 | `list_recent` | Most recently modified notes |
 | `vault_tags` | Existing tags with usage counts, for consistent tagging |
-| `list_titles` | Every note as `path — title`, for link/MOC awareness |
+| `list_titles` | List paths and titles. Pass `nextCursor` as `cursor` until exhausted |
 | `get_backlinks` | Notes linking to a given note |
 | `get_outgoing_links` | Notes a given note links to |
-| `frontmatter_query` | Notes matching a frontmatter field, optionally by value |
+| `frontmatter_query` | Find notes by `field` and optional `value` |
 | `ontology_get` | Resolved ontology types, properties, relations, and ancestry |
-| `research_project_read` | Compact project snapshot: sources, evidence, claims, issues, health |
+| `research_project_read` | Check counts, sample paths, issues and project health |
 | `research_audit` | Audit a research project, returning actionable JSON findings |
+| `web_search` · `web_fetch` | Search the web or read a public page when enabled |
 
 ### Writes (gated behind *Allow writes*)
 
 | Tool | Purpose |
 |---|---|
-| `note_create` | Create a note with indexed frontmatter (advertises `type`/`properties` once an ontology is seeded) |
-| `note_append` | Append to a note |
-| `note_update` | Replace a note's body or a single section |
+| `memory_record` | Record a memory when memory write-back is enabled |
+| `note_create` | Create a note or a typed [research question](research-workbench.md#research-questions) |
+| `note_append` | Append text or create the note if missing |
+| `note_update` | Replace the whole note including frontmatter, or a single section |
 | `note_patch` | Replace, append, or prepend one heading, block, frontmatter key, or document target |
-| `update_frontmatter` | Set tags and frontmatter fields |
+| `update_frontmatter` | Merge tags and writable fields. Companion protects record ownership |
 | `note_move` | Rename/move a note, rewriting backlinks automatically |
 | `base_create` | Emit a `.base` database view over frontmatter |
 | `canvas_create` | Emit a `.canvas` mind map with auto-layout, wired to real notes |
 | `ontology_propose` | Validate and propose a new ontology schema note |
 | `research_project_create` | Create a research project |
-| `research_source_import` | Import a source; web URLs are fetched and reduced to clean readable markdown |
+| `research_source_import` | Import a source. Verify the saved text because web capture can fall back to metadata alone |
 | `research_evidence_capture` | Capture a provenance-linked evidence card |
+| `research_evidence_locate` | Add or correct a passage locator |
 | `research_evidence_review` | Mark evidence `reviewed` or `rejected` |
 | `research_claim_create` | Create a claim with supporting/challenging/contextual relations |
 | `research_claim_link` | Link evidence to a claim under a relation |
+| `research_claim_review` | Record a claim decision and optional limitation |
 | `research_outline_generate` | Generate an evidence-backed outline preserving provenance |
 
-In Companion's own agent mode these same writes additionally keep their
-per-action confirmation. Permanent legacy aliases stay callable for
-compatibility but are intentionally omitted from the advertised catalog. When
-the optional **web search** and **web fetch** tools are enabled in settings,
-they join the bridge's read set as well.
+Use the tool names and input schemas returned by discovery. In Companion
+chat, approval applies per action unless granted for the session.
 
 The client direction works too: the in-chat agent can consume **external MCP
 servers** configured under *Settings → Companion for Claude → Connect apps & tools → Add tool server* — HTTP or
@@ -215,23 +217,22 @@ down. The bridge does not open a server-initiated SSE stream.
 
 ## What `obsidian-agent` adds separately
 
-The universal package exposes 21 portable capabilities built on a shared
+The universal package exposes portable capabilities built on a shared
 grounding discipline: cite real notes, never fabricate, preview writes, and
 verify changes. Claude Code retains thin `/obsidian-agent:` command adapters;
 other hosts load the same canonical AgentSkills-compatible workflows.
 
 | Area | Commands / skills |
 |---|---|
-| **Knowledge** | `vault-synthesis` (grounded, cited "what do I know about X"), `connection-finder`, `source-digest` |
+| **Knowledge** | `vault-synthesis` (grounded, cited "what do I know about X"), `vault-recall`, `connection-finder`, `source-digest` |
 | **Hygiene** | `consistent-tagging`, `wikilink-weaver`, `moc-builder`, `frontmatter-normalizer`, `note-splitter`, `dedup-merge` |
 | **Writing** | `outline-to-draft`, `daily-rollup`, `meeting-cleanup`, `summarize-and-link` |
 | **Build** | `plan-to-spec`, `tracker-driver`, `build-retrospective`, `task-harvester`, plus the `build-from-spec` command |
 | **Advisor personas** | `manifest` with a lens — `pm`, `feature`, `content`, `infra`, `research`, `risk` — plus the separate `manifest-vault` audit: survey the vault and produce grounded, prioritized Markdown or Mermaid output. All share the `manifest-core` spine. |
 | **Foundations** | `vault-grounding` and the official Obsidian CLI helper |
 
-Five workflows that require Claude sessions, cloud dispatch, Companion APIs, or
-Anthropic artifact conventions remain explicitly Claude-adapter-only and are not
-advertised as portable.
+The typed `research-workbench` workflow requires the Claude adapter and
+Companion tools. The portable `source-digest` workflow works with plain notes.
 
 Full list and host-specific installation guidance:
 [`obsidian-agent`](https://github.com/cavi-ai/obsidian-agent#readme).
