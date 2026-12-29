@@ -1,6 +1,7 @@
 import { App, TFile, normalizePath } from "obsidian";
 import type { FieldType, FieldValue, RawCapture, SourceRecord, SourceType, SourceTypeSchema } from "./types";
 import { clipNeedsPage, detectType, parseClipUrl } from "./detect";
+import { isResearchType } from "../research/types";
 import { getSchema, type SchemaOverrides } from "./registry";
 import { parseCsvMeta } from "./csvMeta";
 import { extractFields, type ExtractCompletionOpts } from "./extract";
@@ -192,6 +193,7 @@ export function prefilledFields(schema: SourceTypeSchema, frontmatter: Record<st
 /** Run a capture through the pipeline and write the typed result. */
 export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Promise<EnrichResult> {
   const prepared = capture.kind === "markdown" ? prepareSourceMarkdown(capture.content) : undefined;
+  if (isResearchType(prepared?.properties.type)) throw new Error("Research records cannot be enriched as clippings.");
   if (prepared) capture = { ...capture, content: prepared.content };
   const type = detectType(capture);
   const schema = getSchema(type, deps.overrides);

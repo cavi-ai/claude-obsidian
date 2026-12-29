@@ -410,10 +410,10 @@ export class ProviderSetupWizardModal extends Modal {
         const model = st.ollamaModel.trim() || "llama3.1";
         const models = deps.detectOllamaModels
           ? await deps.detectOllamaModels(host, model)
-          : await new OllamaProvider(host, model).listModels();
-        if (st.closed) return;
+          : await new OllamaProvider(host, model).listChatModels();
+        if (st.closed || host !== (st.ollamaHost.trim() || "http://localhost:11434") || model !== (st.ollamaModel.trim() || "llama3.1")) return;
         if (!models.length) {
-          fail(statusEl, "No models detected. Start Ollama (`ollama serve`) and pull a model.");
+          fail(statusEl, "No models detected. Start Ollama (`ollama serve`) and pull a chat model.");
           return;
         }
         if (!models.some(id => ollamaKey(id) === ollamaKey(st.ollamaModel))) {

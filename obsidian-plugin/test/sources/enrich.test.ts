@@ -908,6 +908,24 @@ describe("enrichCapture — clip that arrived empty", () => {
 });
 
 describe("enrichCapture — author and list property normalization", () => {
+  it("keeps a source label and infers the author from the post URL", async () => {
+    const { fm } = await clip("source: X\nurl: https://x.com/FieldNotes/status/123\nauthor: null", { author: null });
+    expect(fm).toMatchObject({ source: "X", author: "@FieldNotes", url: "https://x.com/FieldNotes/status/123" });
+  });
+
+  it("rejects an in-flight change to a managed research record", async () => {
+    const app = new App();
+    const content = "A note about tides.";
+    const file = app.vault.seed("Notes/Tides.md", content);
+    const live = "---\ntype: research-question\n---\nWhat affects tides?";
+    const complete = async () => {
+      await app.vault.modify(file, live);
+      return JSON.stringify({ title: "Tide survey", site: "Observatory", summary: "Field survey." });
+    };
+    await expect(enrichCapture(deps(app, complete), { kind: "markdown", path: file.path, basename: file.basename, content })).rejects.toThrow(/research records/i);
+    expect(await app.vault.read(file)).toBe(live);
+  });
+
   async function clip(properties: string, reply: Record<string, unknown> = {}, body = "A note about testing.") {
     const app = new App();
     const content = `---\ntitle: Test report\n${properties}\n---\n${body}`;

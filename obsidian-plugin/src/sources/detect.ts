@@ -1,10 +1,11 @@
 import type { RawCapture, SourceType } from "./types";
 import { prepareSourceMarkdown, type PreparedSourceMarkdown } from "./sourceMarkdown";
 
-/** Prefer a non-empty source string, then the url property. */
+/** A source label must not mask the post URL. */
 export function sourceUrlFromProperties(properties: Readonly<Record<string, unknown>>): string | undefined {
   for (const value of [properties.source, properties.url]) {
-    if (typeof value === "string" && value.trim()) return value.trim();
+    const url = typeof value === "string" && sharedBodyUrl(value);
+    if (url) return url;
   }
   return undefined;
 }
