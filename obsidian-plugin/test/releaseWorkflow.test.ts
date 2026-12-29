@@ -6,6 +6,11 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { sourceInput } from "./releaseLayout";
 
+async function releaseSteps(): Promise<{ name: string; if?: string; run?: string }[]> {
+  const workflow = parse(await readFile(sourceInput(".github/workflows/release-obsidian-plugin.yml"), "utf8"));
+  return workflow.jobs.release.steps;
+}
+
 it("pins lightweight and annotated release tags to the checkout even when the remote changes", async () => {
   const root = await mkdtemp(join(tmpdir(), "companion-tags-"));
   const origin = join(root, "source");
@@ -51,8 +56,7 @@ it("pins lightweight and annotated release tags to the checkout even when the re
 });
 
 it("checks the remote tag before mirroring and again immediately before artifact publication", async () => {
-  const workflow = parse(await readFile(sourceInput(".github/workflows/release-obsidian-plugin.yml"), "utf8"));
-  const steps: { name: string; run?: string }[] = workflow.jobs.release.steps;
+  const steps = await releaseSteps();
   const runs = steps.map(step => step.run ?? "");
   for (const input of runs.filter(run => run.includes("verify-release-tag.mjs"))) {
     const syntax = spawnSync("bash", ["-n"], { input, encoding: "utf8" });
@@ -61,7 +65,11 @@ it("checks the remote tag before mirroring and again immediately before artifact
   const state = steps.find(step => step.name === "Resolve release state")!.run!;
   expect(state).toContain('verifyVersion.mjs "$TRIGGER"');
   expect(state).toContain('verify-release-tag.mjs "$TRIGGER"');
-  expect(state).toContain('[ "$SKIP" = true ]');
+  expect(steps.find(step => step.name === "Mirror source into the release repo")!.if).toBe("steps.state.outputs.mirror_state == 'new'");
+  expect(steps.find(step => step.name === "Tag the release repo")!.if).toBe("steps.state.outputs.mirror_state == 'new'");
+  const wait = steps.find(step => step.name === "Wait for the release repo to publish")!;
+  expect(wait.if).toBe("steps.state.outputs.mirror_state != 'published'");
+  expect(wait.run).toContain('gh api "repos/cavi-ai/companion-for-claude/releases/tags/$VERSION"');
   const pin = runs.findIndex(run => run.includes('git push origin "HEAD:refs/tags/obsidian-v$VERSION"'));
   expect(pin).toBeGreaterThan(runs.indexOf(state));
   expect(runs[pin]).toContain('verify-release-tag.mjs "$VERSION"');
@@ -71,6 +79,83 @@ it("checks the remote tag before mirroring and again immediately before artifact
   expect(check).toBeGreaterThan(publish.indexOf("cavi-release.mjs envelope"));
   expect(check).toBeLessThan(publish.indexOf("gh release upload"));
   expect(publish).toContain("--verify-tag");
+});
+
+it.each([
+  { name: "starts a new release", sourceTag: "missing", mirrorTag: false, http: "404 Not Found", expected: "new" },
+  { name: "waits for a tagged mirror release that is still unpublished", sourceTag: "verified", mirrorTag: true, http: "404 Not Found", expected: "pending" },
+  { name: "reuses a published mirror release", sourceTag: "verified", mirrorTag: true, http: "200 OK", expected: "published" },
+  { name: "rejects a pending mirror tag without its source tag", sourceTag: "missing", mirrorTag: true, http: "404 Not Found", error: "requires its original obsidian-v1.2.3 tag" },
+  { name: "rejects a published mirror release without its source tag", sourceTag: "missing", mirrorTag: true, http: "200 OK", error: "requires its original obsidian-v1.2.3 tag" },
+  { name: "rejects a failed mirror lookup", sourceTag: "verified", mirrorTag: true, http: "403 Forbidden", error: "Cannot check publication" },
+])("$name", async ({ sourceTag, mirrorTag, http, expected, error }) => {
+  const run = (await releaseSteps()).find(step => step.name === "Resolve release state")!.run!;
+  const root = await mkdtemp(join(tmpdir(), "companion-release-state-"));
+  const output = join(root, "output");
+  try {
+    await writeFile(output, "");
+    const result = spawnSync("bash", [], {
+      input: `node() {
+        case "$1" in
+          */verifyVersion.mjs) return 0 ;;
+          */verify-release-tag.mjs) printf '%s\\n' "$SOURCE_TAG" ;;
+          *) return 1 ;;
+        esac
+      }
+      gh() {
+        case "$*" in
+          'api --include repos/cavi-ai/companion-for-claude/releases/tags/1.2.3')
+            printf 'HTTP/2.0 %s\\n' "$HTTP_STATUS"
+            test "$HTTP_STATUS" = '200 OK' ;;
+          'api repos/cavi-ai/companion-for-claude/git/matching-refs/tags/1.2.3')
+            printf '%s\\n' "$MIRROR_REFS" ;;
+          *) return 1 ;;
+        esac
+      }
+${run}`,
+      env: {
+        ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch", INPUT_VERSION: "1.2.3", GITHUB_OUTPUT: output,
+        SOURCE_TAG: sourceTag, HTTP_STATUS: http,
+        MIRROR_REFS: JSON.stringify([{ ref: mirrorTag ? "refs/tags/1.2.3" : "refs/tags/1.2.30" }]),
+      },
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(error ? 1 : 0);
+    if (error) expect(result.stdout).toContain(error);
+    const outputs = await readFile(output, "utf8");
+    expect(outputs).toBe(error ? "" : `version=1.2.3\nmirror_state=${expected}\ntag_state=${sourceTag}\n`);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it.each([
+  { draft: "true", upload: "0", status: 0, calls: "verify\nupload\nverify\npublish\n" },
+  { draft: "false", upload: "0", status: 0, calls: "verify\nupload\n" },
+  { draft: "true", upload: "1", status: 1, calls: "verify\nupload\n" },
+])("handles CAVI artifact upload with draft=$draft and upload status=$upload", async ({ draft, upload, status, calls }) => {
+  const run = (await releaseSteps()).find(step => step.name === "Publish the CAVI release artifact")!.run!;
+  const publication = run.slice(run.indexOf('node obsidian-plugin/tools/verify-release-tag.mjs "$VERSION"'));
+  const result = spawnSync("bash", [], {
+    input: `set -euo pipefail
+      node() { printf 'verify\\n'; }
+      gh() {
+        case "$*" in
+          'release view obsidian-v1.2.3 --json isDraft --jq .isDraft') printf '%s\\n' "$DRAFT_STATE" ;;
+          'release upload obsidian-v1.2.3 artifact.tar.gz artifact.tar.gz.sha256 --clobber')
+            printf 'upload\\n'
+            return "$UPLOAD_STATUS" ;;
+          'release edit obsidian-v1.2.3 --draft=false --verify-tag') printf 'publish\\n' ;;
+          *) return 1 ;;
+        esac
+      }
+${publication}`,
+    env: {
+      ...process.env, DRAFT_STATE: draft, UPLOAD_STATUS: upload, TAG: "obsidian-v1.2.3", VERSION: "1.2.3",
+      ARTIFACT: "artifact.tar.gz", GITHUB_OUTPUT: "/dev/null", RUNNER_TEMP: tmpdir(),
+    },
+    encoding: "utf8",
+  });
+  expect(result.status, result.stderr).toBe(status);
+  expect(result.stdout).toBe(calls);
 });
 
 it("exports the complete release package, including locked workspace configuration", async () => {

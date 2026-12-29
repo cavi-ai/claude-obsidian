@@ -86,9 +86,9 @@ in [Obsidian plugin CI](.github/workflows/obsidian-plugin-ci.yml), with the pinn
    under `obsidian-v<version>` and dispatches its verified release facts to CAVI Home.
 
 For a retry, rerun the original workflow run at the tagged commit. A workflow
-on a newer commit cannot replace that version's artifacts. If the mirror is
-already published and the development tag is missing, verify the original
-release commit before restoring the tag.
+on a newer commit cannot replace that version's artifacts. If the mirror tag
+already exists and the development tag is missing, verify the original release
+commit before restoring the tag.
 
 ## Licensing and attribution
 
