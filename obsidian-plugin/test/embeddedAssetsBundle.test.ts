@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import { compressedEmbeddedAssets } from "../tools/compress-embedded-assets.mjs";
 import { COMPANION_VAULT_CLI_SOURCE } from "../src/cli/vaultCli";
 import { PROXY_SOURCE } from "../src/integrations/desktopExtension";
+import { renderArgumentMap } from "../src/living/argumentMap";
 import { renderChapterMap } from "../src/living/chapterMap";
 import { renderDatasetExplorer } from "../src/living/datasetExplorer";
 
@@ -51,6 +52,7 @@ it("compresses the living view scripts without changing the generated pages", as
       contents: `
         export { renderChapterMap } from "./src/living/chapterMap.ts";
         export { renderDatasetExplorer } from "./src/living/datasetExplorer.ts";
+        export { renderArgumentMap } from "./src/living/argumentMap.ts";
       `,
       resolveDir: fileURLToPath(new URL("../", import.meta.url)),
     },
@@ -58,7 +60,12 @@ it("compresses the living view scripts without changing the generated pages", as
     plugins: [compressedEmbeddedAssets()],
   });
   const code = result.outputFiles[0]!.text;
-  const sandbox = { module: { exports: {} as { renderChapterMap: typeof renderChapterMap; renderDatasetExplorer: typeof renderDatasetExplorer } }, TextDecoder, Uint8Array };
+  type Renderers = {
+    renderChapterMap: typeof renderChapterMap;
+    renderDatasetExplorer: typeof renderDatasetExplorer;
+    renderArgumentMap: typeof renderArgumentMap;
+  };
+  const sandbox = { module: { exports: {} as Renderers }, TextDecoder, Uint8Array };
   runInNewContext(code, sandbox);
   const { renderChapterMap: chapters, renderDatasetExplorer: dataset } = sandbox.module.exports;
   const map = { summary: "Tides", chapters: [{ start: 0, title: "Intro", summary: "" }], moments: [] };
@@ -67,6 +74,14 @@ it("compresses the living view scripts without changing the generated pages", as
   const meta = { title: "Prices", asset: "prices.csv" };
   const pages = [renderChapterMap(map, video), renderDatasetExplorer(table, meta)];
   expect([chapters(map, video), dataset(table, meta)]).toEqual(pages);
+  const argument = { thesis: "Tides", claims: [], takeaway: "Waves" };
+  const article = { title: "Ocean", text: "Lunar gravity" };
+  const argumentPage = renderArgumentMap(argument, article);
+  expect(sandbox.module.exports.renderArgumentMap(argument, article)).toBe(argumentPage);
+  for (const page of [...pages, argumentPage]) {
+    const styles = parseHTML(page).document.querySelector("style")!.textContent!;
+    for (const rule of styles.trim().split("\n").filter(Boolean)) expect(code.includes(rule)).toBe(false);
+  }
   for (const page of pages) {
     const scripts = parseHTML(page).document.querySelectorAll("script:not([type])");
     expect(scripts).toHaveLength(1);

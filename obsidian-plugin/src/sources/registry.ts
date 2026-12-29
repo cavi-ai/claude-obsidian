@@ -21,12 +21,15 @@ const ARTICLE: SourceTypeSchema = {
   ],
 };
 
+const CLIP_AUTHOR: SchemaField = { key: "author", type: "string", required: false, source: "derived", description: "clip creator" };
+
 const VIDEO: SourceTypeSchema = {
   type: "video",
   version: 1,
   fields: [
     { key: "title", type: "string", required: true, source: "model", description: "the video's title" },
     { key: "channel", type: "string", required: true, source: "model", description: "channel or creator name" },
+    CLIP_AUTHOR,
     { key: "duration", type: "duration", required: false, source: "model", description: "length as mm:ss or hh:mm:ss" },
     { key: "published", type: "date", required: false, source: "model", description: "publish date as YYYY-MM-DD" },
     { key: "summary", type: "string", required: true, source: "model", description: "concise summary, maximum 200 characters" },
@@ -42,6 +45,7 @@ const DATASET: SourceTypeSchema = {
   fields: [
     { key: "title", type: "string", required: true, source: "model", description: "a short descriptive title for the dataset" },
     { key: "source", type: "string", required: false, source: "model", description: "publishing organization or site" },
+    CLIP_AUTHOR,
     { key: "columns", type: "string[]", required: false, source: "derived", description: "column headers (parsed from the file)" },
     { key: "rows", type: "number", required: false, source: "derived", description: "row count (parsed from the file)" },
     { key: "period", type: "string", required: false, source: "model", description: "time period the data covers, if evident" },

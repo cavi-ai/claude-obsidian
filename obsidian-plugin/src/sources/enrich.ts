@@ -7,7 +7,8 @@ import { extractFields, type ExtractCompletionOpts } from "./extract";
 import { sanitize } from "../memory/sanitize";
 import { clampSummary } from "../text";
 import { sourceFrontmatter, buildSidecarNote } from "./sourceNote";
-import { applySourceFrontmatter, mergeSourceMarkdown, sourceProperties } from "./frontmatterMerge";
+import { applySourceFrontmatter, clipBylineRepairs, mergeSourceMarkdown, sourceProperties } from "./frontmatterMerge";
+import { authorText, postAuthor, UNKNOWN_AUTHOR } from "./author";
 import { sanitizeFileName } from "../artifacts/parse";
 import { validateEnrichment, validateMergedSourceProvenance } from "./enrichmentQuality";
 import { prepareSourceMarkdown } from "./sourceMarkdown";
@@ -190,7 +191,8 @@ export function prefilledFields(schema: SourceTypeSchema, frontmatter: Record<st
 
 /** Run a capture through the pipeline and write the typed result. */
 export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Promise<EnrichResult> {
-  if (capture.kind === "markdown") capture = { ...capture, content: prepareSourceMarkdown(capture.content).content };
+  const prepared = capture.kind === "markdown" ? prepareSourceMarkdown(capture.content) : undefined;
+  if (prepared) capture = { ...capture, content: prepared.content };
   const type = detectType(capture);
   const schema = getSchema(type, deps.overrides);
 
@@ -198,10 +200,15 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const noteUrl = capture.kind === "markdown" ? parseClipUrl(capture.content) : undefined;
   const url = capture.kind === "markdown" ? capture.url ?? noteUrl : undefined;
   const videoUrl = type === "video" && url && youtubeId(url) ? url : undefined;
-  const noteTranscript = videoUrl ? parseTranscript(prepareSourceMarkdown(capture.content).body) : null;
+  const noteTranscript = videoUrl && prepared ? parseTranscript(prepared.body) : null;
   const transcript = noteTranscript ?? (videoUrl ? await fetchCaptions(deps, videoUrl) : null);
   const captionsUnavailable = videoUrl !== undefined && transcript === null;
-  const prefilled = capture.kind === "markdown" ? prefilledFields(schema, sourceProperties(capture.content)) : {};
+  const properties = prepared?.properties ?? {};
+  const hasAuthor = prepared && schema.fields.some((f) => f.key === "author" && f.type === "string");
+  if (hasAuthor) Object.assign(properties, clipBylineRepairs(properties, type === "video"));
+  const prefilled = prefilledFields(schema, properties);
+  const byline = authorText(properties.author) ?? authorText(properties.authors) ?? authorText(properties.byline);
+  if (type === "video" && byline) prefilled.channel ??= byline;
   const needsPageMetadata = !prefilled.title || !prefilled.channel;
   const page = capture.kind === "markdown" && (!transcript || needsPageMetadata)
     ? await readClipPage(deps, capture).catch((error: unknown) => {
@@ -223,7 +230,11 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   // Values the clipper already stamped (title/author/site/published/…) are
   // trusted as-is: the model is only asked for what the page couldn't say.
   if (!prefilled.title && page?.title) Object.assign(prefilled, prefilledFields(schema, { title: page.title }));
-  if (videoUrl && !prefilled.channel && page?.author) Object.assign(prefilled, prefilledFields(schema, { channel: page.author }));
+  const account = postAuthor(url, prefilled.title, pageBody ?? prepared?.body);
+  if (type === "article" && account) prefilled.site ??= "X";
+  const author = byline ?? authorText(prefilled.channel) ?? account ?? authorText(page?.author);
+  if (hasAuthor && author) prefilled.author = author;
+  if (type === "video" && author) prefilled.channel ??= author;
   if (transcript) {
     const title = typeof prefilled.title === "string" ? prefilled.title : capture.basename;
     const video = await enrichVideo(deps, transcript, title);
@@ -232,6 +243,9 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   }
   deps.assertActive?.();
   const { fields } = await extractFields(schema, content, derived, { complete: deps.complete }, 2, prefilled);
+  if (hasAuthor) {
+    fields.author ??= authorText(fields.channel) ?? authorText(fields.authors) ?? UNKNOWN_AUTHOR;
+  }
   const safeFields = sanitizeFields(fields);
 
   const record: SourceRecord = {
@@ -257,7 +271,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
       sourceFrontmatter(record, deps.baseTags, deps.resolveTags),
       (frontmatter, current) => {
         deps.assertActive?.();
-        if ((pageBody !== undefined || videoUrl) && parseClipUrl(current) !== noteUrl) {
+        if ((pageBody !== undefined || videoUrl || account) && parseClipUrl(current) !== noteUrl) {
           throw new ClipPageError("This clip's source URL changed while enrichment was running. No changes were saved. Retry from the Source Inbox.");
         }
         if (videoUrl && JSON.stringify(parseTranscript(prepareSourceMarkdown(current).body)) !== JSON.stringify(noteTranscript)) {

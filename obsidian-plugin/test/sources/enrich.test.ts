@@ -821,6 +821,110 @@ describe("enrichCapture — clip that arrived empty", () => {
 });
 
 describe("enrichCapture — author and list property normalization", () => {
+  async function clip(properties: string, reply: Record<string, unknown> = {}, body = "A note about testing.") {
+    const app = new App();
+    const content = `---\ntitle: Test report\n${properties}\n---\n${body}`;
+    const file = app.vault.seed("Clippings/Test report.md", content);
+    const complete = vi.fn(async (_system: string) => JSON.stringify({ site: "Example", summary: "Test results.", ...reply }));
+    const result = await enrichCapture(deps(app, complete), { kind: "markdown", path: file.path, basename: file.basename, content });
+    const saved = await app.vault.read(file);
+    expect(markdownBody(saved)).toBe(body);
+    const fm = parseYaml(saved.split("---")[1]!) as Record<string, unknown>;
+    expect(fm.source_enriched).toBe(true);
+    return { fm, fields: result.record.fields, system: complete.mock.calls[0]![0] };
+  }
+
+  it.each([
+    ["source: https://x.com/Post_Owner/status/123?s=46", "author: [[]]"],
+    ["url: https://mobile.twitter.com/Post_Owner/status/123/photo/1", "author: { name: null }"],
+    ["source: https://www.x.com/Post_Owner/status/123", 'author: "null"'],
+    ["source: https://twitter.com/Post_Owner/status/123", "author: false"],
+  ])("uses the post account from %s when the shared author is unusable", async (url, author) => {
+    const { fm, fields, system } = await clip(`${url}\n${author}`, { author: "Someone mentioned" }, "Thanks @another for the review.");
+    expect(fm.author).toBe("@Post_Owner");
+    expect(fields.author).toBe("@Post_Owner");
+    expect(system).not.toContain("- author (");
+  });
+
+  it.each([
+    ["x.com/i/status/123", "# Post by @Owner_1\nThanks @another for replying."],
+    ["twitter.com/i/web/status/123", "Writer (@Owner_1) on Twitter: A new post"],
+    ["x.com/i/article/123", "Writer (@Owner_1) / X\n\nAn article."],
+  ])("recognizes a post heading when %s omits the handle", async (path, body) => {
+    const { fm } = await clip(`source: https://${path}\nauthor: null`, {}, body);
+    expect(fm.author).toBe("@Owner_1");
+  });
+
+  it.each([
+    ["author: { name: Alice }", "Alice"],
+    ["author: [[Alice]]", "Alice"],
+    ["author: null\nauthors: [Alice, Bob]", "Alice, Bob"],
+    ["author: @Alice", "@Alice"],
+  ])("prefers a supplied byline over the URL and model for %s", async (properties, author) => {
+    const { fm, fields } = await clip(`source: https://x.com/Repost/status/123\n${properties}`, { author: "Model" });
+    expect(fields.author).toBe(author);
+    expect(fm.author).toBe(author);
+  });
+
+  it.each(["", "author: null", "author: [null]", "author: {}", "author: 42", 'author: "[[]]"', 'author: "N/A"'])(
+    "uses a non-null default without inventing a byline for %s", async (properties) => {
+      const { fm, fields } = await clip(properties, { author: null });
+      expect(fm.author).toBe("Unknown author");
+      expect(fields.author).toBe("Unknown author");
+    },
+  );
+
+  it.each(["x.com/i/status/123", "x.com/i/web/status/123", "x.com/intent/tweet", "x.com.example.org/Fake/status/123", "twitter.com/user/status/invalid"])(
+    "does not attribute routes, mentions or lookalike URLs to a user (%s)", async (path) => {
+      const { fm } = await clip(`source: https://${path}`, {}, "Thanks @other for https://x.com/other/status/123.");
+      expect(fm.author).toBe("Unknown author");
+    },
+  );
+
+  it("uses the captured page byline on a URL-only share", async () => {
+    const app = new App();
+    const content = "https://example.org/review";
+    const file = app.vault.seed("Clippings/Review.md", content);
+    const result = await enrichCapture({
+      ...deps(app, async () => JSON.stringify({ site: "Example", summary: "Results.", author: "Other" })),
+      captureWeb: async () => ({ title: "Review", author: "Page byline", markdown: "The findings." }),
+    }, { kind: "markdown", path: file.path, basename: file.basename, content });
+    expect(result.record.fields.author).toBe("Page byline");
+    expect(parseYaml((await app.vault.read(file)).split("---")[1]!).author).toBe("Page byline");
+  });
+
+  it("uses model authors when the clip has no byline", async () => {
+    const { fm } = await clip("author: null", { author: null, authors: ["Alice", "Bob"] });
+    expect(fm.author).toBe("Alice, Bob");
+  });
+
+  it("uses the video channel and supplies an author for dataset clips", async () => {
+    expect((await clip("type: video\nchannel: Ocean Lab")).fm.author).toBe("Ocean Lab");
+    expect((await clip("type: video\nchannel: null", { channel: null })).fm.author).toBe("Unknown author");
+    expect((await clip("type: dataset")).fm.author).toBe("Unknown author");
+  });
+
+  it("preserves a byline entered while the model was working", async () => {
+    const app = new App();
+    const content = "---\ntitle: Review\nauthor: null\n---\nTest report.";
+    const file = app.vault.seed("Clippings/Review.md", content);
+    await enrichCapture(deps(app, async () => {
+      await app.vault.modify(file, content.replace("author: null", "author: User byline"));
+      return JSON.stringify({ site: "Example", summary: "Results." });
+    }), { kind: "markdown", path: file.path, basename: file.basename, content });
+    expect(parseYaml((await app.vault.read(file)).split("---")[1]!).author).toBe("User byline");
+  });
+
+  it("rejects a nested secret before repairing an author object", async () => {
+    const app = new App();
+    const content = `---\ntitle: Review\nauthor: { name: Alice, key: ${LEAK} }\n---\nTest report.`;
+    const file = app.vault.seed("Clippings/Review.md", content);
+    await expect(enrichCapture(deps(app, async () => JSON.stringify({ site: "Example", summary: "Results." })), {
+      kind: "markdown", path: file.path, basename: file.basename, content,
+    })).rejects.toThrow("fields.author: contains secret-bearing content");
+    expect(await app.vault.read(file)).toBe(content);
+  });
+
   it("accepts Web Clipper author lists without asking the model and preserves the YAML list", async () => {
     const app = new App();
     const content = [
