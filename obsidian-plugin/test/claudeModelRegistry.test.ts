@@ -35,6 +35,19 @@ const values = (source: ModelCatalogSource, backend: string): string[] =>
 beforeEach(() => requestUrlMock.mockReset());
 
 describe("Claude models from the Models API", () => {
+  it("drops previously advertised models immediately on a credential change even if refresh fails", async () => {
+    const { registry, settings } = rig();
+    requestUrlMock.mockResolvedValueOnce({ status: 200, json: apiResponse, text: "" });
+    await registry.refresh();
+    expect(registry.models().length).toBeGreaterThan(CLAUDE_MODELS.length);
+    settings.apiKey = "other";
+    requestUrlMock.mockRejectedValueOnce(new Error("offline"));
+    const changed = registry.refresh();
+    expect(registry.models()).toEqual(CLAUDE_MODELS);
+    expect(await changed).toBe(true);
+    expect(registry.models()).toEqual(CLAUDE_MODELS);
+  });
+
   it("offers an id that exists only in the fetched list, labelled by display name", async () => {
     requestUrlMock.mockResolvedValue({ status: 200, json: apiResponse, text: "" });
     const { settings, registry, host } = rig();

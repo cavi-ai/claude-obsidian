@@ -119,6 +119,7 @@ describe("resolveSettings with legacy configs", () => {
     const plugin = {
       settings: { ...resolveSettings(LEGACY_FLAT), settingsShowAdvanced: true },
       saveSettings: async () => {},
+      onSettingsChanged: () => () => {},
       secrets: () => unavailableStore(),
       claudeModels: curatedModels,
       router: () => ({

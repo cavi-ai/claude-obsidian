@@ -25,6 +25,7 @@ function stubPlugin(items: PublishedItem[] = []) {
   const plugin = {
     settings: structuredClone(DEFAULT_SETTINGS),
     saveSettings: vi.fn(async () => {}),
+    onSettingsChanged: () => () => {},
     claudeModels: curatedModels,
     router: () => ({
       chatProvider: () => ({ provider: { id: "anthropic", label: "Claude (Anthropic API)" }, model: "claude-test" }),

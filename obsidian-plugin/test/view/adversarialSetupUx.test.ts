@@ -654,6 +654,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
       settings: env.settings,
       saveSettings: env.saveSettings,
       claudeModels: curatedModels,
+      onSettingsChanged: () => () => {},
       router: () => ({
         ...env.router,
         chatProvider: () => ({ provider: { id: "agy-cli", label: "Antigravity" }, model: "" }),
@@ -700,6 +701,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
         router: () => env.router as never,
         connection: () => env.connection,
         claudeModels: curatedModels as never,
+        onSettingsChanged: () => () => {},
         deviceChat: () => ({ busy: () => false, cancel: () => {}, download: async () => {} }) as never,
         onboarding: () => ({ openSetupWizard: () => {} }) as never,
       },
@@ -725,12 +727,13 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
     expect(dd.options.get("gemini-2.5-pro")).toBe("Gemini 2.5 Pro");
 
     // Local models items: Ollama detect & test, Endpoint detect & test
-    const detected = { ollama: ["llama3.1"], endpoint: ["local-mlx"] };
+    const detected = { ollama: { host: env.settings.ollamaHost, models: new Map([["llama3.1", ["completion"]]]) }, endpoint: ["local-mlx"] };
     const update = vi.fn();
     const localCtx: LocalModelsItemsContext = {
       plugin: {
         settings: env.settings,
         saveSettings: env.saveSettings,
+        onSettingsChanged: () => () => {},
         refreshViews: env.refreshViews,
         router: () => env.router as never,
       },

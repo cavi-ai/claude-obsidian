@@ -21,17 +21,39 @@ export function distinctModels<T extends { id: string; label: string }>(models: 
   return [...seen.values()];
 }
 
+/** Ollama alone treats an untagged model as its latest tag. */
+export function ollamaKey(id: string): string {
+  return id.trim().replace(/:latest$/, "");
+}
+
+export function ollamaHostKey(host: string): string {
+  return host.replace(/\/+$/, "");
+}
+
+export function detectedOllamaChoice(models: ReadonlyMap<string, readonly string[]>, configured: string, initial: string): string {
+  const current = configured.trim();
+  if (current && (current !== initial || [...models.keys()].some(id => ollamaKey(id) === ollamaKey(current)))) return current;
+  for (const [id, capabilities] of models) {
+    if (capabilities.includes("completion")) return id;
+  }
+  return current;
+}
+
 /**
  * The models a local backend can offer: what the server reported, plus the
  * configured one. A configured model the server didn't report leads the list so
  * it stays selectable — that covers a server that is down and one whose model
  * list has changed since the id was saved.
  */
-export function mergeDetectedModels(detected: unknown[], configured = ""): string[] {
-  const seen = new Set<string>();
+export function mergeDetectedModels(detected: unknown[], configured = "", key = (id: string) => id): string[] {
+  const seen = new Map<string, string>();
   for (const raw of detected) {
-    if (typeof raw === "string" && raw.trim()) seen.add(raw.trim());
+    if (typeof raw !== "string") continue;
+    const id = raw.trim();
+    if (id && !seen.has(key(id))) seen.set(key(id), id);
   }
   const current = configured.trim();
-  return current && !seen.has(current) ? [current, ...seen] : [...seen];
+  if (current && !seen.has(key(current))) return [current, ...seen.values()];
+  if (current) seen.set(key(current), current);
+  return [...seen.values()];
 }

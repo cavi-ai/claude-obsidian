@@ -2,6 +2,7 @@
 
 import { App, Modal } from "obsidian";
 import { deviceModelCached } from "../device/models";
+import { ollamaKey } from "../providers/localModels";
 import { DEVICE_MODELS } from "../device/models";
 import {
   cliModelSettingKey,
@@ -415,7 +416,7 @@ export class ProviderSetupWizardModal extends Modal {
           fail(statusEl, "No models detected. Start Ollama (`ollama serve`) and pull a model.");
           return;
         }
-        if (!models.includes(st.ollamaModel.trim())) {
+        if (!models.some(id => ollamaKey(id) === ollamaKey(st.ollamaModel))) {
           st.ollamaModel = models[0]!;
           modelInp.value = st.ollamaModel;
         }
