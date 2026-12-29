@@ -57,6 +57,7 @@ export class ModelPickerModal extends Modal {
     if (!this.opened) return;
     const values = new Set<string>();
     const selected = this.source.selected();
+    let movedFocus: HTMLButtonElement | null = null;
     for (const group of groups) {
       let container = this.groups.get(group.backend);
       if (!container) {
@@ -78,6 +79,9 @@ export class ModelPickerModal extends Modal {
           row = { button, label, check, search: "" };
           this.rows.set(choice.value, row);
           button.addEventListener("click", () => { this.close(); this.choose(choice.value); });
+        } else if (row.button.parentElement !== container.options) {
+          if (row.button.ownerDocument.activeElement === row.button) movedFocus = row.button;
+          container.options.appendChild(row.button);
         }
         row.label.setText(choice.label);
         row.search = (group.backend === "claude-routes" ? choice.label : `${group.label} ${choice.label} ${choice.value}`).toLocaleLowerCase();
@@ -94,6 +98,7 @@ export class ModelPickerModal extends Modal {
       if (focused) this.input.focus();
     }
     this.filter();
+    if (movedFocus) (movedFocus.hidden ? this.input : movedFocus).focus();
   }
 
   private filter(): void {

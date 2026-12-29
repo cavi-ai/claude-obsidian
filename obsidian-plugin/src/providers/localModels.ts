@@ -7,8 +7,14 @@ export function distinctModels<T extends { id: string; label: string }>(models: 
   for (const model of models) {
     const id = model.id.trim();
     if (!id || seen.has(id)) continue;
-    const name = model.label.trim() || id;
-    const label = labels.has(name.toLowerCase()) ? `${name} · ${id}` : name;
+    let label = model.label.trim() || id;
+    if (labels.has(label.toLowerCase())) {
+      const withId = `${label} · ${id}`;
+      label = withId;
+      for (let suffix = 2; labels.has(label.toLowerCase()); suffix++) {
+        label = `${withId} (${suffix})`;
+      }
+    }
     labels.add(label.toLowerCase());
     seen.set(id, { ...model, id, label });
   }

@@ -362,7 +362,8 @@ export class HeaderControls {
     const id = value.slice(split + 1);
     if (Platform.isMobile && route.endsWith("-cli")) return;
     if (route === "auto" || route === "claude" || route === "claude-cli") {
-      settings.chatBackend = route;
+      // The mobile API fallback can change models while preserving the synced CLI preference.
+      if (route !== chatBackendForRuntime(settings.chatBackend, Platform.isMobile)) settings.chatBackend = route;
       this.controls.model = id;
       if (id !== settings.customModel.trim()) {
         const known = this.plugin.claudeModels().models().some(model => model.id === id);

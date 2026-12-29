@@ -1,4 +1,4 @@
-import { App, FakeElement, getLastOpenedModal } from "obsidian";
+import { App, FakeElement, getLastOpenedModal, Platform } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
 import { HeaderControls, type HeaderControlsDeps } from "../../src/view/chat/HeaderControls";
 import type { HeaderHost } from "../../src/view/chat/hosts";
@@ -93,6 +93,37 @@ describe("CLI chat model picker", () => {
     expect(settings.chatBackend).toBe(backend);
     expect(chat.controls.model).toBe("claude-opus-4-6");
     expect(settings.model).toBe("claude-opus-4-6");
+  });
+
+  it.each(["claude-cli", "codex-cli", "opencode-cli", "agy-cli"] as const)("preserves synced %s when choosing a Claude model on mobile", async backend => {
+    const { header, settings, chat, plugin } = setup("codex-cli");
+    const originalMobile = Platform.isMobile;
+    Platform.isMobile = true;
+    try {
+      settings.chatBackend = backend;
+      plugin.router().chatProvider = () => ({ provider: { id: "anthropic" }, model: settings.model }) as ReturnType<ReturnType<HeaderHost["router"]>["chatProvider"]>;
+      header.openModelMenu();
+      const content = getLastOpenedModal()!.contentEl as unknown as FakeElement;
+      const model = content.querySelectorAll("button").find(row => row.getAttribute("data-model-value") === "claude:claude-opus-4-6")!;
+      model.dispatchEvent({ type: "click" });
+      await Promise.resolve();
+
+      expect(settings.chatBackend).toBe(backend);
+      expect(settings.model).toBe("claude-opus-4-6");
+      expect(chat.controls.model).toBe(settings.model);
+      expect(plugin.saveSettings).toHaveBeenCalledOnce();
+
+      header.openModelMenu();
+      const updated = getLastOpenedModal()!.contentEl as unknown as FakeElement;
+      const auto = updated.querySelectorAll("button").find(row => row.getAttribute("data-model-value") === "auto:claude-opus-4-6")!;
+      auto.dispatchEvent({ type: "click" });
+      await Promise.resolve();
+
+      expect(settings.chatBackend).toBe("auto");
+      expect(chat.controls.model).toBe(settings.model);
+    } finally {
+      Platform.isMobile = originalMobile;
+    }
   });
 
   it("keeps legacy bare Claude selections on the existing auto route", async () => {

@@ -121,6 +121,39 @@ describe("shared backend and model catalog", () => {
     expect(content.children).toHaveLength(0);
   });
 
+  it("moves reused rows between model and shortcut groups during discovery", async () => {
+    let finish!: (models: string[]) => void;
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.chatBackend = "auto";
+    const host = { settings, router: () => ({ ollama: { listModels: () => new Promise(resolve => { finish = resolve; }) } }) } as unknown as ComposerHost;
+    const model = DEFAULT_SETTINGS.model;
+    const source = new ModelCatalogSource(host, () => model, false);
+    const modal = new ModelPickerModal(new App(), source, vi.fn(), vi.fn());
+    modal.open();
+    try {
+      const content = modal.contentEl as unknown as FakeElement;
+      const row = (route: string) => content.querySelectorAll("button").find(node => node.getAttribute("data-model-value") === `${route}:${model}`)!;
+      const auto = row("auto");
+      const api = row("claude");
+      expect(auto.closest("section")?.getAttribute("data-backend")).toBe("claude");
+      expect(api.closest("section")?.getAttribute("data-backend")).toBe("claude-routes");
+      api.focus();
+
+      settings.chatBackend = "claude";
+      finish(["discovered"]);
+
+      await vi.waitFor(() => expect(content.querySelectorAll("button").some(node => node.getAttribute("data-model-value") === "ollama:discovered")).toBe(true));
+      expect(row("auto")).toBe(auto);
+      expect(row("claude")).toBe(api);
+      expect(auto.closest("section")?.getAttribute("data-backend")).toBe("claude-routes");
+      expect(api.closest("section")?.getAttribute("data-backend")).toBe("claude");
+      expect(api.getAttribute("aria-pressed")).toBe("true");
+      expect(fakeDocument.activeElement).toBe(api);
+    } finally {
+      modal.close();
+    }
+  });
+
   it("lets keyboard search select a backend without losing the route", () => {
     const settings = structuredClone(DEFAULT_SETTINGS);
     const source = new ModelCatalogSource({ settings, router: () => ({ codexCli: { available: () => true, listModels: async () => [] } }) } as unknown as ComposerHost, () => DEFAULT_SETTINGS.model, false);
