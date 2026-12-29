@@ -157,6 +157,19 @@ describe("LivingSources", () => {
     expect(t.complete).toHaveBeenCalledTimes(1);
   });
 
+  it("fetches the canonical video's transcript when the source property is a channel", async () => {
+    const url = "https://youtu.be/abc123XYZ00";
+    const transcript = vi.fn(async () => parseTranscript("**0:00** · Hello.\n**0:30** · Goodbye."));
+    const t = setup([JSON.stringify({ summary: "", chapters: [{ start: "0:00", title: "Start", summary: "" }], key_moments: [] })], transcript);
+    const note = `---\ntype: video\nsource: https://www.youtube.com/@Channel\nurl: ${url}\n---\nMy notes.`;
+    const video = t.app.vault.seed("Sources/Clip.md", note, { frontmatter: { type: "video" } });
+
+    await t.living.open(video);
+
+    expect(transcript).toHaveBeenCalledExactlyOnceWith(url);
+    expect(t.openFile).toHaveBeenCalledOnce();
+  });
+
   it("builds a dataset explorer from its CSV without a model call and offers nothing for other notes", async () => {
     const t = setup([]);
     t.app.vault.seed("Data/prices.csv", "item,price\nApple,3\n");

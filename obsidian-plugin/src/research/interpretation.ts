@@ -19,7 +19,8 @@ export function evidenceBody(body: string): { excerpt: string; interpretation?: 
   const start = lines.slice(0, index).join("\n").length + (index > 0 && index < lines.length ? 1 : 0);
   if (!/^Interpretation:/i.test(lines[index] ?? "")) return { excerpt, start, end: start };
   let next = index + 1;
-  while (lines[next]?.trim() && !/^\s*[#>]/.test(lines[next]!)) next++;
+  while (next < lines.length && !/^\s*[#>]/.test(lines[next]!)) next++;
+  while (next > index + 1 && !lines[next - 1]?.trim()) next--;
   const block = lines.slice(index, next).join("\n").replace(/\r$/, "");
   return { excerpt, start, end: start + block.length, interpretation: block.slice("Interpretation:".length).trim() };
 }

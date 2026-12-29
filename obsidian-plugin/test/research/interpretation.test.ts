@@ -52,6 +52,14 @@ describe("upsertInterpretation", () => {
     expect(out).not.toContain("line two");
   });
 
+  it.each(["\n", "\r\n"])("reopens and replaces every interpretation paragraph with %j line endings", (eol) => {
+    const body = ["> Excerpt", "", "^excerpt", "", "> [!note] Personal", ""].join(eol);
+    const interpretation = "First paragraph\n\nSecond paragraph";
+    const saved = upsertInterpretation(body, interpretation);
+    expect(evidenceBody(saved).interpretation?.replace(/\r\n/g, "\n")).toBe(interpretation);
+    expect(upsertInterpretation(saved, "Updated")).toBe(body.replace("> [!note]", `Interpretation: Updated${eol}${eol}> [!note]`));
+  });
+
   it("writes dollar sequences literally when replacing", () => {
     const out = upsertInterpretation(`${evidenceNote}\nInterpretation: Old reading.\n`, "Costs $$5 and $& more.");
     expect(out).toContain("Interpretation: Costs $$5 and $& more.");

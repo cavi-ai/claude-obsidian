@@ -33,7 +33,8 @@ export interface LivingSourcesDeps {
 function videoSource(raw: string, cached: Record<string, unknown>) {
   const prepared = prepareSourceMarkdown(raw);
   const properties = "source" in prepared.properties || "url" in prepared.properties ? prepared.properties : cached;
-  return { prepared, body: noteBody(raw), url: sourceUrlFromProperties(properties) ?? null };
+  const url = sourceUrlFromProperties({ url: properties.url }) ?? sourceUrlFromProperties({ source: properties.source });
+  return { prepared, body: noteBody(raw), url: url ?? null };
 }
 
 /** What a chapter map is built from: the video URL and any transcript the note holds. */
