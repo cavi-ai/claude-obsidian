@@ -91,6 +91,68 @@ export function chapterMapPrompt(input: VideoInput): string {
   ].filter(Boolean).join("\n");
 }
 
+type CompleteMap = (system: string, prompt: string, parse: (raw: string) => ChapterMap) => Promise<ChapterMap>;
+
+function transcriptSections(transcript: Transcript): Transcript[] {
+  const sections: Transcript[] = [];
+  let section: Transcript = { segments: [], chapters: [] };
+  let size = 0;
+  for (const segment of transcript.segments) {
+    const overhead = formatTime(segment.start).length + 2;
+    const limit = MAX_TRANSCRIPT - overhead;
+    for (let offset = 0; offset < segment.text.length; offset += limit) {
+      const text = segment.text.slice(offset, offset + limit);
+      if (size + overhead + text.length > MAX_TRANSCRIPT) {
+        sections.push(section);
+        section = { segments: [], chapters: [] };
+        size = 0;
+      }
+      section.segments.push({ start: segment.start, text });
+      size += overhead + text.length;
+    }
+  }
+  sections.push(section);
+  if (sections.length === 1) return [transcript];
+  for (const part of sections) {
+    const first = part.segments[0]?.start ?? 0;
+    const last = part.segments.at(-1)?.start ?? first;
+    part.chapters = transcript.chapters.filter((chapter) => chapter.start >= first && chapter.start <= last);
+  }
+  return sections;
+}
+
+function sectionDigest(map: ChapterMap): string {
+  return JSON.stringify({
+    summary: map.summary.slice(0, 500),
+    chapters: map.chapters.map(({ start, title, summary }) => ({
+      start: formatTime(start), title: title.slice(0, 64), summary: summary.slice(0, 120),
+    })),
+    key_moments: map.moments.map(({ time, moment }) => ({ time: formatTime(time), moment: moment.slice(0, 140) })),
+  });
+}
+
+export async function analyzeVideo(input: VideoInput, complete: CompleteMap): Promise<ChapterMap> {
+  let maps: ChapterMap[] = [];
+  for (const transcript of transcriptSections(input.transcript)) {
+    maps.push(await complete(CHAPTER_MAP_SYSTEM, chapterMapPrompt({ ...input, transcript }), (raw) => parseChapterMap(raw, transcript)));
+  }
+  while (maps.length > 1) {
+    const combined: ChapterMap[] = [];
+    for (let i = 0; i < maps.length; i += 3) {
+      const group = maps.slice(i, i + 3);
+      if (group.length === 1) {
+        combined.push(group[0]!);
+        continue;
+      }
+      const system = "Combine the section maps into one chapter map. Summarize every section, including the ending. Keep meaningful chapter boundaries and key moments across the video. Use only the supplied section maps and their timestamps. Return one JSON object with summary, chapters, and key_moments.";
+      const prompt = group.map(sectionDigest).join("\n");
+      combined.push(await complete(system, prompt, (raw) => parseChapterMap(raw, input.transcript)));
+    }
+    maps = combined;
+  }
+  return maps[0]!;
+}
+
 /** The transcript line start nearest `seconds`, or null past the end of the video. */
 function snap(seconds: number, transcript: Transcript): number | null {
   const starts = transcript.segments.map((s) => s.start);

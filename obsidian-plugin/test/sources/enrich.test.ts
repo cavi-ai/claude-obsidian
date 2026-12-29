@@ -11,6 +11,127 @@ function deps(app: App, complete: EnrichDeps["complete"]): EnrichDeps {
   return { app, complete, baseTags: ["source"], enrichedBy: "claude", now: () => "2026-06-16T00:00:00Z" };
 }
 
+const YOUTUBE_CLIP = [
+  "---",
+  "type: video",
+  "title: Tide Talk",
+  "channel: Ocean Lab",
+  "published: 2026-06-15",
+  "source: https://www.youtube.com/watch?v=abc123XYZ00",
+  "tags: [ocean]",
+  "custom: Keep this",
+  "---",
+  "A talk from Ocean Lab.",
+  "",
+].join("\n");
+
+describe("enrichCapture — YouTube clips", () => {
+  it("writes caption-grounded fields while preserving clip metadata and body", async () => {
+    const app = new App();
+    const file = app.vault.seed("Clippings/Tide Talk.md", YOUTUBE_CLIP);
+    const complete: EnrichDeps["complete"] = async (_system, prompt) => {
+      if (!prompt.includes("2:10 Wind makes waves.")) return "{}";
+      return JSON.stringify({
+        summary: "The moon drives tides. Wind drives waves.",
+        chapters: [{ start: "0:00", title: "Tides", summary: "The moon drives tides." }],
+        key_moments: [{ time: "2:09", moment: "Wind drives waves." }],
+      });
+    };
+    const result = await enrichCapture({
+      ...deps(app, complete),
+      fetchTranscript: async () => ({
+        segments: [{ start: 0, text: "The moon drives tides." }, { start: 130, text: "Wind makes waves." }],
+        chapters: [],
+      }),
+    }, { kind: "markdown", path: file.path, basename: "Tide Talk", content: YOUTUBE_CLIP });
+
+    const saved = await app.vault.cachedRead(result.file);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(saved)?.[1] ?? "")).toMatchObject({
+      title: "Tide Talk",
+      channel: "Ocean Lab",
+      custom: "Keep this",
+      tags: ["ocean", "source"],
+      source_enriched: true,
+      summary: "The moon drives tides. Wind drives waves.",
+      transcript_summary: "The moon drives tides. Wind drives waves.",
+      chapters: 1,
+      key_moments: ["2:10 — Wind drives waves."],
+    });
+    expect(markdownBody(saved)).toBe(markdownBody(YOUTUBE_CLIP));
+  });
+
+  it("summarizes later sections of a long transcript already in the clip", async () => {
+    const app = new App();
+    const samples = Array.from({ length: 11 }, (_, i) => `**${i}:00** · ${"Tides. ".repeat(800)}`);
+    const body = [...samples, "**11:00** · The speaker concludes that wind makes waves."].join("\n");
+    const content = `${YOUTUBE_CLIP}\n${body}\n`;
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const result = await enrichCapture(deps(app, async (system, prompt) => {
+      if (system.startsWith("Combine")) {
+        const hasEnding = prompt.includes("Wind makes waves.");
+        return JSON.stringify({
+          summary: hasEnding ? "Tides and how wind makes waves." : "Tides.",
+          chapters: [{ start: "0:00", title: "Tides" }, ...(hasEnding ? [{ start: "11:00", title: "Waves" }] : [])],
+          key_moments: hasEnding ? [{ time: "11:00", moment: "Wind makes waves." }] : [],
+        });
+      }
+      if (!prompt.includes("<transcript>")) return "{}";
+      const start = /<transcript>\n(\d+:\d+)/.exec(prompt)?.[1] ?? "0:00";
+      const hasEnding = prompt.includes("The speaker concludes that wind makes waves.");
+      return JSON.stringify({
+        summary: hasEnding ? "Wind makes waves." : "Tides.",
+        chapters: [{ start, title: "Tides" }],
+        key_moments: hasEnding ? [{ time: "11:00", moment: "Wind makes waves." }] : [],
+      });
+    }), { kind: "markdown", path: file.path, basename: "Tide Talk", content });
+    const saved = await app.vault.cachedRead(result.file);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(saved)?.[1] ?? "")).toMatchObject({
+      transcript_summary: "Tides and how wind makes waves.",
+      chapters: 2,
+      key_moments: ["11:00 — Wind makes waves."],
+    });
+    expect(markdownBody(saved)).toBe(markdownBody(content));
+  });
+
+  it.each([false, true])("saves basic enrichment when captions are unavailable (fetch throws: %s)", async (fetchThrows) => {
+    const app = new App();
+    const file = app.vault.seed("Clippings/Tide Talk.md", YOUTUBE_CLIP);
+    const result = await enrichCapture({
+      ...deps(app, async () => JSON.stringify({ summary: "A talk from Ocean Lab." })),
+      fetchTranscript: async () => {
+        if (fetchThrows) throw new Error("Caption request blocked");
+        return null;
+      },
+    }, { kind: "markdown", path: file.path, basename: "Tide Talk", content: YOUTUBE_CLIP });
+
+    const saved = await app.vault.cachedRead(result.file);
+    const props = parseYaml(/^---\n([\s\S]*?)\n---/.exec(saved)?.[1] ?? "");
+    expect(props).toMatchObject({ source_enriched: true, summary: "A talk from Ocean Lab." });
+    expect(props).not.toHaveProperty("transcript_summary");
+    expect(props).not.toHaveProperty("key_moments");
+    expect(result.captionsUnavailable).toBe(true);
+    expect(markdownBody(saved)).toBe(markdownBody(YOUTUBE_CLIP));
+  });
+
+  it("uses clip properties when captions and page text are both unavailable", async () => {
+    const app = new App();
+    const content = YOUTUBE_CLIP.replace("A talk from Ocean Lab.\n", "");
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const result = await enrichCapture({
+      ...deps(app, async () => JSON.stringify({ summary: "A tide talk from Ocean Lab." })),
+      fetchTranscript: async () => null,
+      captureWeb: async () => undefined,
+    }, { kind: "markdown", path: file.path, basename: "Tide Talk", content });
+
+    const saved = await app.vault.cachedRead(result.file);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(saved)?.[1] ?? "")).toMatchObject({
+      source_enriched: true,
+      summary: "A tide talk from Ocean Lab.",
+    });
+    expect(markdownBody(saved)).toBe(markdownBody(content));
+  });
+});
+
 describe("enrichCapture — markdown clip", () => {
   it.each(["title: [broken", "- list item"])("rejects invalid properties before requesting extraction: %s", async (yaml) => {
     const app = new App();

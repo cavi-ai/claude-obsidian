@@ -4,6 +4,7 @@ import { htmlToMarkdown, Platform, requestUrl, TFile, normalizePath } from "obsi
 import { CompanionNotice as Notice } from "../notice";
 import { cliSessionIds } from "../conversations/store";
 import type ClaudeCompanionPlugin from "../main";
+import { fetchVideoTranscript } from "../living/youtube";
 import { MemoryController } from "../memory/controller";
 import { captureWebSource } from "../research/webCapture";
 import { SemanticController } from "../semantic/controller";
@@ -81,7 +82,10 @@ export function buildEnrichment(host: EnrichmentHost): SourceEnrichmentControlle
     isMobile: Platform.isMobile,
     mobileSourceNoteMaxBytes: MOBILE_SOURCE_NOTE_MAX_BYTES,
     enrichApp: host.app,
-    ...(typeof DOMParser === "undefined" ? {} : { captureWeb: (url: string) => captureWebSource(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)) }),
+    ...(typeof DOMParser === "undefined" ? {} : {
+      captureWeb: (url: string) => captureWebSource(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
+      fetchTranscript: (url: string) => fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
+    }),
     vault: {
       cachedRead: (path) => {
         const f = host.app.vault.getAbstractFileByPath(path);

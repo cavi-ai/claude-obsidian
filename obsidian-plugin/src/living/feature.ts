@@ -9,7 +9,7 @@ import { completeJsonWithRepair } from "../providers/jsonRepair";
 import type { ProviderSelection } from "../providers/router";
 import { ensureVaultFolder, uniqueNotePath } from "../vault/vaultFiles";
 import { ARGUMENT_MAP_SCHEMA, ARGUMENT_MAP_SYSTEM, argumentMapPrompt, parseArgumentMap, renderArgumentMap, type ArticleInput } from "./argumentMap";
-import { CHAPTER_MAP_SCHEMA, CHAPTER_MAP_SYSTEM, chapterMapPrompt, parseChapterMap, renderChapterMap, videoFields, watchLinks, type VideoInput } from "./chapterMap";
+import { analyzeVideo, CHAPTER_MAP_SCHEMA, renderChapterMap, videoFields, watchLinks, type VideoInput } from "./chapterMap";
 import { parseCsv, renderDatasetExplorer } from "./datasetExplorer";
 import { fingerprint } from "./fingerprint";
 import { parseTranscript, youtubeId, type Transcript } from "./transcript";
@@ -217,7 +217,8 @@ export class LivingSources {
         ...(typeof fm.summary === "string" ? { summary: fm.summary } : {}),
         ...(url ? { url } : {}),
       };
-      const map = await this.complete(CHAPTER_MAP_SYSTEM, chapterMapPrompt(input), CHAPTER_MAP_SCHEMA, (raw) => parseChapterMap(raw, transcript), 3000);
+      const selection = await this.deps.selection();
+      const map = await analyzeVideo(input, (system, prompt, parse) => this.complete(system, prompt, CHAPTER_MAP_SCHEMA, parse, 3000, selection));
       await this.app.fileManager.processFrontMatter(source, (front: Record<string, unknown>) => {
         Object.assign(front, videoFields(map));
       });
@@ -239,8 +240,8 @@ export class LivingSources {
   }
 
   /** One schema-bound model call with a single repair turn. */
-  private async complete<T>(system: string, user: string, schema: Record<string, unknown>, parse: (raw: string) => T, maxTokens: number): Promise<T> {
-    const selection = await this.deps.selection();
+  private async complete<T>(system: string, user: string, schema: Record<string, unknown>, parse: (raw: string) => T, maxTokens: number, resolved?: ProviderSelection): Promise<T> {
+    const selection = resolved ?? await this.deps.selection();
     const { response } = await completeJsonWithRepair(selection.provider, {
       system,
       messages: [{ role: "user", content: user }],

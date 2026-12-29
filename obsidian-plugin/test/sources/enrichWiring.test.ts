@@ -139,6 +139,54 @@ afterEach(() => {
 });
 
 describe("source enrichment wiring", () => {
+  it.each([true, false])("respects auto-enrichment (%s) for a queued YouTube clip", async (enabled) => {
+    vi.useFakeTimers();
+    const app = new App();
+    const content = [
+      "---",
+      "type: video",
+      "source: https://youtu.be/abc123XYZ00",
+      "title: Tide Talk",
+      "channel: Ocean Lab",
+      "---",
+      "A talk from Ocean Lab.",
+    ].join("\n");
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const settings = { ...DEFAULT_SETTINGS, sourceEnrichOnCreate: enabled, sourceCaptureConsent: "allow" as const };
+    const complete = vi.fn(async (_selection: unknown, request: Record<string, unknown>) => ({
+      text: typeof request.user === "string" && request.user.includes("0:30 Wind drives waves.")
+        ? JSON.stringify({
+            summary: "How wind drives waves.",
+            chapters: [{ start: "0:00", title: "Wind" }],
+            key_moments: [{ time: "0:30", moment: "Wind drives waves." }],
+          })
+        : "{}",
+    }));
+    const controller = controllerHarness(complete, {
+      settings: () => settings,
+      enrichApp: app,
+      vault: { cachedRead: () => app.vault.cachedRead(file) },
+      router: () => ({ utilitySelection: async () => selection(), completeResolved: complete }),
+      fetchTranscript: async () => ({
+        segments: [{ start: 0, text: "Welcome to the talk." }, { start: 30, text: "Wind drives waves." }],
+        chapters: [],
+      }),
+    });
+    try {
+      controller.queueEnrich(file);
+      await vi.advanceTimersByTimeAsync(1600);
+      const saved = await app.vault.cachedRead(file);
+      if (enabled) {
+        expect(saved).toContain("transcript_summary: How wind drives waves.");
+        expect(saved).toContain("0:30 — Wind drives waves.");
+      } else {
+        expect(saved).toBe(content);
+      }
+    } finally {
+      controller.destroy();
+    }
+  });
+
   it("routes extraction through JSON mode with thinking disabled and a larger budget", async () => {
     // Regression: enrichment sent free-form 1024-token completions, so a
     // thinking utility model exhausted the budget on hidden reasoning and

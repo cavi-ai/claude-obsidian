@@ -30,9 +30,9 @@ const VIDEO: SourceTypeSchema = {
     { key: "duration", type: "duration", required: false, source: "model", description: "length as mm:ss or hh:mm:ss" },
     { key: "published", type: "date", required: false, source: "model", description: "publish date as YYYY-MM-DD" },
     { key: "summary", type: "string", required: true, source: "model", description: "concise summary, maximum 200 characters" },
-    { key: "chapters", type: "number", required: false, source: "derived", description: "chapter count (filled by Living Sources)" },
-    { key: "key_moments", type: "string[]", required: false, source: "derived", description: "key timestamped moments (filled by Living Sources)" },
-    { key: "transcript_summary", type: "string", required: false, source: "derived", description: "transcript summary (filled by Living Sources)" },
+    { key: "chapters", type: "number", required: false, source: "derived", description: "chapter count from the transcript" },
+    { key: "key_moments", type: "string[]", required: false, source: "derived", description: "key timestamped moments from the transcript" },
+    { key: "transcript_summary", type: "string", required: false, source: "derived", description: "summary of the video transcript" },
   ],
 };
 

@@ -1,6 +1,4 @@
-// YouTube transcripts through Defuddle's YouTube extractor: fetch the watch page
-// and let the extractor read the caption track from youtube.com. Runs only when
-// the user opens a video's living view; IO injected.
+// Fetch a YouTube video's caption track for source enrichment and living views.
 
 import Defuddle from "defuddle";
 import { safeWebUrl } from "../discovery/safeUrl";
