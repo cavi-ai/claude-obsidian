@@ -62,6 +62,30 @@ const completion = { status: 200, json: { capabilities: ["completion"] } };
 const embedding = { status: 200, json: { capabilities: ["embedding"] } };
 
 describe("settings model discovery", () => {
+  it.each(["openaiCompatHost", "openaiCompatKey"] as const)("ignores endpoint results after changing %s", async key => {
+    const host = settingsHost();
+    host.settings.openaiCompatHost = "https://first.test";
+    const reply = deferred<string[]>();
+    const started = deferred<void>();
+    const plugin = { ...host, router: () => ({ openaiCompat: { listModels: () => {
+      started.resolve();
+      return reply.promise;
+    } } }) as never, refreshViews: vi.fn() };
+    const detected = { ollama: null, endpoint: null };
+    const rows = localModelsItems({ plugin, detected, update: vi.fn(), renderStatus: vi.fn() });
+    const row = render(rows.find(item => item.name === "Endpoint model"));
+    const detect = row.components.find(component => component instanceof ButtonComponent) as ButtonComponent;
+    detect.simulateClick();
+    await started.promise;
+    host.settings[key] = key === "openaiCompatHost" ? "https://second.test" : "changed";
+    await host.saveSettings();
+    reply.resolve(["first-model"]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(host.settings.openaiCompatModel).toBe("");
+    expect(detected.endpoint).toBeNull();
+    expect(detect.buttonEl.textContent).toBe("Detect");
+  });
+
   it("ignores a delayed Ollama detection after the host changes", async () => {
     const { plugin, row, detect } = renderOllama();
     const started = deferred<void>();

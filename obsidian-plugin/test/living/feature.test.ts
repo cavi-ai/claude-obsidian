@@ -126,6 +126,21 @@ describe("LivingSources", () => {
     expect(transcript).not.toHaveBeenCalled();
   });
 
+  it("discards a chapter map when the source changes during analysis", async () => {
+    const t = setup([]);
+    const original = "---\ntype: video\nurl: https://youtu.be/abc123XYZ00\n---\n## Transcript\n\n**0:00** · Welcome.\n**2:10** · Waves.";
+    const file = t.app.vault.seed("Sources/Clip.md", original, { frontmatter: { type: "video", url: "https://youtu.be/abc123XYZ00" } });
+    const changed = original.replace("abc123XYZ00", "abc123XYZ01").replace("Waves.", "Tides.");
+    t.complete.mockImplementationOnce(async () => {
+      await t.app.vault.modify(file, changed);
+      return JSON.stringify({ summary: "Waves", chapters: [{ start: "0:00", title: "Start", summary: "" }], key_moments: [] });
+    });
+    await t.living.open(file);
+    expect(t.complete).toHaveBeenCalledOnce();
+    expect(await t.app.vault.read(file)).toBe(changed);
+    expect(t.app.vault.getAbstractFileByPath("Claude/Artifacts/Living views/Clip — chapter map.md")).toBeNull();
+  });
+
   it("fetches a YouTube transcript only when the note holds none, and builds nothing without one", async () => {
     const chapters = JSON.stringify({ summary: "", chapters: [{ start: "0:00", title: "Start", summary: "" }], key_moments: [] });
     const fetched = parseTranscript("**0:00** · Hello.\n**0:30** · Goodbye.");

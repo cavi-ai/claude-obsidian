@@ -1,3 +1,4 @@
+import { evidenceBody } from "./interpretation";
 import {
   RESEARCH_TYPE_NAMES,
   REVIEW_STATES,
@@ -133,20 +134,6 @@ function locatorValue(input: ResearchNoteInput, issues: ParseIssue[]): string | 
   return undefined;
 }
 
-function excerptFromBody(body: string): string {
-  return body
-    .split("\n")
-    .filter((line) => /^> ?/.test(line))
-    .map((line) => line.replace(/^> ?/, ""))
-    .join("\n")
-    .trim();
-}
-
-function interpretationFromBody(body: string): string | undefined {
-  const match = body.match(/(?:^|\n)Interpretation:\s*([^\n]+(?:\n(?!\s*#)[^\n]+)*)/i);
-  return match?.[1]?.trim() || undefined;
-}
-
 function capturedContentFromBody(input: ResearchNoteInput, issues: ParseIssue[]): string | undefined {
   if (input.body.includes("<!-- cavi:capture version=")) {
     const match = /<!-- cavi:capture version=([^\s]+) chars=([^\s]+) -->\n/.exec(input.body);
@@ -223,14 +210,13 @@ function parseTypedRecord(type: ResearchTypeName, input: ResearchNoteInput, issu
   if (type === "evidence") {
     const source = wikilink(input, issues, "source", true);
     const sourceFingerprint = scalar(input, issues, "source_fingerprint");
-    const excerpt = excerptFromBody(input.body);
+    const { excerpt, interpretation } = evidenceBody(input.body);
     if (!excerpt) issue(input, issues, "missing-field", "Missing required evidence excerpt");
     const reviewState = recoveredOneOf(input, issues, "review_state", REVIEW_STATES, "proposed");
     const locatorKind = oneOf(input, issues, "locator_kind", ["page", "section", "paragraph", "timestamp", "quote"] as const, false);
     const parsedLocatorValue = locatorValue(input, issues);
     if (!locatorKind || !parsedLocatorValue) issue(input, issues, "missing-locator", "Evidence should identify both locator_kind and locator_value");
     if (!source || !excerpt) return { issues };
-    const interpretation = interpretationFromBody(input.body);
     const model = scalar(input, issues, "model");
     return { record: { path: input.path, title, type, project, source, ...(sourceFingerprint ? { sourceFingerprint } : {}), ...(locatorKind ? { locatorKind } : {}), ...(parsedLocatorValue ? { locatorValue: parsedLocatorValue } : {}), excerpt, ...(interpretation ? { interpretation } : {}), reviewState, ...(model ? { model } : {}) }, issues };
   }

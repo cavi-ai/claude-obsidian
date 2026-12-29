@@ -30,9 +30,14 @@ export function ollamaHostKey(host: string): string {
   return host.replace(/\/+$/, "");
 }
 
+export function supportsOllamaChat(capabilities: readonly string[]): boolean {
+  return capabilities.includes("completion") || !capabilities.includes("embedding");
+}
+
 export function detectedOllamaChoice(models: ReadonlyMap<string, readonly string[]>, configured: string, initial: string): string {
   const current = configured.trim();
-  if (current && (current !== initial || [...models.keys()].some(id => ollamaKey(id) === ollamaKey(current)))) return current;
+  const installed = [...models].find(([id]) => ollamaKey(id) === ollamaKey(current));
+  if (current && (installed ? supportsOllamaChat(installed[1]) : current !== initial)) return current;
   for (const [id, capabilities] of models) {
     if (capabilities.includes("completion")) return id;
   }

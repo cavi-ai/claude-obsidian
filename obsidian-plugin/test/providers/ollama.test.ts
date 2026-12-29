@@ -35,6 +35,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("only offers chat models during setup and rejects an embedding-only connection", async () => {
+  const provider = new OllamaProvider("http://localhost:11434", "qwen");
+  const tags = { status: 200, json: { models: [{ name: "embed" }, { name: "qwen" }] } };
+  requestUrlMock.mockResolvedValueOnce(tags)
+    .mockResolvedValueOnce({ status: 200, json: { capabilities: ["embedding"] } })
+    .mockResolvedValueOnce({ status: 200, json: { capabilities: ["completion"] } })
+    .mockResolvedValueOnce(tags);
+  await expect(provider.listChatModels()).resolves.toEqual(["qwen"]);
+  await expect(provider.test("embed")).resolves.toMatchObject({ ok: false });
+});
+
 it("reports each valid Ollama model once for setup and dropdowns", async () => {
   requestUrlMock.mockResolvedValueOnce({ status: 200, json: { models: [{ name: "model:small" }, { name: " model:small " }, null, {}, { name: "model:large" }] } });
   await expect(new OllamaProvider("http://x", "m").listModels()).resolves.toEqual(["model:small", "model:large"]);
