@@ -70,6 +70,9 @@ describe("addUsage / sessionCost", () => {
     // sonnet: $3 in + $15 out = $18
     expect(sessionCost(s, "claude-sonnet-4-6")).toBeCloseTo(18, 5);
   });
+  it("has no cost for a model with no price on record", () => {
+    expect(sessionCost({ ...EMPTY_SESSION, inputTokens: 1_000_000, requests: 1 }, "vendor-model-1")).toBeNull();
+  });
 });
 
 describe("formatTokens / formatCost", () => {

@@ -51,9 +51,6 @@ export const CLAUDE_MODELS: ClaudeModel[] = [
   },
 ];
 
-/** A cheap, always-valid model id for connection tests. */
-export const PING_MODEL = "claude-haiku-4-5-20251001";
-
 export function resolveModelId(model: string, customModel: string): string {
   const custom = customModel.trim();
   if (custom.length > 0) return custom;

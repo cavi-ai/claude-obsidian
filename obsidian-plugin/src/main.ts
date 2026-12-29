@@ -14,7 +14,7 @@ import { SystemView, SYSTEM_VIEW_TYPE } from "./view/SystemView";
 import { buildChat, type ChatCluster } from "./composition/chat";
 import { buildCommandActions } from "./composition/commands";
 import { buildClaudeModels } from "./composition/models";
-import type { ClaudeModelRegistry } from "./claude/modelRegistry";
+import type { ModelCatalog } from "./models/catalog";
 import {
   buildCliChat,
   buildClipperSetup,
@@ -276,9 +276,9 @@ export default class ClaudeCompanionPlugin extends Plugin {
   clipperSetup(): ClipperFeature {
     return (this._clipperSetup ??= buildClipperSetup(this));
   }
-  private _claudeModels?: ClaudeModelRegistry;
-  /** Claude model list for pickers: curated, extended from the Models API when a direct credential is set. */
-  claudeModels(): ClaudeModelRegistry {
+  private _claudeModels?: ModelCatalog;
+  /** The model catalog: picker choices, and the limits and request fields the provider reported for each model. */
+  claudeModels(): ModelCatalog {
     return (this._claudeModels ??= buildClaudeModels(this));
   }
   private _connection?: ConnectionController;
@@ -794,6 +794,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
         opencodeProvider: this._opencodeProvider,
         agyProvider: this._agyProvider,
         deviceProvider: new DeviceProvider(this.settings.chatBackend === "device" ? this.deviceChat() : null),
+        modelCapabilities: (modelId) => this.claudeModels().capabilities(modelId),
       });
     }
     return this._router;

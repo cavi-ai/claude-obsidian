@@ -39,14 +39,18 @@ const CACHE_READ_MULT = 0.1;
 
 export const DEFAULT_LIMITS: ModelLimits = { contextWindow: 200_000, maxOutput: 8_000, inputCostPerM: 3, outputCostPerM: 15 };
 
-export function limitsFor(modelId: string): ModelLimits {
+function knownLimits(modelId: string): ModelLimits | null {
   if (LIMITS[modelId]) return LIMITS[modelId];
   // Match by family prefix so dated snapshots resolve (e.g. ...-20250930).
   for (const [id, lim] of Object.entries(LIMITS)) {
     const family = id.replace(/-\d{8}$/, "");
     if (modelId.startsWith(family)) return lim;
   }
-  return DEFAULT_LIMITS;
+  return null;
+}
+
+export function limitsFor(modelId: string): ModelLimits {
+  return knownLimits(modelId) ?? DEFAULT_LIMITS;
 }
 
 /**
@@ -113,9 +117,12 @@ export function addUsage(session: SessionUsage, u: TokenUsage): SessionUsage {
  * Approximate session cost in USD for the given model. The API reports
  * `input_tokens` exclusive of cache reads/writes, so each bucket is priced
  * at its own rate: full input, cache writes at 1.25×, cache reads at 0.1×.
+ * Null when the model has no price on record.
  */
-export function sessionCost(session: SessionUsage, modelId: string): number {
-  const { inputCostPerM, outputCostPerM } = limitsFor(modelId);
+export function sessionCost(session: SessionUsage, modelId: string): number | null {
+  const known = knownLimits(modelId);
+  if (!known) return null;
+  const { inputCostPerM, outputCostPerM } = known;
   const input = (session.inputTokens / 1_000_000) * inputCostPerM;
   const cacheWrite = ((session.cacheWriteTokens ?? 0) / 1_000_000) * inputCostPerM * CACHE_WRITE_MULT;
   const cacheRead = (session.cacheReadTokens / 1_000_000) * inputCostPerM * CACHE_READ_MULT;

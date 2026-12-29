@@ -168,7 +168,8 @@ export class HeaderControls {
     const project = this.chat.project;
     const estIn = estimateTokens(this.plugin.composeSystemPrompt({ ...(project ? { project } : {}), compact: device })) + estimateTokens(convo) + estimateTokens(draft) + estimateTokensForChars(ctxAllowance);
 
-    const g = contextGauge(estIn, model, reserved, device ? DEVICE_MAX_INPUT_TOKENS + DEVICE_MAX_OUTPUT_TOKENS : undefined);
+    const reportedWindow = local ? undefined : this.plugin.claudeModels().contextWindow(model);
+    const g = contextGauge(estIn, model, reserved, device ? DEVICE_MAX_INPUT_TOKENS + DEVICE_MAX_OUTPUT_TOKENS : reportedWindow);
     this.gaugeFillEl.setCssStyles({ width: `${Math.round(g.fraction * 100)}%` });
     this.gaugeFillEl.toggleClass("is-warn", g.fraction >= 0.75 && g.fraction < 0.92);
     this.gaugeFillEl.toggleClass("is-danger", g.fraction >= 0.92);
@@ -188,7 +189,8 @@ export class HeaderControls {
       const oauth = !caps.metered;
       if (this.session.requests > 0) {
         const totals = `session ${formatTokens(this.session.inputTokens)}↑ ${formatTokens(this.session.outputTokens)}↓`;
-        parts.push(oauth ? `${totals} · subscription` : `${totals} ≈ ${formatCost(sessionCost(this.session, model))}`);
+        const cost = oauth ? null : sessionCost(this.session, model);
+        parts.push(oauth ? `${totals} · subscription` : cost === null ? totals : `${totals} ≈ ${formatCost(cost)}`);
       }
     }
     this.usageEl.setText(parts.join("  ·  "));

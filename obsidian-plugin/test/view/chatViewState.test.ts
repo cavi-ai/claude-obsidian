@@ -9,6 +9,7 @@ import type ClaudeCompanionPlugin from "../../src/main";
 import { DEFAULT_SETTINGS } from "../../src/types";
 import { ChatView } from "../../src/view/ChatView";
 import { conversationFakes } from "../fakes/conversations";
+import { curatedModels } from "../fakes/curatedModels";
 
 const fakeElement = (): HTMLElement => new FakeElement() as unknown as HTMLElement;
 
@@ -45,6 +46,7 @@ function statePlugin(overrides: Partial<Record<string, unknown>> = {}, fakes = c
   const provider = { id: "anthropic", hasCredentials: () => true };
   return {
     settings: fakes.settings,
+    claudeModels: curatedModels,
     router: () => ({
       chatProvider: () => ({ provider, model: DEFAULT_SETTINGS.model }),
       chatBackend: "claude",
@@ -99,6 +101,15 @@ function buildView(plugin: ClaudeCompanionPlugin): Seam {
   seam.renderEmptyState = () => undefined;
   return seam;
 }
+
+describe("ChatView context gauge", () => {
+  it("sizes the gauge to the window the provider reported for the selected model", () => {
+    const seam = buildView(statePlugin());
+    seam.controls = defaultChatControls("claude-haiku-5-5");
+    (seam as unknown as { updateUsageBar(): void }).updateUsageBar();
+    expect((seam.usageEl as unknown as FakeElement).textContent).toMatch(/\/ 1(\.0)?M ctx/);
+  });
+});
 
 describe("ChatView per-leaf conversation state", () => {
   function mediaView() {

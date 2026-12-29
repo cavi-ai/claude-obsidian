@@ -16,7 +16,7 @@ import { streamAttempt } from "../../providers/chatTurn";
 
 export type TurnRunnersHost = Pick<
   ChatViewHost,
-  | "agentTools" | "callExternalMcp" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
+  | "agentTools" | "callExternalMcp" | "claudeModels" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
   | "externalMcpTools" | "interruptCliTurn" | "router" | "settings"
 >;
 
@@ -64,7 +64,8 @@ export class TurnRunners {
     const model = onClaude
       ? (overrides.model ?? controls.model)
       : local!.model;
-    const shape = shapeRequest({ ...controls, model: onClaude ? model : controls.model }, overrides.maxTokens ?? this.plugin.settings.maxTokens);
+    const shapedFor = onClaude ? model : controls.model;
+    const shape = shapeRequest({ ...controls, model: shapedFor }, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(shapedFor));
 
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ project: this.chat.project, compact: provider.id === "device" }),
@@ -94,7 +95,7 @@ export class TurnRunners {
   ): Promise<AgentTurnResult> {
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
     const overrides = this.deps.turnOverrides();
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens);
+    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(this.chat.controls.model));
     const run = this.chat.mode.run;
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };

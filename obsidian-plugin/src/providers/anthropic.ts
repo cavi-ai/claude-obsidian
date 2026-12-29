@@ -2,8 +2,7 @@ import { requestUrl } from "obsidian";
 import type { StreamHandlers } from "../types";
 import { parseSseChunk, extractApiError, type SseBlockState, type SseParseResult } from "../claude/sse";
 import { withCacheControl } from "../claude/cache";
-import { PING_MODEL } from "../claude/models";
-import { capabilitiesFor } from "../claude/capabilities";
+import { effortWithThinkingOff, UNREPORTED, type ModelCapabilities } from "../models/catalog";
 import { type CompletionRequest, type Provider, type ProviderStatus, ProviderError, isAbort } from "./types";
 import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
@@ -24,11 +23,22 @@ function compatibleToolSchema(inputSchema: Record<string, unknown>): Record<stri
   return compatible;
 }
 
+/** The thinking field the model accepts for this request; undefined leaves it out. Utility calls ask for `disabled` on every model. */
+function acceptedThinking(requested: CompletionRequest["thinking"], caps: ModelCapabilities): CompletionRequest["thinking"] {
+  if (!requested) return undefined;
+  if (requested.type === "disabled" || requested.type === "between_tools") {
+    if (caps.thinking === "adaptive" && caps.thinkingOff) return { type: caps.thinkingOff };
+    return caps.thinking === "budget" ? { type: "disabled" } : undefined;
+  }
+  return caps.thinking === "always" && requested.type !== "adaptive" ? undefined : requested;
+}
+
 /**
  * Serialize a request for the Messages API. Exported (pure) so the wire shape —
  * tools, content blocks, cache_control placement — is unit-testable.
+ * `caps` are the optional fields the model accepts; without them only required fields are sent.
  */
-export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: ResolvedAuth): string {
+export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: ResolvedAuth, caps: ModelCapabilities = UNREPORTED): string {
   // Cache breakpoints: system + tools + latest-user-message prefix (claude/cache.ts).
   const cached = withCacheControl({
     // OAuth tokens require the Claude Code identity as the first system block.
@@ -56,24 +66,25 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
   // Enforce model constraints at the wire boundary too. Utility/research calls
   // do not pass through chatControls and may still request deterministic
   // sampling; current Anthropic models reject that field with HTTP 400.
-  if (req.temperature !== undefined && capabilitiesFor(req.model).temperature) {
+  if (req.temperature !== undefined && caps.temperature) {
     payload.temperature = req.temperature;
   }
-  const caps = capabilitiesFor(req.model);
-  const thinkingAlwaysOn = caps.thinking === "always";
-  // Utility calls send `disabled`; a model with a different off switch gets that instead.
-  const thinking = req.thinking?.type === "disabled" && caps.thinkingOff ? { type: caps.thinkingOff } : req.thinking;
-  if (thinking && !(thinkingAlwaysOn && thinking.type !== "adaptive")) {
-    payload.thinking =
-      req.thinkingDisplay && thinking.type === "adaptive"
-        ? { ...thinking, display: req.thinkingDisplay }
-        : thinking;
+  const thinking = acceptedThinking(req.thinking, caps);
+  if (thinking) {
+    payload.thinking = req.thinkingDisplay && thinking.type === "adaptive" ? { ...thinking, display: req.thinkingDisplay } : thinking;
   }
   if (req.outputConfig) {
-    const capped = thinking?.type === "between_tools" && caps.maxEffortWithoutThinking && (req.outputConfig.effort === "xhigh" || req.outputConfig.effort === "max");
-    payload.output_config = capped ? { ...req.outputConfig, effort: caps.maxEffortWithoutThinking } : req.outputConfig;
+    const off = thinking?.type === "disabled" || thinking?.type === "between_tools";
+    payload.output_config = off ? { ...req.outputConfig, effort: effortWithThinkingOff(caps, req.outputConfig.effort) } : req.outputConfig;
   }
   return JSON.stringify(payload);
+}
+
+export interface AnthropicProviderOptions {
+  /** The optional request fields a model accepts, as the model catalog holds them. */
+  capabilities?: (modelId: string) => ModelCapabilities;
+  /** The model the connection test sends its ping to. */
+  testModel?: () => string;
 }
 
 export class AnthropicProvider implements Provider {
@@ -81,7 +92,7 @@ export class AnthropicProvider implements Provider {
   readonly label = "Claude (Anthropic API)";
   readonly supportsTools = true;
 
-  constructor(private authInputs: AuthInputs) {}
+  constructor(private authInputs: AuthInputs, private options: AnthropicProviderOptions = {}) {}
 
   /** Resolve the active credential/headers/URL, or null if none is configured. */
   private auth(): ResolvedAuth | null {
@@ -119,7 +130,7 @@ export class AnthropicProvider implements Provider {
   }
 
   private body(req: CompletionRequest, stream: boolean, auth: ResolvedAuth): string {
-    return buildRequestBody(req, stream, auth);
+    return buildRequestBody(req, stream, auth, this.options.capabilities?.(req.model));
   }
 
   async stream(req: CompletionRequest, handlers: StreamHandlers): Promise<void> {
@@ -233,6 +244,11 @@ export class AnthropicProvider implements Provider {
     return auth ? `${auth.scheme}|${auth.baseUrl}|${auth.credential}` : null;
   }
 
+  /** The endpoint the model list comes from, without the credential. Null when no credential is set. */
+  modelsScope(): string | null {
+    return this.auth()?.baseUrl ?? null;
+  }
+
   /** Raw `GET /v1/models` body through the same auth and HTTP path as chat. */
   async listModels(): Promise<unknown> {
     const auth = this.auth();
@@ -245,8 +261,10 @@ export class AnthropicProvider implements Provider {
   async test(): Promise<ProviderStatus> {
     const auth = this.auth();
     if (!auth) return { ok: false, detail: "No credential set — add an API key or OAuth token." };
+    const model = this.options.testModel?.().trim();
+    if (!model) return { ok: false, detail: "No model selected — pick a model, then test again." };
     try {
-      // Minimal 1-token ping using the cheapest path.
+      // Minimal 1-token ping to the selected model.
       const res = await requestUrl({
         url: messagesUrl(auth),
         method: "POST",
@@ -257,7 +275,7 @@ export class AnthropicProvider implements Provider {
         body: this.body(
           {
             system: "",
-            model: PING_MODEL,
+            model,
             maxTokens: 1,
             messages: [{ role: "user", content: "ping" }],
           },

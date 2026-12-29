@@ -75,9 +75,10 @@ An explicit setting wins over `ANTHROPIC_BASE_URL`.
 
 ## Verifying it works
 
-Click **Save & test connection**. It sends a cheap request using Claude Haiku 4.5
-as a probe model, so a connection test costs almost nothing. Failures come back as
-actionable messages rather than raw HTTP errors.
+Click **Save & test connection**. It sends a one-token request to the model you
+selected, so a connection test costs almost nothing and proves that model is
+available to your credential. Failures come back as actionable messages rather than
+raw HTTP errors.
 
 ## Models
 

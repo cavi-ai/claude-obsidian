@@ -8,6 +8,9 @@ import { buildClaudeModels } from "../src/composition/models";
 import { CLAUDE_MODELS } from "../src/claude/models";
 import { modelLabel } from "../src/claude/models";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { ProviderRouter } from "../src/providers/router";
+import { UNREPORTED } from "../src/models/catalog";
+import { MODELS_API_RESPONSE } from "./fakes/modelsApi";
 import { ModelCatalogSource } from "../src/view/chat/modelCatalog";
 import { mobileModelChoices } from "../src/view/mobileModelChoices";
 import type { ComposerHost } from "../src/view/chat/hosts";
@@ -20,13 +23,15 @@ const apiResponse = {
   has_more: false,
 };
 
-function rig(over: { chatBackend?: "auto" | "claude" | "claude-cli"; apiKey?: string } = {}) {
-  const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: over.chatBackend ?? "claude", apiKey: over.apiKey ?? "sk-ant-api-one" };
+function rig(over: { chatBackend?: "auto" | "claude" | "claude-cli"; apiKey?: string; baseUrl?: string; device?: Map<string, unknown> } = {}) {
+  const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: over.chatBackend ?? "claude", apiKey: over.apiKey ?? "sk-ant-api-one", baseUrl: over.baseUrl ?? "" };
+  const device = over.device ?? new Map<string, unknown>();
+  const app = { loadLocalStorage: (key: string) => device.get(key) ?? null, saveLocalStorage: (key: string, data: unknown) => void device.set(key, data) };
   const state = { provider: null as AnthropicProvider | null };
-  const build = (): AnthropicProvider => new AnthropicProvider({ mode: "apiKey", apiKey: settings.apiKey, oauthToken: "", baseUrl: "", env: {} });
-  const host = { settings, router: () => ({ anthropic: (state.provider = build()) }) };
+  const build = (): AnthropicProvider => new AnthropicProvider({ mode: "apiKey", apiKey: settings.apiKey, oauthToken: "", baseUrl: settings.baseUrl, env: {} });
+  const host = { app, settings, router: () => ({ anthropic: (state.provider = build()) }) };
   const registry = buildClaudeModels(host as never);
-  return { settings, registry, host };
+  return { settings, registry, host, device };
 }
 
 const values = (source: ModelCatalogSource, backend: string): string[] =>
@@ -143,5 +148,45 @@ describe("Claude models from the Models API", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("reports the window and request fields of a fetched model the curated list does not name", async () => {
+    requestUrlMock.mockResolvedValue({ status: 200, json: MODELS_API_RESPONSE, text: "" });
+    const { registry } = rig();
+    expect(CLAUDE_MODELS.map((m) => m.id)).not.toContain("claude-haiku-5-5");
+    expect(registry.capabilities("claude-haiku-5-5")).toBe(UNREPORTED);
+    expect(await registry.refresh()).toBe(true);
+    expect(registry.models().map((m) => m.id)).toContain("claude-haiku-5-5");
+    expect(registry.capabilities("claude-haiku-5-5")).toEqual({ temperature: false, thinking: "adaptive", effortLevels: ["low", "medium", "high", "xhigh", "max"], thinkingOff: "disabled" });
+    expect(registry.contextWindow("claude-haiku-5-5")).toBe(1_000_000);
+    expect(registry.contextWindow("claude-haiku-4-5")).toBe(200_000);
+  });
+
+  it("keeps the reported fields on the device for the same endpoint, and the picker list per credential", async () => {
+    requestUrlMock.mockResolvedValue({ status: 200, json: MODELS_API_RESPONSE, text: "" });
+    const first = rig();
+    await first.registry.refresh();
+    requestUrlMock.mockReset();
+    const restarted = rig({ apiKey: "sk-ant-api-two", device: first.device });
+    expect(restarted.registry.capabilities("claude-opus-5-6").thinking).toBe("always");
+    expect(restarted.registry.models()).toEqual(CLAUDE_MODELS);
+    const gateway = rig({ baseUrl: "https://gateway.test", device: first.device });
+    expect(gateway.registry.capabilities("claude-opus-5-6")).toBe(UNREPORTED);
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it("a router built on the catalog sends the reported off switch and pings the selected model", async () => {
+    requestUrlMock.mockResolvedValue({ status: 200, json: MODELS_API_RESPONSE, text: "" });
+    const { registry, settings } = rig();
+    await registry.refresh();
+    settings.model = "claude-sonnet-5-5";
+    const router = new ProviderRouter(settings, undefined, { modelCapabilities: (id) => registry.capabilities(id) });
+    requestUrlMock.mockReset();
+    requestUrlMock.mockResolvedValue({ status: 200, json: { content: [{ type: "text", text: "ok" }] }, text: "" });
+    expect((await router.anthropic.test()).ok).toBe(true);
+    await router.anthropic.complete({ system: "", messages: [{ role: "user", content: "hi" }], model: "claude-sonnet-5-5", maxTokens: 64, thinking: { type: "disabled" } });
+    const [ping, utility] = requestUrlMock.mock.calls.map(([options]) => JSON.parse((options as { body: string }).body) as Record<string, unknown>);
+    expect(ping).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 1 });
+    expect(utility!.thinking).toEqual({ type: "between_tools" });
   });
 });

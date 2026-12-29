@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS } from "../../src/types";
 import type { ToolUseBlock } from "../../src/providers/types";
 import { ChatSession } from "../../src/view/chat/chatSession";
 import { TurnRunners, type TurnRunnersDeps, type TurnRunnersHost } from "../../src/view/chat/turnRunners";
+import { curatedModels } from "../fakes/curatedModels";
 
 vi.mock("../../src/providers/chatTurn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/providers/chatTurn")>()),
@@ -65,6 +66,7 @@ function rig(): Rig {
   const definitions = vi.fn(() => []);
   const plugin = {
     settings: structuredClone(DEFAULT_SETTINGS),
+    claudeModels: curatedModels,
     router: () => ({ anthropic: provider, chatProvider, chatCapabilities }),
     composeSystemPrompt: vi.fn(() => "system"),
     externalMcpTools: vi.fn(async () => []),

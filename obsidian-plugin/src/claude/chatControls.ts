@@ -2,7 +2,7 @@
 // it into the model-aware request fields. Tested directly; the ChatView owns
 // the UI and the provider owns the wire format.
 
-import { capabilitiesFor, clampEffort, type ModelCapabilities } from "./capabilities";
+import { clampEffort, effortWithThinkingOff, type ModelCapabilities } from "../models/catalog";
 
 export interface ChatControls {
   /** Model id selected in the chat header (overrides settings default for the session). */
@@ -46,7 +46,7 @@ export interface RequestShape {
 export function shapeRequest(
   controls: ChatControls,
   fallbackMaxTokens: number,
-  caps: ModelCapabilities = capabilitiesFor(controls.model),
+  caps: ModelCapabilities,
 ): RequestShape {
   const maxTokens = controls.maxTokens && controls.maxTokens > 0 ? controls.maxTokens : fallbackMaxTokens;
   const shape: RequestShape = { maxTokens };
@@ -67,18 +67,16 @@ export function shapeRequest(
     }
     // caps.thinking === "none": thinking unsupported — emit nothing.
     // caps.thinking === "always" with the toggle off: omit; `disabled` would 400.
-  } else if (caps.thinking === "adaptive") {
-    // Explicitly disable so adaptive models don't silently think.
-    shape.thinking = caps.thinkingOff ? { type: "between_tools" } : { type: "disabled" };
+  } else if (caps.thinking === "adaptive" && caps.thinkingOff) {
+    // Explicitly turn thinking off so adaptive models don't silently think.
+    shape.thinking = { type: caps.thinkingOff };
   }
 
   // ---- effort ----
-  if (caps.effort) {
-    let eff = clampEffort(caps, controls.effort);
-    if (!controls.thinking && caps.maxEffortWithoutThinking && (eff === "xhigh" || eff === "max")) {
-      eff = caps.maxEffortWithoutThinking;
-    }
-    if (eff) shape.outputConfig = { effort: eff };
+  const eff = clampEffort(caps, controls.effort);
+  if (eff) {
+    const off = shape.thinking?.type === "disabled" || shape.thinking?.type === "between_tools";
+    shape.outputConfig = { effort: off ? effortWithThinkingOff(caps, eff) : eff };
   }
 
   // ---- temperature ----
@@ -97,7 +95,7 @@ export function knobVisibility(caps: ModelCapabilities, controls: ChatControls):
   const reasoning = caps.thinking === "adaptive" || caps.thinking === "always";
   return {
     think,
-    effort: think && caps.effort && (controls.thinking || caps.thinking === "always"),
+    effort: think && caps.effortLevels.length > 0 && (controls.thinking || caps.thinking === "always"),
     showReasoning: reasoning && controls.thinking,
   };
 }

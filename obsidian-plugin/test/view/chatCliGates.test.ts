@@ -7,7 +7,8 @@ import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
 import type ClaudeCompanionPlugin from "../../src/main";
 import type { ChatCapabilities } from "../../src/providers/router";
 import { defaultChatControls } from "../../src/claude/chatControls";
-import { ClaudeModelRegistry } from "../../src/claude/modelRegistry";
+import type { ModelCatalog } from "../../src/models/catalog";
+import { catalogOver } from "../fakes/modelsApi";
 import { conversationFakes } from "../fakes/conversations";
 import { curatedModels } from "../fakes/curatedModels";
 
@@ -66,7 +67,7 @@ function pluginStub(settings: Partial<PluginSettings>, caps: ChatCapabilities, c
 }
 
 /** Render the composer controls row (model switcher, mode control, tune button) via the real renderControls(). */
-function renderedControls(settings: Partial<PluginSettings>, registry?: ClaudeModelRegistry) {
+function renderedControls(settings: Partial<PluginSettings>, registry?: ModelCatalog) {
   const plugin = pluginStub(settings, API, false);
   if (registry) plugin.claudeModels = () => registry;
   const view = new ChatView(new WorkspaceLeaf(new App()), plugin);
@@ -285,7 +286,7 @@ describe("ChatView composer model discovery", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const fetch = vi.fn(async () => ({ data: [{ type: "model", id: "claude-first-test-model" }] }));
-      const registry = new ClaudeModelRegistry({ identity: () => "test-credential", fetch });
+      const registry = catalogOver(() => "test-credential", fetch);
       const { controlsEl } = renderedControls({ chatBackend: "claude" }, registry);
       const select = controlsEl.querySelector("select")!;
       const options = () => select.querySelectorAll("option").map(option => option.getAttribute("value"));

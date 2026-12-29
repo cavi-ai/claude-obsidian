@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingGroupItem } from "obsidian";
 import { ButtonComponent, FakeElement, Setting } from "./fakes/obsidian";
-import { ClaudeModelRegistry } from "../src/claude/modelRegistry";
+import { catalogOver } from "./fakes/modelsApi";
 import { OllamaProvider } from "../src/providers/ollama";
 import { claudeModelItem } from "../src/settingsItems/cliModels";
 import type { ConnectionItemsContext } from "../src/settingsItems/connection";
@@ -101,15 +101,12 @@ describe("settings model discovery", () => {
     const host = settingsHost();
     host.settings.baseUrl = "https://gateway-a.test";
     host.settings.model = "claude-saved";
-    const registry = new ClaudeModelRegistry({
-      identity: () => host.settings.baseUrl,
-      fetch: async () => {
-        if (host.settings.baseUrl === "https://gateway-b.test") throw new Error("offline");
-        return { data: [
-          { type: "model", id: "claude-saved", display_name: "Saved model" },
-          { type: "model", id: "claude-gateway-a", display_name: "Gateway A model" },
-        ] };
-      },
+    const registry = catalogOver(() => host.settings.baseUrl, async () => {
+      if (host.settings.baseUrl === "https://gateway-b.test") throw new Error("offline");
+      return { data: [
+        { type: "model", id: "claude-saved", display_name: "Saved model" },
+        { type: "model", id: "claude-gateway-a", display_name: "Gateway A model" },
+      ] };
     });
     await registry.refresh();
     const plugin = { ...host, claudeModels: () => registry };
