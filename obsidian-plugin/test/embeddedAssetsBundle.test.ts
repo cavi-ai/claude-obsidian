@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { gzipSync, strToU8 } from "fflate";
+import { parseHTML } from "linkedom";
 import { expect, it } from "vitest";
 import { compressedEmbeddedAssets } from "../tools/compress-embedded-assets.mjs";
 import { COMPANION_VAULT_CLI_SOURCE } from "../src/cli/vaultCli";
@@ -67,7 +68,10 @@ it("compresses the living view scripts without changing the generated pages", as
   const pages = [renderChapterMap(map, video), renderDatasetExplorer(table, meta)];
   expect([chapters(map, video), dataset(table, meta)]).toEqual(pages);
   for (const page of pages) {
-    const script = /<script>([\s\S]+?)<\/script>/.exec(page)![1]!;
+    const scripts = parseHTML(page).document.querySelectorAll("script:not([type])");
+    expect(scripts).toHaveLength(1);
+    const script = scripts[0]!.textContent ?? "";
+    expect(script.trim()).not.toBe("");
     expect(code.includes(script)).toBe(false);
   }
 });
