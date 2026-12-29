@@ -39,7 +39,11 @@ it("embeds the installer scripts and worker without changing their text", async 
       plugins: [compressedEmbeddedAssets()],
     });
     const sandbox = { module: { exports: {} }, TextDecoder, Uint8Array };
-    runInNewContext(result.outputFiles[0]!.text, sandbox);
+    const bundle = result.outputFiles[0]!.text;
+    expect(bundle).not.toContain("function isLoopbackBridgeUrl(raw)");
+    expect(bundle).not.toContain("async function parseMessages(response)");
+    expect(bundle).not.toContain("function launchObsidian(vaultName)");
+    runInNewContext(bundle, sandbox);
     expect(sandbox.module.exports).toEqual({ COMPANION_VAULT_CLI_SOURCE, PROXY_SOURCE, worker });
   } finally {
     await rm(directory, { recursive: true, force: true });

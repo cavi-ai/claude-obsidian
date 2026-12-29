@@ -7,6 +7,7 @@ import z85 from "../src/z85.json" with { type: "json" };
 const assetNames = new Map([
   ["vaultCli.ts", ["COMPANION_VAULT_CLI_SOURCE"]],
   ["desktopExtension.ts", ["PROXY_SOURCE"]],
+  ["bridgeClientSource.ts", ["BRIDGE_LOOPBACK_CHECK_SOURCE", "BRIDGE_PARSE_MESSAGES_SOURCE", "BRIDGE_LAUNCH_OBSIDIAN_SOURCE"]],
   ["chapterMap.ts", ["CSS", "SCRIPT"]],
   ["datasetExplorer.ts", ["CSS", "SCRIPT"]],
   ["argumentMap.ts", ["CSS"]],
@@ -71,7 +72,7 @@ export function compressedEmbeddedAssets() {
   return {
     name: "compressed-embedded-assets",
     setup(build) {
-      build.onLoad({ filter: /[/\\](?:vaultCli|desktopExtension|living[/\\](?:chapterMap|datasetExplorer|argumentMap|page))\.ts$/ }, async ({ path: filename }) => ({
+      build.onLoad({ filter: /[/\\](?:vaultCli|desktopExtension|bridgeClientSource|living[/\\](?:chapterMap|datasetExplorer|argumentMap|page))\.ts$/ }, async ({ path: filename }) => ({
         contents: compressAssets(await readFile(filename, "utf8"), filename),
         loader: "ts",
         resolveDir: path.dirname(filename),
