@@ -3,7 +3,13 @@ name: CodeQL
 on:
   push:
     branches: [main]
+    paths:
+      - "obsidian-plugin/**"
+      - ".github/workflows/codeql.yml"
   pull_request:
+    paths:
+      - "obsidian-plugin/**"
+      - ".github/workflows/codeql.yml"
   schedule:
     - cron: "17 8 * * 1"
 
@@ -24,9 +30,9 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: github/codeql-action/init@v4.39.5
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: javascript-typescript
           build-mode: none
 
-      - uses: github/codeql-action/analyze@v4.39.5
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
