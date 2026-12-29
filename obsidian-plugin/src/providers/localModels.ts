@@ -26,10 +26,17 @@ export function ollamaKey(id: string): string {
   return id.trim().replace(/:latest$/, "");
 }
 
-export function detectedOllamaChoice(models: string[], configured: string, initial: string): string {
+export function ollamaHostKey(host: string): string {
+  return host.replace(/\/+$/, "");
+}
+
+export function detectedOllamaChoice(models: ReadonlyMap<string, readonly string[]>, configured: string, initial: string): string {
   const current = configured.trim();
-  if (current && (current !== initial || models.some(id => ollamaKey(id) === ollamaKey(current)))) return current;
-  return models[0] ?? current;
+  if (current && (current !== initial || [...models.keys()].some(id => ollamaKey(id) === ollamaKey(current)))) return current;
+  for (const [id, capabilities] of models) {
+    if (capabilities.includes("completion")) return id;
+  }
+  return current;
 }
 
 /**

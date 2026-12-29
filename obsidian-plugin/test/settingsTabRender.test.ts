@@ -17,6 +17,7 @@ function stubPlugin(): ClaudeCompanionPlugin & { settings: Record<string, unknow
   const plugin = {
     settings: structuredClone(DEFAULT_SETTINGS),
     saveSettings: async () => {},
+    onSettingsChanged: () => () => {},
     claudeModels: curatedModels,
     router: () => ({
       chatProvider: () => ({ provider: { id: "anthropic", label: "Claude (Anthropic API)" }, model: "claude-test" }), providerLabel: () => "Claude API", 

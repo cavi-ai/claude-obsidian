@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SettingGroupItem } from "obsidian";
+import { ButtonComponent, FakeElement, Setting } from "./fakes/obsidian";
+import { ClaudeModelRegistry } from "../src/claude/modelRegistry";
+import { OllamaProvider } from "../src/providers/ollama";
+import { claudeModelItem } from "../src/settingsItems/cliModels";
+import type { ConnectionItemsContext } from "../src/settingsItems/connection";
+import { localModelsItems } from "../src/settingsItems/localModels";
+import { DEFAULT_SETTINGS } from "../src/types";
+
+const { requestUrlMock } = vi.hoisted(() => ({ requestUrlMock: vi.fn() }));
+vi.mock("obsidian", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()), requestUrl: requestUrlMock,
+}));
+
+beforeEach(() => requestUrlMock.mockReset());
+
+function settingsHost() {
+  const listeners = new Set<() => void>();
+  return {
+    settings: structuredClone(DEFAULT_SETTINGS),
+    async saveSettings() { for (const listener of listeners) listener(); },
+    onSettingsChanged(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function options(row: Setting): (string | null)[] {
+  return row.settingEl.querySelectorAll("option").map(option => option.getAttribute("value"));
+}
+
+function render(item: SettingGroupItem | undefined): Setting {
+  if (!item || !("render" in item) || !item.render) throw new Error("Expected a rendered settings row");
+  const row = new Setting(new FakeElement());
+  item.render(row as never, undefined as never);
+  return row;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function renderOllama(host = settingsHost()) {
+  const plugin = {
+    ...host,
+    router: () => ({ ollama: new OllamaProvider(host.settings.ollamaHost, host.settings.ollamaModel) }) as never,
+    refreshViews: () => {},
+  };
+  const detected = { ollama: null, endpoint: null };
+  const rows = localModelsItems({ plugin, detected, update: () => {}, renderStatus: () => {} });
+  const row = render(rows.find(item => item.name === "Local chat model"));
+  const detect = row.components.find(component => component instanceof ButtonComponent) as ButtonComponent;
+  return { plugin, row, detect };
+}
+
+const tags = (...names: string[]) => ({ status: 200, json: { models: names.map(name => ({ name })) } });
+const completion = { status: 200, json: { capabilities: ["completion"] } };
+const embedding = { status: 200, json: { capabilities: ["embedding"] } };
+
+describe("settings model discovery", () => {
+  it("ignores a delayed Ollama detection after the host changes", async () => {
+    const { plugin, row, detect } = renderOllama();
+    const started = deferred<void>();
+    const reply = deferred<ReturnType<typeof tags>>();
+    requestUrlMock.mockImplementationOnce(() => { started.resolve(); return reply.promise; });
+    requestUrlMock.mockResolvedValue(completion);
+
+    detect.simulateClick();
+    await started.promise;
+    plugin.settings.ollamaHost = "http://ollama-b.test";
+    await plugin.saveSettings();
+    reply.resolve(tags("previous-host:latest"));
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    expect(plugin.settings.ollamaModel).toBe(DEFAULT_SETTINGS.ollamaModel);
+    expect(options(row)).not.toContain("previous-host:latest");
+    expect(detect.buttonEl.textContent).toBe("Detect");
+  });
+
+  it("picks a completion model and clears the detected choices on a host change", async () => {
+    const { plugin, row, detect } = renderOllama();
+    requestUrlMock.mockResolvedValueOnce(tags("nomic-embed-text:latest", "qwen2.5:latest"))
+      .mockResolvedValueOnce(embedding).mockResolvedValueOnce(completion);
+
+    detect.simulateClick();
+    await vi.waitFor(() => expect(plugin.settings.ollamaModel).toBe("qwen2.5:latest"));
+    expect(options(row)).toContain("qwen2.5:latest");
+    plugin.settings.ollamaHost = "http://ollama-b.test";
+    await plugin.saveSettings();
+
+    expect(options(row)).not.toContain("nomic-embed-text:latest");
+    expect(row.settingEl.querySelector("select")).toBeNull();
+    expect(row.settingEl.querySelector("input")?.value).toBe("qwen2.5:latest");
+  });
+
+  it("keeps the saved Claude ID and updates the mounted picker when the gateway changes", async () => {
+    const host = settingsHost();
+    host.settings.baseUrl = "https://gateway-a.test";
+    host.settings.model = "claude-saved";
+    const registry = new ClaudeModelRegistry({
+      identity: () => host.settings.baseUrl,
+      fetch: async () => {
+        if (host.settings.baseUrl === "https://gateway-b.test") throw new Error("offline");
+        return { data: [
+          { type: "model", id: "claude-saved", display_name: "Saved model" },
+          { type: "model", id: "claude-gateway-a", display_name: "Gateway A model" },
+        ] };
+      },
+    });
+    await registry.refresh();
+    const plugin = { ...host, claudeModels: () => registry };
+    const row = render(claudeModelItem({ plugin } as ConnectionItemsContext));
+    expect(options(row)).toContain("claude-gateway-a");
+
+    host.settings.baseUrl = "https://gateway-b.test";
+    await host.saveSettings();
+    await registry.refresh();
+
+    expect(options(row)).not.toContain("claude-gateway-a");
+    expect(options(row)).toContain("claude-saved");
+    expect(row.settingEl.querySelector("select")?.value).toBe("claude-saved");
+  });
+});

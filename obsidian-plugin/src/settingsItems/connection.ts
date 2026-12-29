@@ -18,7 +18,7 @@ import { canDeleteDeviceModel, setCredential } from "./actions";
 import { claudeModelItem, cliModelItem } from "./cliModels";
 
 export interface ConnectionItemsContext {
-  plugin: Pick<ClaudeCompanionPlugin, "claudeModels" | "connection" | "deviceChat" | "onboarding" | "refreshViews" | "router" | "saveSettings" | "settings">;
+  plugin: Pick<ClaudeCompanionPlugin, "claudeModels" | "connection" | "deviceChat" | "onboarding" | "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
   storageBlurb(): string;
   renderStatus(el: HTMLElement, status: ProviderStatus): void;
 }

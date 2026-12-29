@@ -1,4 +1,5 @@
 import { Platform, type DropdownComponent, type SettingGroupItem, type TextComponent } from "obsidian";
+import { distinctModels } from "../providers/localModels";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliModel } from "../cli/modelDiscovery";
 import { cliModelChoices } from "../view/cliModelChoices";
@@ -15,10 +16,13 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
     render: (setting) => {
       const registry = plugin.claudeModels();
       let dropdown: DropdownComponent;
+      let disposed = false;
       const fill = (): void => {
+        const id = plugin.settings.model;
+        const choices = distinctModels([...registry.models(), { id, label: id }]);
         dropdown.selectEl.empty();
-        for (const model of registry.models()) dropdown.addOption(model.id, model.label);
-        dropdown.setValue(plugin.settings.model);
+        for (const model of choices) dropdown.addOption(model.id, model.label);
+        dropdown.setValue(id);
       };
       setting.addDropdown((component) => {
         dropdown = component;
@@ -28,7 +32,15 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
           await plugin.saveSettings();
         });
       });
-      void registry.refresh().then((changed) => { if (changed) fill(); });
+      const refresh = (): void => {
+        void registry.refresh().then((changed) => { if (changed && !disposed) fill(); });
+      };
+      const unsubscribe = plugin.onSettingsChanged(() => {
+        fill();
+        refresh();
+      });
+      refresh();
+      return () => { disposed = true; unsubscribe(); };
     },
   };
 }

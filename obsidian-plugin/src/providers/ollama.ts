@@ -4,7 +4,7 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
-import { mergeDetectedModels, ollamaKey } from "./localModels";
+import { mergeDetectedModels, ollamaHostKey, ollamaKey } from "./localModels";
 
 /**
  * How long a failed capability probe is remembered before retrying. Short
@@ -32,7 +32,7 @@ export class OllamaProvider implements Provider {
   ) {}
 
   private base(): string {
-    return this.host.replace(/\/+$/, "");
+    return ollamaHostKey(this.host);
   }
 
   resolvedEndpoint(): string {

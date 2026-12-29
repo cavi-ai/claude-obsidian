@@ -5,10 +5,12 @@ import { DEFAULT_SETTINGS } from "../src/types";
 describe("Ollama detection", () => {
   it("replaces only an unavailable initial choice on Detect", () => {
     const initial = DEFAULT_SETTINGS.ollamaModel;
-    expect(detectedOllamaChoice(["qwen:4b"], initial, initial)).toBe("qwen:4b");
-    expect(detectedOllamaChoice(["qwen:4b", initial + ":latest"], initial, initial)).toBe(initial);
-    expect(detectedOllamaChoice(["qwen:4b"], "saved:tag", initial)).toBe("saved:tag");
-    expect(detectedOllamaChoice([], initial, initial)).toBe(initial);
+    const models = new Map([["qwen:4b", ["completion"]]]);
+    expect(detectedOllamaChoice(models, initial, initial)).toBe("qwen:4b");
+    expect(detectedOllamaChoice(new Map([...models, [initial + ":latest", ["completion"]]]), initial, initial)).toBe(initial);
+    expect(detectedOllamaChoice(models, "saved:tag", initial)).toBe("saved:tag");
+    expect(detectedOllamaChoice(new Map(), initial, initial)).toBe(initial);
+    expect(detectedOllamaChoice(new Map([["embed:latest", ["embedding"]], ["unknown:latest", []]]), initial, initial)).toBe(initial);
   });
   it("preserves tagged variants and ports and uses the saved spelling once", () => {
     const name = "example.test:8080/org/model";

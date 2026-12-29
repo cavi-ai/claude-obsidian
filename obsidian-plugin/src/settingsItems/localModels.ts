@@ -2,21 +2,21 @@
 // endpoint hosts, model pickers with Detect, connection tests, and the tag
 // classifier backend.
 
-import { type SettingGroupItem } from "obsidian";
+import type { ButtonComponent, DropdownComponent, SettingGroupItem, TextComponent } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import type ClaudeCompanionPlugin from "../main";
-import { detectedOllamaChoice, mergeDetectedModels, ollamaKey } from "../providers/localModels";
+import { detectedOllamaChoice, mergeDetectedModels, ollamaHostKey, ollamaKey } from "../providers/localModels";
 import { DEFAULT_SETTINGS } from "../types";
 import type { ProviderStatus } from "../providers/types";
 
 /** Models found by the last Detect, kept by the settings tab across re-renders. */
 export interface DetectedModels {
-  ollama: string[] | null;
+  ollama: { host: string; models: ReadonlyMap<string, readonly string[]> } | null;
   endpoint: string[] | null;
 }
 
 export interface LocalModelsItemsContext {
-  plugin: Pick<ClaudeCompanionPlugin, "refreshViews" | "router" | "saveSettings" | "settings">;
+  plugin: Pick<ClaudeCompanionPlugin, "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
   detected: DetectedModels;
   /** Re-render the settings page. */
   update(): void;
@@ -36,65 +36,101 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
       name: "Local chat model",
       desc: "Choose a detected model, or type one (e.g. llama3.1, qwen2.5). Click Detect to refresh the list.",
       render: (setting) => {
-        const models = detected.ollama;
-        if (models && models.length > 0) {
-          setting.addDropdown((dd) => {
-            const current = plugin.settings.ollamaModel.trim();
-            for (const m of mergeDetectedModels(models, current, ollamaKey)) dd.addOption(m, m);
-            dd.setValue(current).onChange(async (v) => {
-              plugin.settings.ollamaModel = v;
-              await plugin.saveSettings();
-            });
-          });
-        } else {
-          setting.addText((text) =>
-            text.setValue(plugin.settings.ollamaModel).onChange(async (v) => {
-              plugin.settings.ollamaModel = v.trim() || "llama3.1";
-              await plugin.saveSettings();
-            }),
-          );
-        }
-        setting.addButton((btn) =>
-          btn
-            .setButtonText("Detect")
-            .setTooltip("Query the Ollama server for installed models")
-            .onClick(async () => {
-              await plugin.saveSettings();
-              btn.setButtonText("Detecting…").setDisabled(true);
-              const found = await plugin.router().ollama.listModels();
-              detected.ollama = found;
-              if (found.length === 0) {
-                new Notice("No Ollama models detected. Is `ollama serve` running, and have you pulled a model?");
-              } else {
-                const choice = detectedOllamaChoice(found, plugin.settings.ollamaModel, DEFAULT_SETTINGS.ollamaModel);
-                if (choice !== plugin.settings.ollamaModel) {
-                  plugin.settings.ollamaModel = choice;
-                  await plugin.saveSettings();
-                  plugin.refreshViews();
-                }
-                new Notice(`Detected ${found.length} model(s).`);
-              }
-              ctx.update(); // rebuild the row so the dropdown appears/updates
-            }),
-        );
-        // Capability badges per detected model — tools gates the agent; thinking
-        // means the model reasons before answering.
+        const currentHost = (): string => ollamaHostKey(plugin.settings.ollamaHost);
+        let host = currentHost();
+        let request = 0;
+        let text: TextComponent;
+        let dropdown: DropdownComponent;
+        let button: ButtonComponent;
         const capsEl = setting.settingEl.createDiv({ cls: "cc-model-caps setting-item-description" });
-        void (async () => {
-          const listed = detected.ollama ?? [];
-          if (listed.length === 0) return;
-          const ollama = plugin.router().ollama;
-          for (const m of listed) {
-            const caps = await ollama.capabilities(m);
+        const fill = (): void => {
+          const models = detected.ollama?.host === host ? detected.ollama.models : undefined;
+          const current = plugin.settings.ollamaModel;
+          if (models?.size) {
+            text.inputEl.remove();
+            dropdown.selectEl.empty();
+            for (const id of mergeDetectedModels([...models.keys()], current, ollamaKey)) dropdown.addOption(id, id);
+            dropdown.setValue(current.trim());
+            setting.controlEl.insertBefore(dropdown.selectEl, button.buttonEl);
+          } else {
+            dropdown.selectEl.remove();
+            text.setValue(current);
+            setting.controlEl.insertBefore(text.inputEl, button.buttonEl);
+          }
+          capsEl.empty();
+          for (const [id, caps] of models ?? []) {
+            if (!caps.includes("completion")) continue;
             const tools = caps.includes("tools");
             const thinking = caps.includes("thinking");
             const row = capsEl.createDiv({ cls: "cc-model-caps-row" });
-            row.createSpan({ text: m, cls: "cc-model-caps-name" });
+            row.createSpan({ text: id, cls: "cc-model-caps-name" });
             row.createSpan({ text: `tools ${tools ? "✓" : "✗"}`, cls: tools ? "is-ok" : "is-err" });
             row.createSpan({ text: `thinking ${thinking ? "✓" : "✗"}`, cls: thinking ? "is-ok" : "" });
             if (!tools) row.createSpan({ text: " — chat only, no agent", cls: "setting-item-description" });
           }
-        })();
+        };
+        const syncHost = (): void => {
+          const next = currentHost();
+          if (next === host) return;
+          host = next;
+          request++;
+          button.setButtonText("Detect").setDisabled(false);
+          fill();
+        };
+        setting.addText((component) => {
+          text = component.onChange(async (value) => {
+            plugin.settings.ollamaModel = value.trim() || DEFAULT_SETTINGS.ollamaModel;
+            await plugin.saveSettings();
+          });
+        });
+        setting.addDropdown((component) => {
+          dropdown = component.onChange(async (value) => {
+            if (currentHost() !== host) return;
+            plugin.settings.ollamaModel = value;
+            await plugin.saveSettings();
+          });
+        });
+        setting.addButton((component) => {
+          button = component
+            .setButtonText("Detect")
+            .setTooltip("Query the Ollama server for installed models")
+            .onClick(async () => {
+              syncHost();
+              const attempt = ++request;
+              const isCurrent = (): boolean => attempt === request && currentHost() === host;
+              button.setButtonText("Detecting…").setDisabled(true);
+              try {
+                await plugin.saveSettings();
+                if (!isCurrent()) return;
+                const ollama = plugin.router().ollama;
+                const found = await ollama.listModels();
+                if (!isCurrent()) return;
+                const models = new Map<string, readonly string[]>();
+                for (const id of found) {
+                  const caps = await ollama.capabilities(id);
+                  if (!isCurrent()) return;
+                  models.set(id, caps);
+                }
+                detected.ollama = { host, models };
+                const choice = detectedOllamaChoice(models, plugin.settings.ollamaModel, DEFAULT_SETTINGS.ollamaModel);
+                if (choice !== plugin.settings.ollamaModel) {
+                  plugin.settings.ollamaModel = choice;
+                  await plugin.saveSettings();
+                  if (!isCurrent()) return;
+                  plugin.refreshViews();
+                }
+                fill();
+                new Notice(found.length
+                  ? `Detected ${found.length} model(s).`
+                  : "No Ollama models detected. Is `ollama serve` running, and have you pulled a model?");
+              } finally {
+                if (attempt === request) button.setButtonText("Detect").setDisabled(false);
+              }
+            });
+        });
+        fill();
+        const unsubscribe = plugin.onSettingsChanged(syncHost);
+        return () => { request++; unsubscribe(); };
       },
     },
     {
