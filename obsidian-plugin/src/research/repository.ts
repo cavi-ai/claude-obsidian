@@ -29,6 +29,7 @@ import { frontmatterBlock } from "../markdown/frontmatter";
 export interface ResearchRepositoryIO {
   listMarkdown(): Promise<ResearchNoteInput[]>;
   listProjectMarkdown?(projectPath: string): Promise<ResearchNoteInput[]>;
+  pathExists?(path: string): boolean;
   createWithParents(path: string, content: string): Promise<void>;
   updateFrontmatter(path: string, mutator: (frontmatter: Record<string, unknown>) => void): Promise<void>;
   updateText?(path: string, updater: (content: string) => string): Promise<void>;
@@ -157,18 +158,25 @@ async function contentFingerprint(content: string | Uint8Array): Promise<string>
   return `sha256:${[...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 }
 
-const binaryFingerprintRefreshes = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+interface RepositoryOperations {
+  binaryRefreshes: Map<string, Promise<string | undefined>>;
+  questionWrites: Map<string, Promise<QuestionRecord>>;
+}
+
+const pendingOperations = new WeakMap<object, RepositoryOperations>();
 
 export class ResearchRepository {
   private readonly binaryRefreshes: Map<string, Promise<string | undefined>>;
+  private readonly questionWrites: Map<string, Promise<QuestionRecord>>;
 
-  constructor(private readonly io: ResearchRepositoryIO, refreshScope: object = io) {
-    let refreshes = binaryFingerprintRefreshes.get(refreshScope);
-    if (!refreshes) {
-      refreshes = new Map();
-      binaryFingerprintRefreshes.set(refreshScope, refreshes);
+  constructor(private readonly io: ResearchRepositoryIO, scope: object = io) {
+    let operations = pendingOperations.get(scope);
+    if (!operations) {
+      operations = { binaryRefreshes: new Map(), questionWrites: new Map() };
+      pendingOperations.set(scope, operations);
     }
-    this.binaryRefreshes = refreshes;
+    this.binaryRefreshes = operations.binaryRefreshes;
+    this.questionWrites = operations.questionWrites;
   }
 
   private refreshBinaryFingerprint(asset: string): Promise<string | undefined> {
@@ -263,14 +271,25 @@ export class ResearchRepository {
     }
     const path = recordPath(record.project, record.type, record.title);
     if (folder !== undefined && folder !== parentFolder(path)) throw new Error(`Use folder ${parentFolder(path)} or omit folder.`);
-    const snapshot = await this.loadProject(record.project);
-    if (record.about && ![snapshot.project, ...snapshot.sources, ...snapshot.evidence, ...snapshot.claims, ...snapshot.questions, ...snapshot.documents]
-      .some((item) => item.path === record.about)) throw new Error("about must link to a record in this project");
-    const existing = snapshot.questions.find((item) => item.question === record.question && item.about === record.about);
-    if (existing) throw new Error(`Research question already exists: ${existing.path}`);
-    const question = { ...record, path };
-    await this.createRecord(question, { notes, tags });
-    return question;
+    // The MCP surface creates a new repository per call. Serialize the read and
+    // write across instances for this project so each caller sees the last save.
+    const previous = this.questionWrites.get(record.project) ?? Promise.resolve();
+    const write = previous.catch(() => undefined).then(async () => {
+      const snapshot = await this.loadProject(record.project);
+      if (record.about && ![snapshot.project, ...snapshot.sources, ...snapshot.evidence, ...snapshot.claims, ...snapshot.questions, ...snapshot.documents]
+        .some((item) => item.path === record.about)) throw new Error("about must link to a record in this project");
+      const existing = snapshot.questions.find((item) => item.question === record.question && item.about === record.about);
+      if (existing) throw new Error(`Research question already exists: ${existing.path}`);
+      const question = { ...record, path };
+      await this.createRecord(question, { notes, tags });
+      return question;
+    });
+    this.questionWrites.set(record.project, write);
+    try {
+      return await write;
+    } finally {
+      if (this.questionWrites.get(record.project) === write) this.questionWrites.delete(record.project);
+    }
   }
 
   async importSource(projectPath: string, input: ImportSourceInput): Promise<ImportSourceResult> {
@@ -435,6 +454,14 @@ export class ResearchRepository {
     const expectedParent = record.type === "research-project" ? folder : `${folder}/${LAYOUT[record.type]}`;
     if (parentFolder(record.path) !== expectedParent) throw new Error(`Research record is outside canonical layout: ${record.path}`);
     if (record.type === "research-project" && record.project !== record.path) throw new Error(`Research project must link to itself: ${record.path}`);
+    if ((record.type === "claim" || record.type === "evidence" || record.type === "research-source") && !record.title.includes("/")) {
+      const originalPath = `${expectedParent}/${record.title}.md`;
+      if (record.path !== originalPath) {
+        const exists = this.io.pathExists?.(originalPath)
+          ?? (await (this.io.listProjectMarkdown?.(record.project) ?? this.io.listMarkdown())).some(({ path }) => path === originalPath);
+        if (exists) throw new Error(`Research record already exists: ${originalPath}`);
+      }
+    }
     try {
       await this.io.createWithParents(record.path, renderResearchRecord(record, detail));
     } catch (error) {

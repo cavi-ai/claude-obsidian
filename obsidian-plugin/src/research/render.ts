@@ -1,4 +1,5 @@
 import { buildFrontmatter, type FrontmatterData } from "../indexing/frontmatter";
+import { fenceAt, fenceEnd } from "../markdown/fences";
 import type { ResearchRecord } from "./types";
 
 function quoteExcerpt(excerpt: string): string {
@@ -20,6 +21,27 @@ function researchFrontmatter(data: FrontmatterData, exactStrings: Record<string,
   return rendered;
 }
 
+function hasQuestionStatement(lines: readonly string[], question: string): boolean {
+  let commentEnd: "-->" | "%%" | undefined;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (!commentEnd) {
+      const fence = fenceAt(lines, index);
+      if (fence) {
+        index = fenceEnd(lines, index, fence);
+        continue;
+      }
+      if (line.trim() === question) return true;
+    }
+    for (const [marker] of line.matchAll(/<!--|-->|%%/g)) {
+      if (marker === commentEnd) commentEnd = undefined;
+      else if (!commentEnd && marker === "<!--") commentEnd = "-->";
+      else if (!commentEnd && marker === "%%") commentEnd = "%%";
+    }
+  }
+  return false;
+}
+
 /** A question has one title and one visible statement. Keep the researcher's own sections intact. */
 function questionBody(title: string, question: string, notes: string): string {
   const lines = notes.trimEnd().split(/\r?\n/);
@@ -37,7 +59,7 @@ function questionBody(title: string, question: string, notes: string): string {
     } else break;
   }
   const rest = lines.slice(start);
-  const stated = title === question || rest.some((line) => line.trim() === question);
+  const stated = title === question || hasQuestionStatement(rest, question);
   return [heading, stated ? "" : question, rest.join("\n")].filter(Boolean).join("\n\n");
 }
 
@@ -71,7 +93,7 @@ export function renderResearchRecord(record: ResearchRecord, detail?: { notes: s
       frontmatter = {
         ...common, question: record.question, status: record.status,
         about: record.about ? wikilink(record.about) : undefined, tags: detail?.tags,
-        cssclasses: record.path.endsWith(`/${record.title}.md`) ? ["cc-question-title"] : undefined,
+        cssclasses: ["cc-question-title"],
       };
       body = questionBody(record.title, record.question, detail?.notes ?? "");
       break;

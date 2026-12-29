@@ -2913,7 +2913,7 @@ body.is-mobile.keyboard-animating .workspace-leaf-content .view-content.cc-chat-
 
 .cc-related-link-all:hover { background: var(--background-modifier-hover); }
 
-/* Generated questions keep a portable H1. Collapse the matching native title
+/* Generated questions keep a portable H1. Collapse the native title
    only while that heading is present. Focus restores inline renaming. */
 .cc-question-title:has(.HyperMD-header-1, h1) .inline-title:not(:focus-within) {
   height: 0;

@@ -47,6 +47,7 @@ export function createResearchRepository(app: App, opts: ResearchRepositoryFacto
       const prefixes = PROJECT_PREFIXES.map((name) => `${folder}/${name}/`);
       return readNotes(app.vault.getMarkdownFiles().filter((file) => file.path === projectPath || prefixes.some((prefix) => file.path.startsWith(prefix))));
     },
+    pathExists: (path) => Boolean(app.vault.getAbstractFileByPath(normalizeWrite(path))),
     createWithParents: async (path, content) => {
       const normalized = normalizeWrite(path);
       if (app.vault.getAbstractFileByPath(normalized)) throw new Error(`File already exists: ${normalized}`);
@@ -74,5 +75,5 @@ export function createResearchRepository(app: App, opts: ResearchRepositoryFacto
           },
         }
       : {}),
-  }, app);
+  }, app.vault);
 }

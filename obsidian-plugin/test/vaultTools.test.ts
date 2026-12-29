@@ -455,11 +455,33 @@ describe("note_create with ontology", () => {
     const body = markdown.split("---")[2]!;
     expect(body.trim()).toBe(input.content);
     expect(markdown).toContain(`project: "[[${project}]]"`);
+    expect(parseYaml(markdown.split("---")[1]!).cssclasses).toEqual(["cc-question-title"]);
     expect(JSON.parse(await vt.call("research_project_read", { project })).counts).toMatchObject({ questions: 1, issues: 0 });
     expect(JSON.parse(await vt.call("research_audit", { project }))).toEqual([]);
     await expect(vt.call("note_create", input)).rejects.toThrow(/already exists/);
     await expect(vt.call("note_create", { ...input, title: "Q2" })).rejects.toThrow(/already exists/);
     expect(app.vault.getMarkdownFiles()).toHaveLength(2);
+  });
+
+  it("rejects a parallel duplicate question with a different title", async () => {
+    const { vt, project, input } = await study();
+    const results = await Promise.allSettled([
+      vt.call("note_create", input),
+      vt.call("note_create", { ...input, title: "Another title", content: "Compare two stations." }),
+    ]);
+    expect(results[0]).toMatchObject({ status: "fulfilled" });
+    expect(results[1]).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("already exists") }) });
+    expect(JSON.parse(await vt.call("research_project_read", { project })).counts.questions).toBe(1);
+  });
+
+  it.each([["<!--", "-->"], ["%%", "%%"], ["```text", "```"]])("adds the visible question when the supplied copy is inside %s", async (open, close) => {
+    const { vt, input } = await study();
+    const question = input.properties.question;
+    const content = `${open}\n${question}\n${close}\n\n## Scope\n\nThree estuaries.`;
+    await vt.call("note_create", { ...input, content });
+    const markdown = await vt.call("note_read", { path: "Research/Tides/Questions/Q1 Seasonal effects.md" });
+    const body = markdown.slice(markdown.indexOf("\n---\n") + 5).trim();
+    expect(body).toBe(`# ${input.title}\n\n${question}\n\n${content}`);
   });
 
   it("keeps the supplied context and one visible question when generating headings", async () => {
@@ -523,6 +545,23 @@ describe("note_create with ontology", () => {
     expect(await vt.call("note_read", { path: result.path })).toContain('title: "A: B [field] #1?"');
     await expect(vt.call("research_source_import", { ...args, title: "A B field 1", url: "https://example.org/b", captured_text: "Other" })).rejects.toThrow(/already exists/);
     expect(await vt.call("note_read", { path: result.path })).toContain("First result");
+  });
+
+  it.each(["Record  with spaces", "Long title ".repeat(9).trim()])("rejects a retry when a research record already uses the original filename %s", async (title) => {
+    const { app, vt, project } = await study();
+    const { path: source } = JSON.parse(await vt.call("research_source_import", { project, title: "Paper", source_kind: "vault" }));
+    const calls = [
+      ["research_source_import", { project, title, source_kind: "vault" }],
+      ["research_evidence_capture", { project, title, source, excerpt: "Observed result." }],
+      ["research_claim_create", { project, title, proposition: "The result generalizes." }],
+    ] as const;
+    for (const [tool, args] of calls) {
+      const { path } = JSON.parse(await vt.call(tool, args));
+      const existingPath = `${path.slice(0, path.lastIndexOf("/"))}/${title}.md`;
+      await app.fileManager.renameFile(app.vault.getAbstractFileByPath(path) as never, existingPath);
+      await expect(vt.call(tool, args)).rejects.toThrow(`Research record already exists: ${existingPath}`);
+      expect(app.vault.getAbstractFileByPath(path)).toBeNull();
+    }
   });
 
   it("writes type + validated properties into frontmatter", async () => {
