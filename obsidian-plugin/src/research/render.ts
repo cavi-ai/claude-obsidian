@@ -20,7 +20,28 @@ function researchFrontmatter(data: FrontmatterData, exactStrings: Record<string,
   return rendered;
 }
 
-export function renderResearchRecord(record: ResearchRecord): string {
+/** A question has one title and one visible statement. Keep the researcher's own sections intact. */
+function questionBody(title: string, question: string, notes: string): string {
+  const lines = notes.trimEnd().split(/\r?\n/);
+  const heading = `# ${title}`;
+  let start = 0;
+  while (start < lines.length) {
+    const line = lines[start]!.trim();
+    if (!line || line === heading || (title === question && line === question)) {
+      start++;
+    } else if (title === question && /^## Question$/i.test(line)) {
+      let next = start + 1;
+      while (next < lines.length && !lines[next]!.trim()) next++;
+      if (lines[next]?.trim() !== question) break;
+      start = next + 1;
+    } else break;
+  }
+  const rest = lines.slice(start);
+  const stated = title === question || rest.some((line) => line.trim() === question);
+  return [heading, stated ? "" : question, rest.join("\n")].filter(Boolean).join("\n\n");
+}
+
+export function renderResearchRecord(record: ResearchRecord, detail?: { notes: string; tags: string[] }): string {
   const common: FrontmatterData = { title: record.title, type: record.type, project: wikilink(record.project) };
   let frontmatter: FrontmatterData;
   let body: string;
@@ -47,8 +68,12 @@ export function renderResearchRecord(record: ResearchRecord): string {
       body = `# Claim\n\n## Proposition\n\n${record.proposition}${record.limitations.length ? `\n\n> [!warning]- Limitations\n${record.limitations.map((l) => `> - ${l}`).join("\n")}` : ""}`;
       break;
     case "research-question":
-      frontmatter = { ...common, question: record.question, status: record.status, about: record.about ? wikilink(record.about) : undefined };
-      body = `# Research question\n\n## Question\n\n${record.question}`;
+      frontmatter = {
+        ...common, question: record.question, status: record.status,
+        about: record.about ? wikilink(record.about) : undefined, tags: detail?.tags,
+        cssclasses: record.path.endsWith(`/${record.title}.md`) ? ["cc-question-title"] : undefined,
+      };
+      body = questionBody(record.title, record.question, detail?.notes ?? "");
       break;
     case "research-document":
       frontmatter = { ...common, document_kind: record.documentKind, claims: record.claims.map(wikilink) };

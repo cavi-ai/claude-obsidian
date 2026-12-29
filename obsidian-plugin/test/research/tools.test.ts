@@ -262,6 +262,32 @@ describe("ResearchTools", () => {
     expect(repo.createEvidence).toHaveBeenCalledWith(expect.objectContaining({ source: "Other/S.md", reviewState: "proposed" }));
   });
 
+  it("refuses list and wikilink project arguments before fetching a web source", async () => {
+    const repo = repository();
+    const fetch = vi.fn();
+    const tools = new ResearchTools(repo as never, fetch);
+    for (const project of [["P/Project.md"], "[[P/Project.md]]"]) {
+      await expect(tools.call("research_source_import", { project, title: "Paper", source_kind: "web", url: "https://example.org/paper" })).rejects.toThrow(/project requires/);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(repo.importSource).not.toHaveBeenCalled();
+  });
+
+  it("returns usable paths or omits them when the path sample fills up", async () => {
+    const repo = repository();
+    const folder = "Long folder/".repeat(15);
+    const path = folder + "Project.md";
+    const questions = Array.from({ length: 8 }, (_, i) => ({ path: folder + `Questions/Q${i}.md` }));
+    const snapshot = await repo.loadProject();
+    repo.loadProject.mockResolvedValue({ ...snapshot, project: { ...snapshot.project, path }, questions });
+    const result = JSON.parse(await new ResearchTools(repo as never).call("research_project_read", { project: path }));
+    expect(result.project.path).toBe(path);
+    const { items, omitted } = result.paths.questions;
+    expect(items.length).toBeGreaterThan(0);
+    expect(omitted).toBeGreaterThan(0);
+    expect(items).toEqual(questions.slice(0, 8 - omitted).map((q) => q.path));
+  });
+
   it("returns compact project and audit JSON", async () => {
     const tools = new ResearchTools(repository() as never);
     expect(JSON.parse(await tools.call("research_project_read", { project: "P/Project.md" }))).toEqual(expect.objectContaining({ project: expect.objectContaining({ path: "P/Project.md", title: "P" }), health: expect.any(Object) }));

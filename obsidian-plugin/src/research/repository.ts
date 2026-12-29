@@ -1,4 +1,5 @@
 import { hasPathTraversal } from "../paths";
+import { sanitizeFileName } from "../artifacts/parse";
 import { buildProjectSnapshot, compareCodeUnits, type ProjectSnapshot } from "./graph";
 import { canonicalSourceId, findDuplicate } from "./identity";
 import { parseResearchCandidate, parseResearchRecord, type ResearchNoteInput } from "./parse";
@@ -11,6 +12,7 @@ import { validateRevisionResponse, type RevisionRequest } from "./revisionPolicy
 import type {
   ClaimRecord,
   EvidenceRecord,
+  QuestionRecord,
   ResearchDocumentRecord,
   ResearchProjectRecord,
   ResearchRecord,
@@ -118,7 +120,7 @@ function safePath(path: string): string {
 
 function safeTitle(title: string): string {
   const value = title.trim();
-  if (!value || value === "." || value === ".." || /[\\/\0\r\n]/.test(value)) throw new Error(`Unsafe research title: ${title}`);
+  if (!value || value === "." || hasPathTraversal(value) || /[\\\0\r\n]/.test(value)) throw new Error(`Unsafe research title: ${title}`);
   return value;
 }
 
@@ -135,7 +137,10 @@ function projectFolder(projectPath: string): string {
 }
 
 function recordPath(project: string, type: keyof typeof LAYOUT, title: string): string {
-  return `${projectFolder(project)}/${LAYOUT[type]}/${safeTitle(title)}.md`;
+  // Preserve the citation title in YAML. Only the file stem must be link-safe.
+  const stem = sanitizeFileName(safeTitle(title)).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  if (stem.startsWith(".")) throw new Error("Research title would create a hidden file");
+  return `${projectFolder(project)}/${LAYOUT[type]}/${stem}.md`;
 }
 
 function parentFolder(path: string): string {
@@ -244,6 +249,28 @@ export class ResearchRepository {
     if (!record.question) throw new Error("Research question must not be empty");
     await this.createRecord(record);
     return record;
+  }
+
+  async createQuestion(title: string, properties: Record<string, unknown>, notes: string, tags: string[], folder?: string): Promise<QuestionRecord> {
+    for (const key of Object.keys(properties)) {
+      if (!["project", "question", "status", "about"].includes(key)) throw new Error(`Put ${key} in the question body instead of properties.`);
+    }
+    const { record, issues } = parseResearchRecord({
+      path: "", frontmatter: { ...properties, type: "research-question", title }, body: notes,
+    });
+    if (record?.type !== "research-question" || issues.length) {
+      throw new Error(issues.map(({ message }) => message).join(". "));
+    }
+    const path = recordPath(record.project, record.type, record.title);
+    if (folder !== undefined && folder !== parentFolder(path)) throw new Error(`Use folder ${parentFolder(path)} or omit folder.`);
+    const snapshot = await this.loadProject(record.project);
+    if (record.about && ![snapshot.project, ...snapshot.sources, ...snapshot.evidence, ...snapshot.claims, ...snapshot.questions, ...snapshot.documents]
+      .some((item) => item.path === record.about)) throw new Error("about must link to a record in this project");
+    const existing = snapshot.questions.find((item) => item.question === record.question && item.about === record.about);
+    if (existing) throw new Error(`Research question already exists: ${existing.path}`);
+    const question = { ...record, path };
+    await this.createRecord(question, { notes, tags });
+    return question;
   }
 
   async importSource(projectPath: string, input: ImportSourceInput): Promise<ImportSourceResult> {
@@ -402,14 +429,14 @@ export class ResearchRepository {
     return parseDraftSections(note.body);
   }
 
-  private async createRecord(record: ResearchRecord): Promise<void> {
+  private async createRecord(record: ResearchRecord, detail?: { notes: string; tags: string[] }): Promise<void> {
     safePath(record.path);
     const folder = projectFolder(record.type === "research-project" ? record.path : record.project);
     const expectedParent = record.type === "research-project" ? folder : `${folder}/${LAYOUT[record.type]}`;
     if (parentFolder(record.path) !== expectedParent) throw new Error(`Research record is outside canonical layout: ${record.path}`);
     if (record.type === "research-project" && record.project !== record.path) throw new Error(`Research project must link to itself: ${record.path}`);
     try {
-      await this.io.createWithParents(record.path, renderResearchRecord(record));
+      await this.io.createWithParents(record.path, renderResearchRecord(record, detail));
     } catch (error) {
       if (error instanceof Error && /already exists/i.test(error.message)) throw new Error(`Research record already exists: ${record.path}`, { cause: error });
       throw error;

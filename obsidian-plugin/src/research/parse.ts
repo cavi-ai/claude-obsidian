@@ -95,6 +95,10 @@ function httpUrl(input: ResearchNoteInput, issues: ParseIssue[], key: string): s
 }
 
 function wikilink(input: ResearchNoteInput, issues: ParseIssue[], key: string, required = false): string | undefined {
+  if (Array.isArray(input.frontmatter?.[key])) {
+    issue(input, issues, "invalid-value", `${key} requires one quoted wikilink string containing the exact note path. Lists are invalid.`);
+    return undefined;
+  }
   const value = scalar(input, issues, key, required);
   if (value === undefined) return undefined;
   const match = value.match(/^\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]$/);

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { documentationGuide } from "./releaseLayout";
 import { App, stringifyYaml } from "obsidian";
 import { parse as parseYaml } from "yaml";
 import { VaultTools, assertVaultPath, type SemanticSearch } from "../src/mcp/vaultTools";
@@ -411,6 +413,117 @@ describe("note_create with ontology", () => {
     const vt = new VaultTools(app as never, { allowWrites: true, defaultFolder: "Claude", ontology: () => reg });
     return { app, vt };
   }
+
+  const workbench = new URL("../../agent-plugin/skills/research-workbench/SKILL.md", import.meta.url);
+  const guide = documentationGuide("research-workbench");
+  it.each([guide, ...(existsSync(new URL("../../agent-plugin/capabilities.json", import.meta.url)) ? [workbench] : [])])("executes the published question example in %s", async (file) => {
+    const { vt } = await ontologyTools();
+    const instructions = readFileSync(file, "utf8");
+    const example = JSON.parse(instructions.split("```json")[1]!.split("```")[0]!);
+    const { path: project } = JSON.parse(await vt.call("research_project_create", {
+      title: "Estuary", folder: "Research/Estuary", question: "What explains salinity changes?",
+    }));
+    await vt.call("note_create", example);
+    const snapshot = JSON.parse(await vt.call("research_project_read", { project }));
+    expect(snapshot.counts).toMatchObject({ questions: 1, issues: 0 });
+    const body = (await vt.call("note_read", { path: snapshot.paths.questions.items[0] })).split("---")[2]!;
+    expect(body.trim()).toBe(`# ${example.title}\n\n${example.properties.question}\n\n${example.content}`);
+    expect(JSON.parse(await vt.call("research_audit", { project }))).toEqual([]);
+    if (file === workbench) {
+      const names = vt.definitions().map(({ name }) => name).filter((name) => name.startsWith("research_"));
+      expect([...new Set(instructions.match(/\bresearch_[a-z_]+\b/g))].sort()).toEqual(names.sort());
+    }
+  });
+
+  async function study() {
+    const { app, vt } = await ontologyTools();
+    const project = JSON.parse(await vt.call("research_project_create", {
+      title: "Tides", question: "What changes?", folder: "Research/Tides",
+    })).path as string;
+    const title = "Q1: Seasonal effects";
+    const question = "Does rainfall explain the difference?";
+    const properties = { project: `[[${project}]]`, question, status: "open" };
+    const input = { title, content: `# ${title}\n\n## Question\n\n${question}\n\n## Scope\n\nThree estuaries.`, type: "research-question", properties };
+    return { app, vt, project, input };
+  }
+
+  it("registers one canonical question, without a second title, question or numbered copy", async () => {
+    const { app, vt, project, input } = await study();
+    await vt.call("note_create", input);
+    const path = "Research/Tides/Questions/Q1 Seasonal effects.md";
+    const markdown = await vt.call("note_read", { path });
+    const body = markdown.split("---")[2]!;
+    expect(body.trim()).toBe(input.content);
+    expect(markdown).toContain(`project: "[[${project}]]"`);
+    expect(JSON.parse(await vt.call("research_project_read", { project })).counts).toMatchObject({ questions: 1, issues: 0 });
+    expect(JSON.parse(await vt.call("research_audit", { project }))).toEqual([]);
+    await expect(vt.call("note_create", input)).rejects.toThrow(/already exists/);
+    await expect(vt.call("note_create", { ...input, title: "Q2" })).rejects.toThrow(/already exists/);
+    expect(app.vault.getMarkdownFiles()).toHaveLength(2);
+  });
+
+  it("keeps the supplied context and one visible question when generating headings", async () => {
+    const { vt, input } = await study();
+    const question = input.properties.question;
+    await vt.call("note_create", { ...input, title: question, content: "## Evidence needed\n\nMatched samples.", tags: ["hydrology"] });
+    const md = await vt.call("note_read", { path: "Research/Tides/Questions/Does rainfall explain the difference.md" });
+    expect(md).toContain("hydrology");
+    expect(md.split("---")[2]!.trim()).toBe(`# ${question}\n\n## Evidence needed\n\nMatched samples.`);
+  });
+
+  it("preserves scope and alternative explanations when the question doubles as its title", async () => {
+    const { vt, input, project } = await study();
+    const title = input.properties.question;
+    const context = "## Scope\n\nCompare three estuaries.\n\n## Alternative\n\nTest for a depth effect.";
+    const properties = { ...input.properties, about: `[[${project}]]` };
+    await vt.call("note_create", { ...input, title, properties, content: `# ${title}\r\n\r\n# ${title}\r\n## Question\n\n${title}\n\n${context}` });
+    const md = await vt.call("note_read", { path: "Research/Tides/Questions/Does rainfall explain the difference.md" });
+    expect(md.split("---")[2]!.trim()).toBe(`# ${title}\n\n${context}`);
+    expect(md).toContain(`about: "[[${project}]]"`);
+    expect(JSON.parse(await vt.call("research_audit", { project }))).toEqual([]);
+  });
+
+  it.each([
+    { project: ["[[Research/Tides/Project.md]]"] }, { project: undefined }, { project: "Research/Tides/Project.md" },
+    { project: "[[Outside/Project.md]]" }, { project: "[[../Project.md]]" }, { question: "  " }, { status: "done" },
+    { about: ["[[Research/Tides/Project.md]]"] }, { about: "[[Other/Sources/Study.md]]" },
+  ])("refuses invalid question metadata before writing %j", async (invalid) => {
+    const { app, vt, input } = await study();
+    await expect(vt.call("note_create", { ...input, properties: { ...input.properties, ...invalid } })).rejects.toThrow();
+    expect(app.vault.getMarkdownFiles()).toHaveLength(1);
+  });
+
+  it("reports a damaged question without creating a numbered copy or rewriting its project", async () => {
+    const { app, vt, project, input } = await study();
+    const path = "Research/Tides/Questions/Q1 Seasonal effects.md";
+    const damaged = `---\n${stringifyYaml({ type: input.type, title: input.title, ...input.properties, project: [input.properties.project] })}---\n\n${input.content}`;
+    app.vault.seed(path, damaged);
+    expect(JSON.parse(await vt.call("research_audit", { project }))).toContainEqual(expect.objectContaining({
+      path, rule: "invalid-record", explanation: expect.stringContaining("project requires one quoted wikilink"),
+    }));
+    await expect(vt.call("note_create", input)).rejects.toThrow(/already exists/);
+    await expect(vt.call("note_patch", { path, op: "replace", target: { kind: "frontmatter", key: "project" }, content: input.properties.project })).rejects.toThrow(/managed/);
+    await expect(vt.call("note_update", { path, content: input.content })).rejects.toThrow(/managed/);
+    expect(await vt.call("note_read", { path })).toBe(damaged);
+    expect(app.vault.getMarkdownFiles()).toHaveLength(2);
+  });
+
+  it("refuses wrong folders and generic creation of repository-owned records", async () => {
+    const { app, vt, input } = await study();
+    await expect(vt.call("note_create", { ...input, folder: "Other/Questions" })).rejects.toThrow(/Questions/);
+    await expect(vt.call("note_create", { ...input, type: "research-source" })).rejects.toThrow(/research_/);
+    expect(app.vault.getMarkdownFiles()).toHaveLength(1);
+  });
+
+  it("keeps the exact source title but uses a link-safe file name and refuses collisions", async () => {
+    const { vt, project } = await study();
+    const args = { project, title: "A: B [field] #1?", source_kind: "web", url: "https://example.org/a", captured_text: "First result" };
+    const result = JSON.parse(await vt.call("research_source_import", args));
+    expect(result.path).toBe("Research/Tides/Sources/A B field 1.md");
+    expect(await vt.call("note_read", { path: result.path })).toContain('title: "A: B [field] #1?"');
+    await expect(vt.call("research_source_import", { ...args, title: "A B field 1", url: "https://example.org/b", captured_text: "Other" })).rejects.toThrow(/already exists/);
+    expect(await vt.call("note_read", { path: result.path })).toContain("First result");
+  });
 
   it("writes type + validated properties into frontmatter", async () => {
     const { vt } = await ontologyTools();

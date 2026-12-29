@@ -9,7 +9,7 @@ const scriptExports = new Map([
   ["desktopExtension.ts", "PROXY_SOURCE"],
 ]);
 
-function encodeBytes(bytes) {
+export function encodeBytes(bytes) {
   // The last Z85 group is padded with zero bytes. The decoder receives the true length.
   const padded = Buffer.alloc(Math.ceil(bytes.length / 4) * 4);
   padded.set(bytes);
