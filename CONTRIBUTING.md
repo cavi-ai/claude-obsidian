@@ -71,8 +71,9 @@ in [Obsidian plugin CI](.github/workflows/obsidian-plugin-ci.yml), with the pinn
    mirror uses the bare version.
 2. Merge to `main`, then dispatch the **Release Obsidian plugin** workflow
    (`.github/workflows/release-obsidian-plugin.yml`) with that version.
-3. The workflow runs the release gate (typecheck, lint, tests, build),
-   verifies the version matches, mirrors `obsidian-plugin/` source and build
+3. The workflow verifies the version, runs the release gate (typecheck, lint,
+   tests, build), pins the commit under `obsidian-v<version>`, mirrors
+   `obsidian-plugin/` source and build
    config to `cavi-ai/companion-for-claude`, and pushes the version tag there.
 4. That tag triggers `release.yml` on `cavi-ai/companion-for-claude`, which
    builds from the mirrored source, attaches a build-provenance attestation, and
@@ -83,6 +84,11 @@ in [Obsidian plugin CI](.github/workflows/obsidian-plugin-ci.yml), with the pinn
    `community-plugins.json`.
 5. The development repository publishes the versioned documentation artifact
    under `obsidian-v<version>` and dispatches its verified release facts to CAVI Home.
+
+For a retry, rerun the original workflow run at the tagged commit. A workflow
+on a newer commit cannot replace that version's artifacts. If the mirror tag
+already exists and the development tag is missing, verify the original release
+commit before restoring the tag.
 
 ## Licensing and attribution
 
