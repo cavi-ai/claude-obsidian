@@ -1,7 +1,7 @@
 import { chatBackendForRuntime } from "./runtimeBackend";
 import type { PluginSettings } from "../types";
 import type { Provider, ProviderId, TaskRole, CompletionRequest } from "./types";
-import { AnthropicProvider } from "./anthropic";
+import { AnthropicProvider, type AnthropicProviderOptions } from "./anthropic";
 import { OllamaProvider } from "./ollama";
 import { ollamaKey, supportsOllamaChat } from "./localModels";
 import { OpenAICompatProvider } from "./openaiCompat";
@@ -15,6 +15,7 @@ import type { CliBackend } from "../cli/backends/types";
 import type { CliRuntime } from "../cli/runtime";
 import { readAnthropicEnv, type AnthropicEnv } from "./env";
 import { resolveModelId } from "../claude/models";
+import type { ModelCapabilities } from "../models/catalog";
 import {
   resolveUtilityForRuntime as applyUtilityRuntimePolicy,
   sanitizeEndpointForDisplay,
@@ -144,7 +145,7 @@ export class ProviderRouter {
   constructor(
     private settings: PluginSettings,
     private utilitySelectionResolver?: UtilitySelectionResolver,
-    private options: { isMobile?: boolean; cliRuntime?: CliRuntime | null; cliProvider?: CliProvider; codexProvider?: CliProvider; opencodeProvider?: CliProvider; agyProvider?: CliProvider; deviceProvider?: Provider } = {},
+    private options: { isMobile?: boolean; cliRuntime?: CliRuntime | null; cliProvider?: CliProvider; codexProvider?: CliProvider; opencodeProvider?: CliProvider; agyProvider?: CliProvider; deviceProvider?: Provider; modelCapabilities?: (modelId: string) => ModelCapabilities; refreshModelCatalog?: AnthropicProviderOptions["refreshModelCatalog"] } = {},
   ) {
     this.anthropicEnv = readAnthropicEnv();
     this.anthropic = new AnthropicProvider({
@@ -153,6 +154,10 @@ export class ProviderRouter {
       oauthToken: settings.oauthToken,
       baseUrl: settings.baseUrl,
       env: this.anthropicEnv,
+    }, {
+      ...(options.modelCapabilities ? { capabilities: options.modelCapabilities } : {}),
+      ...(options.refreshModelCatalog ? { refreshModelCatalog: options.refreshModelCatalog } : {}),
+      testModel: () => resolveModelId(settings.model, settings.customModel),
     });
     this.ollama = new OllamaProvider(settings.ollamaHost, settings.ollamaModel);
     this.openaiCompat = new OpenAICompatProvider(settings.openaiCompatHost, settings.openaiCompatModel, settings.openaiCompatKey);

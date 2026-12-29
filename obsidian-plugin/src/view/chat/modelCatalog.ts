@@ -5,7 +5,7 @@ import { chatBackendForRuntime } from "../../providers/runtimeBackend";
 import type { CliBackendId } from "../../providers/router";
 import type { CliModel } from "../../cli/modelDiscovery";
 import type { ClaudeModel, PluginSettings } from "../../types";
-import type { ClaudeModelRegistry } from "../../claude/modelRegistry";
+import type { ModelCatalog } from "../../models/catalog";
 import { cliModelChoices } from "../cliModelChoices";
 import type { ComposerHost } from "./hosts";
 import { cliEntries } from "./cliEntries";
@@ -90,7 +90,7 @@ export class ModelCatalogSource {
     private plugin: Pick<ComposerHost, "router" | "settings">,
     private claudeModel: () => string,
     private isMobile: boolean,
-    private claudeModels?: Pick<ClaudeModelRegistry, "models" | "refresh">,
+    private claudeModels?: Pick<ModelCatalog, "models" | "refresh">,
   ) {}
 
   selected(): string { return selectedModelValue(this.plugin.settings, this.claudeModel(), this.isMobile); }

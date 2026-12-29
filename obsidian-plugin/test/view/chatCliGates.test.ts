@@ -7,7 +7,8 @@ import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
 import type ClaudeCompanionPlugin from "../../src/main";
 import type { ChatCapabilities } from "../../src/providers/router";
 import { defaultChatControls } from "../../src/claude/chatControls";
-import { ClaudeModelRegistry } from "../../src/claude/modelRegistry";
+import type { ModelCatalog } from "../../src/models/catalog";
+import { catalogOver } from "../fakes/modelsApi";
 import { conversationFakes } from "../fakes/conversations";
 import { curatedModels } from "../fakes/curatedModels";
 
@@ -66,7 +67,7 @@ function pluginStub(settings: Partial<PluginSettings>, caps: ChatCapabilities, c
 }
 
 /** Render the composer controls row (model switcher, mode control, tune button) via the real renderControls(). */
-function renderedControls(settings: Partial<PluginSettings>, registry?: ClaudeModelRegistry) {
+function renderedControls(settings: Partial<PluginSettings>, registry?: ModelCatalog) {
   const plugin = pluginStub(settings, API, false);
   if (registry) plugin.claudeModels = () => registry;
   const view = new ChatView(new WorkspaceLeaf(new App()), plugin);
@@ -281,11 +282,32 @@ describe("ChatView composer control order", () => {
 });
 
 describe("ChatView composer model discovery", () => {
+  it("adds supported controls to the mounted composer after initial discovery", async () => {
+    const fetch = vi.fn(async () => ({ data: [{
+      type: "model", id: DEFAULT_SETTINGS.model, max_input_tokens: 350_000,
+      capabilities: { thinking: { supported: true, types: { enabled: { supported: true } } } },
+    }] }));
+    const registry = catalogOver(() => "test-credential", fetch);
+    const { controlsEl, view } = renderedControls({ chatBackend: "claude" }, registry);
+    const gauge = new FakeElement();
+    const { header } = view as unknown as { header: { mountUsage(parent: HTMLElement): void } };
+    header.mountUsage(gauge as unknown as HTMLElement);
+    const select = controlsEl.querySelector("select");
+    const thinking = () => controlsEl.querySelectorAll("button").find(button => button.getAttribute("aria-label") === "Extended thinking");
+    expect(thinking()).toBeUndefined();
+
+    await registry.refresh();
+
+    await vi.waitFor(() => expect(thinking()).toBeDefined());
+    expect(controlsEl.querySelector("select")).toBe(select);
+    expect(gauge.querySelector(".cc-usage-text")?.textContent).toContain("350k ctx");
+  });
+
   it.each([{ type: "pointerdown" }, { type: "keydown", key: " " }])("refreshes the mounted select on $type", async event => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const fetch = vi.fn(async () => ({ data: [{ type: "model", id: "claude-first-test-model" }] }));
-      const registry = new ClaudeModelRegistry({ identity: () => "test-credential", fetch });
+      const registry = catalogOver(() => "test-credential", fetch);
       const { controlsEl } = renderedControls({ chatBackend: "claude" }, registry);
       const select = controlsEl.querySelector("select")!;
       const options = () => select.querySelectorAll("option").map(option => option.getAttribute("value"));

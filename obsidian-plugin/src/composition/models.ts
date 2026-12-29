@@ -1,14 +1,29 @@
-// Wires the Claude model list: fetched from the Models API only on the direct API backends with a credential.
+// Picker discovery is limited to Claude API chat. Routed Anthropic requests can also refresh the catalog.
 
 import type ClaudeCompanionPlugin from "../main";
-import { ClaudeModelRegistry } from "../claude/modelRegistry";
+import { CLAUDE_MODELS } from "../claude/models";
+import { mergeModelLists, parseModelList, undatedModelId } from "../claude/modelList";
+import { ModelCatalog } from "../models/catalog";
 
-export type ModelsHost = Pick<ClaudeCompanionPlugin, "router" | "settings">;
+export type ModelsHost = Pick<ClaudeCompanionPlugin, "app" | "router" | "settings">;
 
-export function buildClaudeModels(host: ModelsHost): ClaudeModelRegistry {
+const STORE_KEY = "companion-model-catalog";
+
+export function buildClaudeModels(host: ModelsHost): ModelCatalog {
   const backendUsesApi = (): boolean => host.settings.chatBackend === "auto" || host.settings.chatBackend === "claude";
-  return new ClaudeModelRegistry({
-    identity: () => (backendUsesApi() ? host.router().anthropic.modelsIdentity() : null),
-    fetch: () => host.router().anthropic.listModels(),
+  return new ModelCatalog({
+    source: {
+      identity: () => host.router().anthropic.modelsIdentity(),
+      canDiscover: backendUsesApi,
+      scope: () => host.router().anthropic.modelsScope(),
+      list: async () => parseModelList(await host.router().anthropic.listModels()),
+      canonicalId: undatedModelId,
+    },
+    baseline: CLAUDE_MODELS,
+    merge: mergeModelLists,
+    store: {
+      load: () => host.app.loadLocalStorage(STORE_KEY) as unknown,
+      save: (snapshot) => host.app.saveLocalStorage(STORE_KEY, snapshot),
+    },
   });
 }

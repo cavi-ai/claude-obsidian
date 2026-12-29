@@ -1,4 +1,6 @@
-import { CLAUDE_MODELS } from "../../src/claude/models";
+import { reportedCatalog } from "./modelsApi";
 
-/** A plugin `claudeModels()` accessor that always returns the curated list. */
-export const curatedModels = () => ({ models: () => CLAUDE_MODELS, refresh: async () => false });
+const catalog = reportedCatalog();
+
+/** A plugin `claudeModels()` accessor: the curated picker list, with the limits and request fields of MODELS_API_RESPONSE. */
+export const curatedModels = () => catalog;

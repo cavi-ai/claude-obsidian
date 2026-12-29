@@ -7,6 +7,7 @@ import { AnthropicProvider, buildRequestBody } from "../src/providers/anthropic"
 import type { ResolvedAuth } from "../src/providers/auth";
 import type { AnthropicToolDef, CompletionRequest } from "../src/providers/types";
 import { toApiMessages } from "../src/conversations/store";
+import { capsOf } from "./fakes/modelsApi";
 
 const apiKeyAuth: ResolvedAuth = { credential: "sk-ant-api-test", scheme: "key", baseUrl: "https://api.anthropic.com", isOAuth: false };
 const oauthAuth: ResolvedAuth = { credential: "sk-ant-oat-test", scheme: "bearer", baseUrl: "https://api.anthropic.com", isOAuth: true };
@@ -122,7 +123,7 @@ describe("buildRequestBody", () => {
   });
 
   it("keeps supported model-aware fields (temperature/thinking) working", () => {
-    const body = JSON.parse(buildRequestBody({ ...baseReq, temperature: 0.2, thinking: { type: "adaptive" }, thinkingDisplay: "summarized" }, true, apiKeyAuth));
+    const body = JSON.parse(buildRequestBody({ ...baseReq, temperature: 0.2, thinking: { type: "adaptive" }, thinkingDisplay: "summarized" }, true, apiKeyAuth, capsOf(baseReq.model)));
     expect(body.temperature).toBe(0.2);
     expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
   });
@@ -130,23 +131,23 @@ describe("buildRequestBody", () => {
   it.each(["claude-opus-5-5", "claude-fable-5-1", "claude-fable-5"])(
     "drops thinking the model cannot turn off for %s (utility calls send disabled)",
     (model) => {
-      const disabled = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "disabled" } }, false, apiKeyAuth));
+      const disabled = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "disabled" } }, false, apiKeyAuth, capsOf(model)));
       expect(disabled).not.toHaveProperty("thinking");
-      const budget = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "enabled", budget_tokens: 2048 } }, false, apiKeyAuth));
+      const budget = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "enabled", budget_tokens: 2048 } }, false, apiKeyAuth, capsOf(model)));
       expect(budget).not.toHaveProperty("thinking");
-      const adaptive = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "adaptive" }, thinkingDisplay: "summarized" }, false, apiKeyAuth));
+      const adaptive = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "adaptive" }, thinkingDisplay: "summarized" }, false, apiKeyAuth, capsOf(model)));
       expect(adaptive.thinking).toEqual({ type: "adaptive", display: "summarized" });
     },
   );
 
   it("maps a utility call's disabled thinking to between_tools on Sonnet 5.5 and caps effort at high", () => {
-    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "claude-sonnet-5-5", thinking: { type: "disabled" }, thinkingDisplay: "omitted", outputConfig: { effort: "xhigh" } }, false, apiKeyAuth));
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "claude-sonnet-5-5", thinking: { type: "disabled" }, thinkingDisplay: "omitted", outputConfig: { effort: "xhigh" } }, false, apiKeyAuth, capsOf("claude-sonnet-5-5")));
     expect(body.thinking).toEqual({ type: "between_tools" });
     expect(body.output_config).toEqual({ effort: "high" });
   });
 
   it("still sends disabled thinking to models that accept it", () => {
-    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "claude-sonnet-5", thinking: { type: "disabled" } }, false, apiKeyAuth));
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "claude-sonnet-5", thinking: { type: "disabled" } }, false, apiKeyAuth, capsOf("claude-sonnet-5")));
     expect(body.thinking).toEqual({ type: "disabled" });
   });
 
@@ -161,10 +162,37 @@ describe("buildRequestBody", () => {
   ])(
     "omits temperature for %s before sending the Anthropic request",
     (model) => {
-      const body = JSON.parse(buildRequestBody({ ...baseReq, model, temperature: 0.2 }, false, apiKeyAuth));
+      const body = JSON.parse(buildRequestBody({ ...baseReq, model, temperature: 0.2 }, false, apiKeyAuth, capsOf(model)));
       expect(body).not.toHaveProperty("temperature");
     },
   );
+
+  it("turns thinking off for a Haiku 5.5 utility call and caps its effort at high", () => {
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "claude-haiku-5-5", thinking: { type: "disabled" }, outputConfig: { effort: "max" } }, false, apiKeyAuth, capsOf("claude-haiku-5-5")));
+    expect(body.thinking).toEqual({ type: "disabled" });
+    expect(body.output_config).toEqual({ effort: "high" });
+  });
+
+  it.each([{ type: "disabled" }, { type: "adaptive" }, { type: "enabled", budget_tokens: 2048 }] as const)("sends required fields only for an unreported model with $type thinking", thinking => {
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model: "vendor-model-1", temperature: 0.2, thinking, outputConfig: { effort: "high" } }, false, apiKeyAuth));
+    expect(body).not.toHaveProperty("temperature");
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("output_config");
+    expect(body).toMatchObject({ model: "vendor-model-1", max_tokens: baseReq.maxTokens });
+  });
+
+  it("drops adaptive thinking and effort for a budget-only model", () => {
+    const model = "claude-haiku-4-5-20251001";
+    const body = JSON.parse(buildRequestBody({ ...baseReq, model, thinking: { type: "adaptive" }, outputConfig: { effort: "high" } }, true, apiKeyAuth, capsOf(model)));
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("output_config");
+  });
+
+  it("keeps a fixed thinking budget when an adaptive model also reports budget support", () => {
+    const thinking = { type: "enabled", budget_tokens: 2048 } as const;
+    const body = JSON.parse(buildRequestBody({ ...baseReq, maxTokens: 4096, thinking }, true, apiKeyAuth, capsOf(baseReq.model)));
+    expect(body.thinking).toEqual(thinking);
+  });
 });
 
 // ---- streaming behavior (window.fetch mocked) ----
@@ -202,13 +230,14 @@ describe("AnthropicProvider auth transport consistency", () => {
       apiKey: "sk-ant-api-active",
       oauthToken: "sk-ant-oat-unused",
       baseUrl: "",
-    });
+    }, { testModel: () => "claude-opus-5-6" });
 
     await subject.test();
     await subject.stream(baseReq, { onText: vi.fn() });
 
     const testHeaders = requestUrlMock.mock.calls[0]?.[0].headers as Record<string, string>;
     const chatHeaders = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(JSON.parse(requestUrlMock.mock.calls[0]?.[0].body as string)).toMatchObject({ model: "claude-opus-5-6", max_tokens: 1 });
     expect(testHeaders["x-api-key"]).toBe("sk-ant-api-active");
     expect(chatHeaders["x-api-key"]).toBe("sk-ant-api-active");
     expect(testHeaders).not.toHaveProperty("authorization");
@@ -235,7 +264,7 @@ describe("AnthropicProvider auth transport consistency", () => {
       apiKey: "sk-ant-api-unused",
       oauthToken: "sk-ant-oat-active",
       baseUrl: "",
-    });
+    }, { testModel: () => "claude-opus-5-6" });
     const onToolUse = vi.fn();
 
     await subject.test();

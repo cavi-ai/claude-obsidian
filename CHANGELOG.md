@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - YouTube clips get summaries, chapter counts, and timestamped key moments from embedded transcripts or optional YouTube caption retrieval.
 
+### Changed
+- Thinking, effort, temperature, and context-window limits come from the provider's model list instead of a built-in table: Claude Haiku 5.5 and later models work once the API lists them, Claude Haiku 4.5 thinks with a token budget, and effort offers only the levels the model accepts.
+- **Save & test connection** pings the selected model.
+- The session total shows tokens without a cost for a model that has no price on record.
+
 ## [0.52.0] — 2026-12-20
 
 ### Added
