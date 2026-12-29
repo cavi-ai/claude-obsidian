@@ -84,7 +84,9 @@ export function buildEnrichment(host: EnrichmentHost): SourceEnrichmentControlle
     enrichApp: host.app,
     ...(typeof DOMParser === "undefined" ? {} : {
       captureWeb: (url: string) => captureWebSource(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
-      fetchTranscript: (url: string) => fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),
+      fetchTranscript: async (url: string) => host.settings.sourceFetchYoutubeCaptions === true
+        ? fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown))
+        : null,
     }),
     vault: {
       cachedRead: (path) => {

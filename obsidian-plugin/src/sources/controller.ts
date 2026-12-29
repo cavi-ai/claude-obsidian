@@ -411,7 +411,7 @@ export class SourceEnrichmentController {
       this.markEnrichRecentlyWritten(res.file.path, lifecycleGeneration);
       if (activityId) {
         const detail = res.captionsUnavailable
-          ? "Typed as video. YouTube captions unavailable."
+          ? "Typed as video. Transcript summary unavailable."
           : res.readFromPage ? `Typed as ${res.type}, read from its page` : `Typed as ${res.type}`;
         this.deps.activity().finish(activityId, {
           completed: 1,

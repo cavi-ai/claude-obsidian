@@ -26,6 +26,39 @@ const YOUTUBE_CLIP = [
 ].join("\n");
 
 describe("enrichCapture — YouTube clips", () => {
+  it.each([
+    ["source URL", YOUTUBE_CLIP.replace("abc123XYZ00", "otherVideo1")],
+    ["transcript", YOUTUBE_CLIP + "**0:00** · Tides.\n**0:30** · Waves."],
+  ])("leaves a clip retryable if its %s changes during basic enrichment", async (field, updated) => {
+    const app = new App();
+    const file = app.vault.seed("Clippings/Tide Talk.md", YOUTUBE_CLIP);
+    const enrich = enrichCapture({
+      ...deps(app, async () => {
+        await app.vault.modify(file, updated);
+        return JSON.stringify({ summary: "A talk from Ocean Lab." });
+      }),
+      fetchTranscript: async () => null,
+    }, { kind: "markdown", path: file.path, basename: file.basename, content: YOUTUBE_CLIP });
+
+    await expect(enrich).rejects.toThrow(`${field} changed`);
+    expect(await app.vault.read(file)).toBe(updated);
+  });
+
+  it.each([
+    ["a".repeat(198) + "🌊!", "a".repeat(198) + "🌊!"],
+    ["Tides ".repeat(32) + "underwater currents", "Tides ".repeat(32).trimEnd() + "…"],
+  ])("keeps whole characters and words in the short summary (%#)", async (summary, expected) => {
+    const app = new App();
+    const content = YOUTUBE_CLIP + "**0:00** · Tides.\n**0:30** · Waves.";
+    const file = app.vault.seed("Clippings/Tide Talk.md", content);
+    const reply = JSON.stringify({ summary, chapters: [{ start: "0:00", title: "Tides" }] });
+    await enrichCapture(deps(app, async () => reply), { kind: "markdown", path: file.path, basename: file.basename, content });
+    const saved = await app.vault.read(file);
+    expect(parseYaml(/^---\n([\s\S]*?)\n---/.exec(saved)?.[1] ?? "")).toMatchObject({
+      summary: expected, transcript_summary: summary,
+    });
+  });
+
   it("writes caption-grounded fields while preserving clip metadata and body", async () => {
     const app = new App();
     const file = app.vault.seed("Clippings/Tide Talk.md", YOUTUBE_CLIP);

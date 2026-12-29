@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- YouTube clips automatically get transcript summaries, chapter counts, and timestamped key moments through the configured utility model.
+- YouTube clips get summaries, chapter counts, and timestamped key moments from embedded transcripts or optional YouTube caption retrieval.
 
 ## [0.52.0] — 2026-12-20
 

@@ -273,6 +273,8 @@ export interface PluginSettings {
   sourceCaptureEnabled: boolean;
   /** Auto-enrich files as they appear in the inbox folder (vs. manual command only). */
   sourceEnrichOnCreate: boolean;
+  /** Allow source enrichment to contact YouTube for missing transcripts. */
+  sourceFetchYoutubeCaptions: boolean;
   /** Append one line per enrichment phase to a diagnostics log, to find where a crash happened. */
   enrichmentDiagnostics: boolean;
   /** One-time consent for auto-enriching inbox files with the utility model ("ask" until the user chooses). */
@@ -421,6 +423,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 
   sourceCaptureEnabled: true,
   sourceEnrichOnCreate: true,
+  sourceFetchYoutubeCaptions: false,
   enrichmentDiagnostics: false,
   sourceCaptureConsent: "ask",
   sourceInboxFolder: "Clippings",

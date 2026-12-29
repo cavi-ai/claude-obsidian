@@ -5,7 +5,7 @@
 
 import { replyJson } from "../providers/replyJson";
 import { embedJson, escapeHtml, page } from "./page";
-import { formatTime, parseTime, transcriptLines, youtubeLink, type Transcript } from "./transcript";
+import { formatTime, parseTime, transcriptLines, youtubeLink, type Transcript, type TranscriptSegment } from "./transcript";
 
 export interface Chapter {
   start: number;
@@ -237,15 +237,34 @@ document.querySelectorAll("[data-jump]").forEach(function (b) {
 });
 `;
 
+/** Reserve a row for each jump, then spend the remaining budget in transcript order. */
+function embeddedSegments(map: ChapterMap, transcript: Transcript): TranscriptSegment[] {
+  const targets = new Set([...map.chapters.map((c) => c.start), ...map.moments.map((m) => m.time)]);
+  const perTarget = Math.floor(MAX_EMBED / Math.max(1, targets.size));
+  const reserved = new Map<TranscriptSegment, number>();
+  let remaining = MAX_EMBED;
+  for (const segment of transcript.segments) {
+    if (!targets.size) break;
+    if (!targets.delete(segment.start)) continue;
+    const size = Math.min(perTarget, segment.text.length);
+    reserved.set(segment, size);
+    remaining -= size;
+  }
+
+  const rows: TranscriptSegment[] = [];
+  for (const segment of transcript.segments) {
+    remaining += reserved.get(segment) ?? 0;
+    if (!remaining) continue;
+    const text = segment.text.slice(0, remaining).replace(/[\uD800-\uDBFF]$/, "");
+    if (text) rows.push({ start: segment.start, text });
+    remaining -= text.length;
+  }
+  return rows;
+}
+
 /** The chapter map as a self-contained page with the transcript embedded. */
 export function renderChapterMap(map: ChapterMap, input: Pick<VideoInput, "title" | "channel" | "url" | "transcript">): string {
-  const segments: Array<{ start: number; text: string }> = [];
-  let size = 0;
-  for (const s of input.transcript.segments) {
-    if (size + s.text.length > MAX_EMBED) break;
-    segments.push({ start: s.start, text: s.text });
-    size += s.text.length;
-  }
+  const segments = embeddedSegments(map, input.transcript);
   const chapters = map.chapters.map((c) =>
     `<button type="button" class="lv-chapter" data-jump="${c.start}"><span class="lv-time">${formatTime(c.start)}</span><span class="lv-title">${escapeHtml(c.title)}</span>${c.summary ? `<span class="lv-desc">${escapeHtml(c.summary)}</span>` : ""}</button>`,
   ).join("\n");

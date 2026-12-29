@@ -5,6 +5,7 @@ import { getSchema, type SchemaOverrides } from "./registry";
 import { parseCsvMeta } from "./csvMeta";
 import { extractFields, type ExtractCompletionOpts } from "./extract";
 import { sanitize } from "../memory/sanitize";
+import { clampSummary } from "../text";
 import { sourceFrontmatter, buildSidecarNote } from "./sourceNote";
 import { applySourceFrontmatter, mergeSourceMarkdown, sourceProperties } from "./frontmatterMerge";
 import { sanitizeFileName } from "../artifacts/parse";
@@ -227,8 +228,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
     const title = typeof prefilled.title === "string" ? prefilled.title : capture.basename;
     const video = await enrichVideo(deps, transcript, title);
     Object.assign(derived, video);
-    const summary = video.transcript_summary;
-    prefilled.summary ??= summary.length <= 200 ? summary : `${summary.slice(0, 199).trimEnd()}…`;
+    prefilled.summary ??= clampSummary(video.transcript_summary);
   }
   deps.assertActive?.();
   const { fields } = await extractFields(schema, content, derived, { complete: deps.complete }, 2, prefilled);
@@ -257,10 +257,10 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
       sourceFrontmatter(record, deps.baseTags, deps.resolveTags),
       (frontmatter, current) => {
         deps.assertActive?.();
-        if ((pageBody !== undefined || transcript) && parseClipUrl(current) !== noteUrl) {
+        if ((pageBody !== undefined || videoUrl) && parseClipUrl(current) !== noteUrl) {
           throw new ClipPageError("This clip's source URL changed while enrichment was running. No changes were saved. Retry from the Source Inbox.");
         }
-        if (transcript && JSON.stringify(parseTranscript(prepareSourceMarkdown(current).body)) !== JSON.stringify(noteTranscript)) {
+        if (videoUrl && JSON.stringify(parseTranscript(prepareSourceMarkdown(current).body)) !== JSON.stringify(noteTranscript)) {
           throw new ClipPageError("This clip's transcript changed while enrichment was running. No changes were saved. Retry from the Source Inbox.");
         }
         const context = { captureBasename: capture.basename };

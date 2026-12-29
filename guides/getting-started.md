@@ -169,17 +169,20 @@ advanced live-vault API.
    import the **Companion: video** template into Obsidian Web Clipper.
 2. In the Source Inbox options, enable **Source capture** and
    **Auto-enrich new clips**. Approve automatic enrichment when prompted.
-3. Save a YouTube video with the template and open the saved note to see its
+3. To retrieve missing transcripts, enable **Fetch YouTube captions** under
+   **Capture & search → Source capture**. This sends the video URL to YouTube
+   during enrichment, even with a local model. It is off by default.
+4. Save a YouTube video with the template and open the saved note to see its
    Properties.
 
-Companion uses a timestamped transcript from the clip when available and
-otherwise tries to fetch YouTube captions. The configured
+Companion uses a timestamped transcript from the clip first. The configured
 [utility model](local-models.md#routing-cheap-work-locally) analyzes the
 transcript, processing long transcripts in sections. The note gets a short
 `summary`, a fuller `transcript_summary`, timestamped `key_moments`, and a
 `chapters` count. Existing note text and properties are preserved.
 
-If captions are unavailable, Companion still tries basic enrichment and shows
+If the clip has no transcript and caption retrieval is off or fails,
+Companion still tries basic enrichment and shows
 **Transcript summary unavailable** in Source Inbox. Open the clip and run
 **Open living view for this source** to retry the transcript and build an
 interactive chapter map.

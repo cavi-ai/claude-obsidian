@@ -237,6 +237,11 @@ export function buildLivingSources(host: LivingSourcesHost): LivingSources {
     app: host.app,
     folder: () => host.settings.artifactFolder,
     selection: () => host.utilityRouting().resolveSession(),
+    lifecycleGuard: () => {
+      const routing = host.utilityRouting();
+      const generation = routing.lifecycleGeneration();
+      return () => routing.assertLifecycleActive(generation);
+    },
     // Page parsing needs a DOM; without one, video notes must carry their transcript.
     ...(typeof DOMParser === "undefined" ? {} : {
       transcript: (url: string) => fetchVideoTranscript(url, requestUrlCaptureIo(requestUrl, htmlToMarkdown)),

@@ -17,6 +17,7 @@ import { InboxView, INBOX_VIEW_TYPE } from "../../src/view/InboxView";
 import { summarizeAndTag } from "../../src/indexing/autoTagger";
 import { OrganizeReviewModal } from "../../src/view/OrganizeReviewModal";
 import { SourceEnrichmentController } from "../../src/sources/controller";
+import * as youtube from "../../src/living/youtube";
 import { optimizeFeature } from "../fakes/view";
 
 interface PrivateEnrich {
@@ -139,6 +140,58 @@ afterEach(() => {
 });
 
 describe("source enrichment wiring", () => {
+  it("keeps automatic YouTube requests separate from utility model approval", async () => {
+    vi.stubGlobal("DOMParser", class {});
+    const { app, plugin, router } = mobilePlugin();
+    const captions = vi.spyOn(youtube, "fetchVideoTranscript").mockResolvedValue({
+      segments: [{ start: 0, text: "Tides." }, { start: 30, text: "Waves." }], chapters: [],
+    });
+    const content = "---\ntype: video\nsource: https://youtu.be/abc123XYZ00\ntitle: Tide Talk\nchannel: Ocean Lab\n---\nOcean Lab talk.";
+    vi.spyOn(router, "completeResolved").mockImplementation(async (selected, request) => ({
+      provider: selected.provider,
+      text: request.user.includes("<transcript>")
+        ? JSON.stringify({ summary: "Tides and waves.", chapters: [{ start: "0:00", title: "Tides" }] })
+        : JSON.stringify({ summary: "Ocean Lab talk." }),
+    }));
+    try {
+      const controller = enrichmentController(plugin);
+      const enrich = async (name: string, body = content) => {
+        const file = app.vault.seed(`Clippings/${name}.md`, body);
+        expect(await controller.enrichFile(file, false, "automatic")).toEqual({ status: "enriched" });
+        return app.vault.read(file);
+      };
+      expect(await enrich("Basic")).toContain("summary: Ocean Lab talk.");
+      expect(await enrich("Embedded", content + "\n**0:00** · Tides.\n**0:30** · Waves.")).toContain("transcript_summary: Tides and waves.");
+      expect(captions).not.toHaveBeenCalled();
+      plugin.settings.sourceFetchYoutubeCaptions = true;
+      expect(await enrich("Approved")).toContain("transcript_summary: Tides and waves.");
+      plugin.settings.sourceFetchYoutubeCaptions = false;
+      expect(await enrich("Revoked")).not.toContain("transcript_summary:");
+      expect(captions).toHaveBeenCalledTimes(1);
+    } finally {
+      plugin.onunload();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["next section", "repair", "final write"])("stops a living chapter map at unload before the %s", async (step) => {
+    const { app, plugin, router } = mobilePlugin({ utilityBackend: "claude" });
+    const first = step === "next section" ? "Tides. ".repeat(3500) : "Tides.";
+    const original = `---\ntype: video\n---\n**0:00** · ${first}\n**0:30** · Waves.`;
+    const file = app.vault.seed("Sources/Tide Talk.md", original, { frontmatter: { type: "video" } });
+    const reply = JSON.stringify({ summary: "Tides and waves.", chapters: [{ start: "0:00", title: "Tides" }] });
+    const complete = vi.spyOn(router.anthropic, "complete").mockResolvedValue(reply).mockImplementationOnce(async () => {
+      plugin.onunload();
+      plugin.utilityRouting().start();
+      return step === "repair" ? "invalid" : reply;
+    });
+
+    await plugin.livingSources().open(file);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(await app.vault.read(file)).toBe(original);
+    expect(app.vault.getMarkdownFiles().some((f) => f.path.includes("Living views/"))).toBe(false);
+  });
+
   it.each([true, false])("respects auto-enrichment (%s) for a queued YouTube clip", async (enabled) => {
     vi.useFakeTimers();
     const app = new App();
