@@ -1,4 +1,5 @@
 import type { ClaudeModel } from "../types";
+import { distinctModels } from "../providers/localModels";
 
 export interface FetchedModel {
   id: string;
@@ -30,13 +31,7 @@ function createdMs(model: FetchedModel): number {
 
 /** Curated entries first (keeping label and hint), then fetched-only models newest first. */
 export function mergeModelLists(fetched: FetchedModel[], curated: ClaudeModel[]): ClaudeModel[] {
-  const seen = new Set(curated.map((m) => m.id));
-  const extra: FetchedModel[] = [];
-  for (const model of fetched) {
-    if (seen.has(model.id)) continue;
-    seen.add(model.id);
-    extra.push(model);
-  }
+  const extra = [...fetched];
   extra.sort((a, b) => createdMs(b) - createdMs(a));
-  return [...curated, ...extra.map(({ id, label }) => ({ id, label }))];
+  return distinctModels([...curated, ...extra.map(({ id, label }) => ({ id, label }))]);
 }

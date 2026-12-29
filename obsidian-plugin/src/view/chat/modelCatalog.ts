@@ -1,6 +1,6 @@
 import { CLAUDE_MODELS, modelLabel, resolveModelId } from "../../claude/models";
 import { DEVICE_MODELS } from "../../device/models";
-import { mergeDetectedModels } from "../../providers/localModels";
+import { distinctModels, mergeDetectedModels } from "../../providers/localModels";
 import { chatBackendForRuntime } from "../../providers/runtimeBackend";
 import type { CliBackendId } from "../../providers/router";
 import type { CliModel } from "../../cli/modelDiscovery";
@@ -8,9 +8,10 @@ import type { ClaudeModel, PluginSettings } from "../../types";
 import type { ClaudeModelRegistry } from "../../claude/modelRegistry";
 import { cliModelChoices } from "../cliModelChoices";
 import type { ComposerHost } from "./hosts";
+import { cliEntries } from "./cliEntries";
 
 export interface ModelChoice { value: string; label: string }
-export interface ModelChoiceGroup { backend: PluginSettings["chatBackend"]; label: string; choices: ModelChoice[] }
+export interface ModelChoiceGroup { backend: PluginSettings["chatBackend"] | "claude-routes"; label: string; choices: ModelChoice[] }
 export interface ModelDiscovery { ollama?: string[]; endpoint?: string[]; codex?: CliModel[]; opencode?: CliModel[]; agy?: CliModel[] }
 
 export const MODEL_BACKEND_LABELS: Record<PluginSettings["chatBackend"], string> = {
@@ -21,13 +22,13 @@ export const MODEL_BACKEND_LABELS: Record<PluginSettings["chatBackend"], string>
 export function selectedModelValue(settings: PluginSettings, claudeModel: string, isMobile: boolean): string {
   const backend = chatBackendForRuntime(settings.chatBackend, isMobile);
   switch (backend) {
-    case "codex-cli": return `codex-cli:${settings.codexModel}`;
-    case "opencode-cli": return `opencode-cli:${settings.opencodeModel}`;
-    case "agy-cli": return `agy-cli:${settings.agyModel}`;
+    case "codex-cli": return `codex-cli:${settings.codexModel.trim()}`;
+    case "opencode-cli": return `opencode-cli:${settings.opencodeModel.trim()}`;
+    case "agy-cli": return `agy-cli:${settings.agyModel.trim()}`;
     case "device": return `device:${settings.deviceChatModel}`;
-    case "local": return `ollama:${settings.ollamaModel}`;
-    case "custom": return `custom:${settings.openaiCompatModel}`;
-    default: return `${backend}:${claudeModel}`;
+    case "local": return `ollama:${settings.ollamaModel.trim()}`;
+    case "custom": return `custom:${settings.openaiCompatModel.trim()}`;
+    default: return `${backend}:${claudeModel.trim() || resolveModelId(settings.model, settings.customModel)}`;
   }
 }
 
@@ -35,23 +36,34 @@ export function selectedModelValue(settings: PluginSettings, claudeModel: string
 export function modelCatalog(input: {
   settings: PluginSettings; claudeModel: string; isMobile: boolean;
   availableCli?: CliBackendId[]; detected?: ModelDiscovery; claudeModels?: ClaudeModel[];
-}): ModelChoiceGroup[] {
-  const { settings, claudeModel, isMobile } = input;
+}, layout: "routes" | "picker" = "routes"): ModelChoiceGroup[] {
+  const { settings, isMobile } = input;
   const detected = input.detected ?? {};
   const models = input.claudeModels ?? CLAUDE_MODELS;
-  const claude = new Map(models.map(model => [model.id, model.label]));
   const configured = resolveModelId(settings.model, settings.customModel);
-  if (configured && !claude.has(configured)) claude.set(configured, modelLabel(configured, models));
-  if (claudeModel && !claude.has(claudeModel)) claude.set(claudeModel, modelLabel(claudeModel, models));
-  const group = (backend: ModelChoiceGroup["backend"], choices: ModelChoice[]): ModelChoiceGroup => ({ backend, label: MODEL_BACKEND_LABELS[backend], choices });
-  const claudeChoices = (backend: "auto" | "claude" | "claude-cli"): ModelChoice[] => [...claude].map(([id, label]) => ({ value: `${backend}:${id}`, label }));
-  const groups = [group("auto", claudeChoices("auto")), group("claude", claudeChoices("claude"))];
+  const claudeModel = input.claudeModel.trim() || configured;
+  const claude = distinctModels([...models, ...[configured, claudeModel].map(id => ({ id, label: modelLabel(id, models) }))]);
+  const group = (backend: PluginSettings["chatBackend"], choices: ModelChoice[]): ModelChoiceGroup => ({ backend, label: MODEL_BACKEND_LABELS[backend], choices });
+  const available = (id: CliBackendId) => !isMobile && (input.availableCli?.includes(id) || settings.chatBackend === id);
+  const routes: Array<"auto" | "claude" | "claude-cli"> = ["auto", "claude"];
+  if (available("claude-cli")) routes.push("claude-cli");
+  const claudeGroup = (backend: typeof routes[number]) => group(backend, claude.map(({ id, label }) => ({ value: `${backend}:${id}`, label })));
+  // Both pickers list each Claude model on the active connection once. A
+  // connection shortcut keeps the chat's model, including a custom ID.
+  const primary = routes.find(id => id === settings.chatBackend) ?? "claude";
+  const groups: ModelChoiceGroup[] = layout === "routes" ? routes.map(claudeGroup) : [
+    { ...claudeGroup(primary), backend: "claude", label: primary === "auto" ? "Claude · Auto" : MODEL_BACKEND_LABELS[primary] },
+    {
+      backend: "claude-routes", label: `Use ${modelLabel(claudeModel, claude)} via`,
+      choices: routes.filter(id => id !== primary).map(id => ({ value: `${id}:${claudeModel}`, label: MODEL_BACKEND_LABELS[id] })),
+    },
+  ];
   if (!isMobile) {
-    for (const backend of ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"] as const) {
-      if (!input.availableCli?.includes(backend) && settings.chatBackend !== backend) continue;
+    for (const backend of ["codex-cli", "opencode-cli", "agy-cli"] as const) {
+      if (!available(backend)) continue;
       const detectedFor = backend === "codex-cli" ? detected.codex ?? [] : backend === "agy-cli" ? detected.agy ?? [] : detected.opencode ?? [];
       const configuredFor = backend === "codex-cli" ? settings.codexModel : backend === "agy-cli" ? settings.agyModel : settings.opencodeModel;
-      groups.push(group(backend, backend === "claude-cli" ? claudeChoices(backend) : cliModelChoices(
+      groups.push(group(backend, cliModelChoices(
         detectedFor,
         configuredFor,
         MODEL_BACKEND_LABELS[backend],
@@ -84,11 +96,8 @@ export class ModelCatalogSource {
   selected(): string { return selectedModelValue(this.plugin.settings, this.claudeModel(), this.isMobile); }
 
   snapshot(): ModelChoiceGroup[] {
-    const router = this.plugin.router();
-    const availableCli = ([
-      ["claude-cli", router.claudeCli], ["codex-cli", router.codexCli], ["opencode-cli", router.opencodeCli], ["agy-cli", router.agyCli],
-    ] as const).filter(([, provider]) => provider?.available?.()).map(([id]) => id);
-    return modelCatalog({ settings: this.plugin.settings, claudeModel: this.claudeModel(), isMobile: this.isMobile, availableCli, detected: this.detected, ...(this.claudeModels ? { claudeModels: this.claudeModels.models() } : {}) });
+    const availableCli = this.isMobile ? [] : cliEntries(this.plugin.router()).filter(({ provider }) => provider.available?.()).map(({ backend }) => backend.id);
+    return modelCatalog({ settings: this.plugin.settings, claudeModel: this.claudeModel(), isMobile: this.isMobile, availableCli, detected: this.detected, ...(this.claudeModels ? { claudeModels: this.claudeModels.models() } : {}) }, "picker");
   }
 
   async refresh(update: (groups: ModelChoiceGroup[]) => void, failed?: () => void): Promise<void> {

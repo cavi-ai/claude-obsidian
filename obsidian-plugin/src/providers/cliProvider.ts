@@ -8,6 +8,7 @@ import type { CliChild } from "../cli/session";
 import { runCliCompletion } from "../cli/completion";
 import type { CliModel } from "../cli/modelDiscovery";
 import { systemWithSchema } from "./schemaPrompt";
+import { distinctModels } from "./localModels";
 
 export interface CliProbe {
   executable: string;
@@ -95,7 +96,7 @@ export class CliProvider implements Provider {
     this.modelDiscovery = (async () => {
       const found = await runtime.find(this.backend);
       if (!found) throw new Error(this.notFoundMessage());
-      const models = await runtime.listModels!(this.backend, found.executable);
+      const models = distinctModels(await runtime.listModels!(this.backend, found.executable));
       this.modelCache = { models, at: Date.now() };
       return models;
     })().finally(() => { this.modelDiscovery = null; });

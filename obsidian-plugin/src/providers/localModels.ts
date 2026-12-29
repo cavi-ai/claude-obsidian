@@ -1,5 +1,19 @@
-// Shared model-list assembly for the local providers (Ollama, OpenAI-compatible).
-// Pure; the settings dropdowns and every chat model picker key off this.
+// Shared by the chat and settings pickers. Model IDs are scoped to a provider.
+
+/** Keep the first label for an ID. Distinguish different snapshots with the same display name. */
+export function distinctModels<T extends { id: string; label: string }>(models: T[]): T[] {
+  const seen = new Map<string, T>();
+  const labels = new Set<string>();
+  for (const model of models) {
+    const id = model.id.trim();
+    if (!id || seen.has(id)) continue;
+    const name = model.label.trim() || id;
+    const label = labels.has(name.toLowerCase()) ? `${name} · ${id}` : name;
+    labels.add(label.toLowerCase());
+    seen.set(id, { ...model, id, label });
+  }
+  return [...seen.values()];
+}
 
 /**
  * The models a local backend can offer: what the server reported, plus the
@@ -7,19 +21,11 @@
  * it stays selectable — that covers a server that is down and one whose model
  * list has changed since the id was saved.
  */
-export function mergeDetectedModels(detected: string[], configured: string): string[] {
-  const models: string[] = [];
+export function mergeDetectedModels(detected: unknown[], configured = ""): string[] {
   const seen = new Set<string>();
-  const push = (raw: string): void => {
-    const model = raw.trim();
-    if (!model || seen.has(model)) return;
-    seen.add(model);
-    models.push(model);
-  };
-  for (const model of detected) push(model);
+  for (const raw of detected) {
+    if (typeof raw === "string" && raw.trim()) seen.add(raw.trim());
+  }
   const current = configured.trim();
-  // Only prepend when the server did not report it — a detected list keeps the
-  // server's own ordering.
-  if (current && !seen.has(current)) models.unshift(current);
-  return models;
+  return current && !seen.has(current) ? [current, ...seen] : [...seen];
 }

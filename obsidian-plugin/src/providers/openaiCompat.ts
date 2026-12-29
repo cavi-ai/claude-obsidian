@@ -3,10 +3,11 @@ import type { StreamHandlers } from "../types";
 import { type ApiMessage, type CompletionRequest, type Provider, type ProviderStatus, ProviderError, isAbort, textContent } from "./types";
 import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
+import { mergeDetectedModels } from "./localModels";
 
 function modelIds(json: unknown): string[] {
   const result = json as { data?: Array<{ id?: string }> } | null;
-  return (result?.data ?? []).map((model) => model.id ?? "").filter(Boolean);
+  return mergeDetectedModels((result?.data ?? []).map((model) => model?.id));
 }
 
 /**

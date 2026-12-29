@@ -9,6 +9,7 @@ import { DEVICE_MODELS, DEVICE_MAX_INPUT_TOKENS, DEVICE_MAX_OUTPUT_TOKENS } from
 import { MODEL_BACKEND_LABELS, ModelCatalogSource } from "./modelCatalog";
 import { ModelPickerModal } from "../ModelPickerModal";
 import { chatBackendForRuntime } from "../../providers/runtimeBackend";
+import { cliEntries } from "./cliEntries";
 import { credentialSetupInputs, needsCredentialSetup } from "../../providers/setupState";
 import type { ChatControls } from "../../claude/chatControls";
 import type { ChatSession } from "./chatSession";
@@ -353,52 +354,41 @@ export class HeaderControls {
     this.writeGrantPillEl?.toggleClass("is-on", this.agentWriteAlways);
   }
 
-  /**
-   * Apply a model-switcher choice. Picking a `ollama:<model>` entry routes the
-   * chat to that local model (backend → local); picking a Claude model routes
-   * back to Claude (backend → auto, so it still falls back to local when needed).
-   */
+  /** Split only the route prefix. Local tags and custom IDs can contain colons. */
   async onModelSelect(value: string): Promise<void> {
-    const route = /^(auto|claude|claude-cli):/.exec(value);
-    if (route && (!Platform.isMobile || route[1] !== "claude-cli")) {
-      this.plugin.settings.chatBackend = route[1] as "auto" | "claude" | "claude-cli";
-      this.controls.model = value.slice(route[0].length);
-      if (this.plugin.claudeModels().models().some(model => model.id === this.controls.model)) this.plugin.settings.model = this.controls.model;
-      else { this.plugin.settings.model = "custom"; this.plugin.settings.customModel = this.controls.model; }
-    } else if (!Platform.isMobile && value.startsWith("codex-cli:")) {
-      this.plugin.settings.codexModel = value.slice("codex-cli:".length);
-      this.plugin.settings.chatBackend = "codex-cli";
-    } else if (!Platform.isMobile && value.startsWith("opencode-cli:")) {
-      this.plugin.settings.opencodeModel = value.slice("opencode-cli:".length);
-      this.plugin.settings.chatBackend = "opencode-cli";
-    } else if (!Platform.isMobile && value.startsWith("agy-cli:")) {
-      this.plugin.settings.agyModel = value.slice("agy-cli:".length);
-      this.plugin.settings.chatBackend = "agy-cli";
-    } else if (value.startsWith("device:")) {
-      const model = DEVICE_MODELS.find((m) => m.id === value.slice("device:".length));
-      if (!model) return;
-      this.plugin.settings.deviceChatModel = model.id;
-      this.plugin.settings.chatBackend = "device";
-    } else if (value.startsWith("ollama:")) {
-      this.plugin.settings.ollamaModel = value.slice("ollama:".length);
-      this.plugin.settings.chatBackend = "local";
-    } else if (value.startsWith("custom:")) {
-      // The picker now lists every endpoint model, so the choice has to land in
-      // settings — the router reads openaiCompatModel, not the select value.
-      this.plugin.settings.openaiCompatModel = value.slice("custom:".length);
-      this.plugin.settings.chatBackend = "custom";
+    const { settings } = this.plugin;
+    const split = value.indexOf(":");
+    const route = value.substring(0, split);
+    const id = value.slice(split + 1);
+    if (Platform.isMobile && route.endsWith("-cli")) return;
+    if (route === "auto" || route === "claude" || route === "claude-cli") {
+      settings.chatBackend = route;
+      this.controls.model = id;
+      if (id !== settings.customModel.trim()) {
+        const known = this.plugin.claudeModels().models().some(model => model.id === id);
+        settings.model = known ? id : "custom";
+        settings.customModel = known ? "" : id;
+      }
+    } else if (route === "codex-cli" || route === "opencode-cli" || route === "agy-cli") {
+      settings[route === "codex-cli" ? "codexModel" : route === "agy-cli" ? "agyModel" : "opencodeModel"] = id;
+      settings.chatBackend = route;
+    } else if (route === "device") {
+      if (!DEVICE_MODELS.some(model => model.id === id)) return;
+      settings.deviceChatModel = id;
+      settings.chatBackend = route;
+    } else if (route === "ollama") {
+      settings.ollamaModel = id;
+      settings.chatBackend = "local";
+    } else if (route === "custom") {
+      settings.openaiCompatModel = id;
+      settings.chatBackend = route;
     } else {
       this.controls.model = value;
-      if (this.plugin.settings.chatBackend === "local" || this.plugin.settings.chatBackend === "custom" || this.plugin.settings.chatBackend === "device" || this.plugin.settings.chatBackend === "codex-cli" || this.plugin.settings.chatBackend === "opencode-cli" || this.plugin.settings.chatBackend === "agy-cli") this.plugin.settings.chatBackend = "auto";
+      if (settings.chatBackend !== "claude" && settings.chatBackend !== "claude-cli") settings.chatBackend = "auto";
     }
     await this.plugin.saveSettings();
     const router = this.plugin.router();
-    const activeBackend = this.plugin.settings.chatBackend;
-    const cli = activeBackend === "claude-cli" ? router.claudeCli
-      : activeBackend === "codex-cli" ? router.codexCli
-      : activeBackend === "opencode-cli" ? router.opencodeCli
-      : activeBackend === "agy-cli" ? router.agyCli
-      : null;
+    const cli = cliEntries(router).find(({ backend }) => backend.id === settings.chatBackend)?.provider;
     if (cli && !cli.hasCredentials?.() && cli.available?.() && cli.refresh) {
       void cli.refresh().then(() => {
         this.deps.renderKnobs();
@@ -411,7 +401,6 @@ export class HeaderControls {
     this.refreshModelLabel();
     this.refreshCapabilityIndicators(); // provider changed → gates + reasoning
     this.updateUsageBar();
-    void this.refreshBackendPill();
   }
 
   /** Re-derive agent capability + reasoning state for the controls row (async, backend-aware). */

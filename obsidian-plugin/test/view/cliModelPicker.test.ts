@@ -27,6 +27,18 @@ function setup(backend: "codex-cli" | "opencode-cli") {
 }
 
 describe("CLI chat model picker", () => {
+  it("preserves a custom ID across connections and replaces its override on an explicit model change", async () => {
+    const { header, settings, chat } = setup("codex-cli");
+    settings.customModel = "gateway/model:stable";
+    await header.onModelSelect("claude-cli:gateway/model:stable");
+    expect(settings.customModel).toBe("gateway/model:stable");
+    expect(chat.controls.model).toBe("gateway/model:stable");
+    await header.onModelSelect("claude:claude-opus-4-6");
+    expect(settings.model).toBe("claude-opus-4-6");
+    expect(settings.customModel).toBe("");
+    expect(chat.controls.model).toBe(settings.model);
+  });
+
   it.each([
     ["claude", "anthropic", DEFAULT_SETTINGS.model, "API", "Claude API", "Claude Sonnet 5.5"],
     ["device", "device", "qwen3-0.6b", "On-device", "On-device GPU", "Qwen3 0.6B"],

@@ -53,6 +53,14 @@ function runtime(overrides: Partial<CliRuntime>): CliRuntime {
 }
 
 describe("CLI model discovery cache", () => {
+  it("keeps the picker and header labels consistent for snapshots and repeated IDs", async () => {
+    const provider = new CliProvider(codexBackend, runtime({ listModels: async () => [
+      { id: "alpha", label: "Alpha" }, { id: " alpha ", label: "Other" }, { id: "snap", label: "Alpha" },
+    ] }));
+    expect(await provider.listModels()).toEqual([{ id: "alpha", label: "Alpha" }, { id: "snap", label: "Alpha · snap" }]);
+    expect(provider.modelLabel("snap")).toBe("Alpha · snap");
+  });
+
   it("shares discovery between pickers, keeps labels, and refreshes on request", async () => {
     let calls = 0;
     const p = new CliProvider(codexBackend, runtime({ listModels: async () => [{ id: `m-${++calls}`, label: `Model ${calls}` }] }));

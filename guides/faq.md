@@ -99,12 +99,14 @@ More in [claude-code-bridge.md](claude-code-bridge.md#troubleshooting).
 
 ## Which models can I use?
 
-The chat header’s model picker groups choices by backend: Claude API and Auto,
-available desktop CLIs, configured local endpoints, and on-device models. The
-composer repeats the same choices on wide panes. Local endpoints and CLI backends
-can supply their own model lists; the current configured model remains available.
-With a direct API credential, the Claude choices also include the models the
-Models API reports for it.
+The chat header lists each Claude model once. Picking another Claude model keeps
+the current Claude connection. Use the shortcuts below the list to switch the
+same model between Auto, Claude API and Claude Code when available. Wide panes
+offer the same choices in the composer.
+
+Search by name, model ID or provider. A direct API credential adds models from
+the Models API. Desktop CLIs, local endpoints and on-device models have separate
+lists. Detect keeps your saved model even if the server omits it.
 
 Use **Custom model id** in provider settings for a Claude or gateway model outside
 the built-in list. See [models and authentication](auth.md#models).
