@@ -36,31 +36,40 @@ jobs:
             exit 1
           fi
 
-      # `skip` covers the mirror side only. An already-published community-store
-      # release is a backfill, not a re-cut, so the run continues and finishes
-      # the CAVI artifact and its dispatch — both are idempotent.
+      # Backfills must build the exact commit that supplied the original release.
       - name: Resolve release state
         id: state
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./obsidian-plugin/manifest.json').version")"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TRIGGER="${{ github.event.inputs.version }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TRIGGER="${INPUT_VERSION:?Missing release version}"
           else
             TRIGGER="${GITHUB_REF_NAME#obsidian-v}"
           fi
+          node obsidian-plugin/tools/verifyVersion.mjs "$TRIGGER"
+          TAG_STATE="$(node obsidian-plugin/tools/verify-release-tag.mjs "$TRIGGER" --allow-new)"
+          MIRROR=cavi-ai/companion-for-claude
+          SKIP=false
+          if gh release view "$TRIGGER" --repo "$MIRROR" >/dev/null 2>&1; then
+            SKIP=true
+          else
+            # Distinguish an unused version from a failed lookup or a pending mirror release.
+            gh api "repos/$MIRROR/git/matching-refs/tags/$TRIGGER" |
+              jq -e --arg ref "refs/tags/$TRIGGER" 'all(.[]; .ref != $ref)' >/dev/null || {
+                echo "::error::Cannot confirm that mirror tag $TRIGGER is available."
+                exit 1
+              }
+          fi
+          if [ "$TAG_STATE" = missing ] && { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$SKIP" = true ]; }; then
+            echo "::error::An existing release requires its original obsidian-v$TRIGGER tag."
+            exit 1
+          fi
           echo "version=$TRIGGER" >> "$GITHUB_OUTPUT"
-          if ! gh release view "$TRIGGER" --repo cavi-ai/companion-for-claude >/dev/null 2>&1; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "::notice::Release $TRIGGER already published; nothing to mirror for this tag."
-          echo "skip=true" >> "$GITHUB_OUTPUT"
-          if [ "$TRIGGER" != "$VERSION" ]; then
-            echo "::notice::Tag version $TRIGGER predates the current manifest version $VERSION."
-          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "tag_state=$TAG_STATE" >> "$GITHUB_OUTPUT"
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6.1.1
@@ -84,10 +93,18 @@ jobs:
           pnpm run build
           test -f main.js
 
-      # manifest, package.json, versions.json, and CHANGELOG must agree with the trigger.
-      - name: Verify version lockstep
-        working-directory: obsidian-plugin
-        run: pnpm run verify:version "${{ steps.state.outputs.version }}"
+      # Reserve the verified commit before changing the mirror. A competing push
+      # to this tag must fail without overwriting the other release.
+      - name: Pin the release commit
+        env:
+          VERSION: ${{ steps.state.outputs.version }}
+          TAG_STATE: ${{ steps.state.outputs.tag_state }}
+        run: |
+          set -euo pipefail
+          if [ "$TAG_STATE" = missing ]; then
+            git push origin "HEAD:refs/tags/obsidian-v$VERSION"
+          fi
+          node obsidian-plugin/tools/verify-release-tag.mjs "$VERSION"
 
       - name: Mirror source into the release repo
         if: steps.state.outputs.skip != 'true'
@@ -152,18 +169,6 @@ jobs:
           echo "::error::Release $VERSION never appeared. Check the Release workflow on cavi-ai/companion-for-claude."
           exit 1
 
-      # Dispatch-cut releases left the monorepo untagged; a GITHUB_TOKEN push can't re-trigger this workflow.
-      - name: Tag the monorepo
-        run: |
-          set -euo pipefail
-          TAG="obsidian-v${{ steps.state.outputs.version }}"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "::notice::$TAG already exists."
-            exit 0
-          fi
-          git tag "$TAG"
-          git push origin "refs/tags/$TAG"
-
       # The CAVI release artifact belongs to this development repository; the
       # Obsidian community release carries only main.js, manifest.json, styles.css.
       - name: Publish the CAVI release artifact
@@ -199,10 +204,11 @@ jobs:
             --commit "$COMMIT" \
             --artifact-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${NAME}" \
             --artifact-sha256 "$SHA256" > "$RUNNER_TEMP/cavi-release-envelope.json"
+          node obsidian-plugin/tools/verify-release-tag.mjs "$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ARTIFACT" "$ARTIFACT.sha256" --clobber
           else
-            gh release create "$TAG" "$ARTIFACT" "$ARTIFACT.sha256" \
+            gh release create "$TAG" "$ARTIFACT" "$ARTIFACT.sha256" --verify-tag \
               --title "$TAG" \
               --notes "Companion for Claude ${VERSION}. Full notes: https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md"
           fi
