@@ -1,7 +1,8 @@
 import { hasPathTraversal } from "../paths";
 import { sanitizeFileName } from "../artifacts/parse";
+import { fnv1aHex } from "../hashing";
 import { buildProjectSnapshot, compareCodeUnits, type ProjectSnapshot } from "./graph";
-import { canonicalSourceId, findDuplicate } from "./identity";
+import { canonicalSourceId, findDuplicate, normalizeUrl } from "./identity";
 import { parseResearchCandidate, parseResearchRecord, type ResearchNoteInput } from "./parse";
 import { renderResearchRecord } from "./render";
 import { upsertInterpretation } from "./interpretation";
@@ -30,6 +31,7 @@ export interface ResearchRepositoryIO {
   listMarkdown(): Promise<ResearchNoteInput[]>;
   listProjectMarkdown?(projectPath: string): Promise<ResearchNoteInput[]>;
   pathExists?(path: string): boolean;
+  fillWebCapture?(source: ResearchSourceRecord, text: string, fingerprint: string): Promise<void>;
   createWithParents(path: string, content: string): Promise<void>;
   updateFrontmatter(path: string, mutator: (frontmatter: Record<string, unknown>) => void): Promise<void>;
   updateText?(path: string, updater: (content: string) => string): Promise<void>;
@@ -61,7 +63,7 @@ export interface ImportSourceInput {
   discoveryProvenance?: DiscoverySourceProvenance[];
 }
 
-export type ImportSourceResult = { kind: "created"; path: string } | { kind: "duplicate"; path: string };
+export type ImportSourceResult = { kind: "created"; path: string } | { kind: "duplicate"; path: string; captured?: true };
 
 export interface LoadProjectOptions {
   /** Re-read binary assets to detect source drift. Expensive; use only for an explicit audit. */
@@ -139,7 +141,10 @@ function projectFolder(projectPath: string): string {
 
 function recordPath(project: string, type: keyof typeof LAYOUT, title: string): string {
   // Preserve the citation title in YAML. Only the file stem must be link-safe.
-  const stem = sanitizeFileName(safeTitle(title)).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  const full = safeTitle(title);
+  const name = sanitizeFileName(full, 81);
+  // Keep filenames stable across retries and distinguish long titles sharing a prefix.
+  const stem = name.length <= 80 ? name : name.slice(0, 71).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "-" + fnv1aHex(full);
   if (stem.startsWith(".")) throw new Error("Research title would create a hidden file");
   return `${projectFolder(project)}/${LAYOUT[type]}/${stem}.md`;
 }
@@ -331,6 +336,13 @@ export class ResearchRepository {
     const canonicalId = canonicalSourceId(candidate);
     if (canonicalId) candidate.canonicalId = canonicalId;
     const duplicate = findDuplicate(candidate, project.sources);
+    if (duplicate?.sourceKind === "web" && candidate.sourceKind === "web" && duplicate.url && candidate.url
+        && normalizeUrl(duplicate.url) === normalizeUrl(candidate.url)
+        && !duplicate.asset && !duplicate.contentFingerprint && duplicate.capturedContent === undefined
+        && candidate.capturedContent?.trim() && fingerprint && this.io.fillWebCapture) {
+      await this.io.fillWebCapture(duplicate, candidate.capturedContent, fingerprint);
+      return { kind: "duplicate", path: duplicate.path, captured: true };
+    }
     if (duplicate) return { kind: "duplicate", path: duplicate.path };
     await this.createRecord(candidate);
     return { kind: "created", path: candidate.path };

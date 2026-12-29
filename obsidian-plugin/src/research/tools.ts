@@ -151,7 +151,7 @@ export class ResearchTools {
       autoCapture = false;
       try {
         const captured = await this.captureWeb(url);
-        if (captured) {
+        if (captured?.markdown.trim()) {
           capturedContent = captured.markdown;
           autoCapture = true;
           if (!authors.length && captured.author) authors = [captured.author];
@@ -169,7 +169,7 @@ export class ResearchTools {
       ...(published ? { published } : {}), ...(publication ? { publication } : {}), ...(abstract ? { abstract } : {}),
     });
     const extras: Record<string, unknown> = {};
-    if (autoCapture !== undefined) extras.captured = autoCapture;
+    if (autoCapture !== undefined) extras.captured = result.kind === "created" ? autoCapture : result.captured === true;
     if (zoteroResolved !== undefined) extras.zotero_resolved = zoteroResolved;
     // Freshly created sources get the same summary/key-claims/topics pass a
     // clipped source gets; a duplicate already carries (or skips) its own.

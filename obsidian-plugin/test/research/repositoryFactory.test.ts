@@ -1,12 +1,54 @@
 import { describe, expect, it, vi } from "vitest";
 import { App, stringifyYaml } from "obsidian";
 import { createResearchRepository } from "../../src/research/repositoryFactory";
+import { ResearchTools } from "../../src/research/tools";
 
 const projectPath = "Research/P/Project.md";
 const project = { title: "Current project", type: "research-project", project: `[[${projectPath}]]`, question: "Does it hold?", stage: "read", status: "active" };
 const note = (frontmatter: Record<string, unknown>, body: string) => `---\n${stringifyYaml(frontmatter)}---\n\n${body}\n`;
 
 describe("research repository vault reads", () => {
+  it("fills a metadata-only web record on retry and never replaces captured text or notes", async () => {
+    const app = new App();
+    app.vault.seed(projectPath, note(project, "# Current project"));
+    const repo = createResearchRepository(app, { ensureFolder: async () => undefined });
+    const capture = vi.fn().mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ markdown: "Observed $& tide 🌊." })
+      .mockResolvedValueOnce({ markdown: "Different page" });
+    const tools = new ResearchTools(repo, capture);
+    const run = async () => JSON.parse(await tools.call("research_source_import", {
+      project: projectPath, title: "Tides", source_kind: "web", url: "https://example.org/tides",
+    }));
+    const first = await run();
+    expect(first).toMatchObject({ kind: "created", captured: false });
+    const file = app.vault.getMarkdownFiles().find(f => f.path === first.path)!;
+    await app.vault.process(file, raw => raw + "Personal notes.\n");
+    expect(await run()).toMatchObject({ kind: "duplicate", path: first.path, captured: true });
+    const saved = await app.vault.read(file);
+    expect(saved).toContain("Personal notes.");
+    expect(saved).toContain("content_fingerprint:");
+    expect((await repo.loadProject(projectPath)).sources).toMatchObject([{ capturedContent: "Observed $& tide 🌊." }]);
+    expect(await run()).toMatchObject({ kind: "duplicate", path: first.path, captured: false });
+    expect(await app.vault.read(file)).toBe(saved);
+  });
+
+  it("leaves a changed URL untouched during a retry", async () => {
+    const app = new App();
+    app.vault.seed(projectPath, note(project, "# Current project"));
+    const repo = createResearchRepository(app, { ensureFolder: async () => undefined });
+    const source = { title: "Tides", sourceKind: "web" as const, url: "https://example.org/tides" };
+    const { path } = await repo.importSource(projectPath, source);
+    const file = app.vault.getMarkdownFiles().find(f => f.path === path)!;
+    const edited = (await app.vault.read(file)).replaceAll(source.url, "https://example.org/other");
+    const process = app.vault.process.bind(app.vault);
+    vi.spyOn(app.vault, "process").mockImplementationOnce(async (target, update) => {
+      await app.vault.modify(target, edited);
+      return process(target, update);
+    });
+    await expect(repo.importSource(projectPath, { ...source, capturedContent: "Old page" })).rejects.toThrow(/changed/);
+    expect(await app.vault.read(file)).toBe(edited);
+  });
+
   it("reads frontmatter and body from the same content while metadata lags", async () => {
     const app = new App();
     app.vault.seed(projectPath, note(project, "# Current project"), { frontmatter: { ...project, title: "Old project" } });

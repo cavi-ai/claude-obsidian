@@ -63,8 +63,10 @@ fields by moving, overwriting or recreating a record.
 
 Keep the original source title, including punctuation. For a vault clipping,
 pass its path as `asset` and its full text as `captured_text` in
-`research_source_import`. Reuse returned duplicates. Verify the captured
-text, source and locator before reviewing evidence. Keep speculative
+`research_source_import`. Retry an incomplete web capture with the same URL.
+The retry fills missing text in the original note and preserves annotations.
+Reuse the returned path and verify the saved text, source and locator before
+reviewing evidence. Keep speculative
 material distinct from evidence supporting a claim.
 
 ## Claim statuses

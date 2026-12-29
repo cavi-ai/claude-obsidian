@@ -135,6 +135,19 @@ test("research bridge registers ten questions, preserves titles and completes a 
     await expect(view.locator(".markdown-preview-view h1")).toHaveText("Q1 Seasonal effects");
     await expect(view.locator(".inline-title:visible, h1:visible").filter({ hasText: "Q1 Seasonal effects" })).toHaveCount(1);
     await view.screenshot({ path: testInfo.outputPath("research-question-reading.png"), animations: "disabled" });
+    const title = "Q11: How does salinity change after rain?";
+    await call("note_create", {
+      type: "research-question", title, content: "Compare matched tides.",
+      properties: { project: `[[${project}]]`, status: "open", question: title },
+    });
+    await page.evaluate(() => (window as unknown as { app: Host }).app.workspace.openLinkText(
+      "Research/Estuary/Questions/Q11 How does salinity change after rain.md", "", false,
+    ));
+    await expect(view.locator(".markdown-preview-view").getByText("Compare matched tides.", { exact: true })).toBeVisible();
+    const headings = view.locator(".inline-title:visible, .HyperMD-header-1:visible, h1:visible").filter({ hasText: "salinity change after rain" });
+    await expect(headings).toHaveCount(1);
+    await expect(headings).toContainText(title);
+    await view.screenshot({ path: testInfo.outputPath("question-punctuation.png"), animations: "disabled" });
   } finally {
     await harness.close();
   }

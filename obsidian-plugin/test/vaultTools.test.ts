@@ -546,6 +546,22 @@ describe("note_create with ontology", () => {
     expect(app.vault.getMarkdownFiles()).toHaveLength(1);
   });
 
+  it("keeps sources and questions distinct beyond the filename limit", async () => {
+    const { vt, project, input } = await study();
+    const prefix = "Seasonal samples ".repeat(6);
+    for (const region of ["North", "South"]) {
+      const title = prefix + region;
+      const args = { project, title, source_kind: "web", url: "https://example.org/" + region, captured_text: region };
+      const { path } = JSON.parse(await vt.call("research_source_import", args));
+      expect(path.split("/").pop()!.length).toBeLessThanOrEqual(83);
+      expect(await vt.call("note_read", { path })).toContain(title);
+      expect(JSON.parse(await vt.call("research_source_import", args))).toEqual({ kind: "duplicate", path });
+      await vt.call("note_create", { ...input, title: title + "?", properties: { ...input.properties, question: "What changed in " + region + "?" } });
+    }
+    const snapshot = JSON.parse(await vt.call("research_project_read", { project }));
+    expect(snapshot.counts).toMatchObject({ questions: 2, sources: 2, issues: 0 });
+  });
+
   it("keeps the exact source title but uses a link-safe file name and refuses collisions", async () => {
     const { vt, project } = await study();
     const args = { project, title: "A: B [field] #1?", source_kind: "web", url: "https://example.org/a", captured_text: "First result" };

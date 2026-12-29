@@ -15,7 +15,7 @@ export function normalizeArxivId(value: string): string {
     .toLowerCase();
 }
 
-function normalizeUrl(value: string): string {
+export function normalizeUrl(value: string): string {
   const trimmed = value.trim();
   try {
     const url = new URL(trimmed);

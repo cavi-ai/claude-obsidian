@@ -63,6 +63,10 @@ function questionBody(title: string, question: string, notes: string): string {
   return [heading, stated ? "" : question, rest.join("\n")].filter(Boolean).join("\n\n");
 }
 
+export function captureSection(text: string): string {
+  return `## Captured content\n\n<!-- cavi:capture version=1 chars=${text.length} -->\n${text}\n<!-- cavi:capture:end -->`;
+}
+
 export function renderResearchRecord(record: ResearchRecord, detail?: { notes: string; tags: string[] }): string {
   const common: FrontmatterData = { title: record.title, type: record.type, project: wikilink(record.project) };
   let frontmatter: FrontmatterData;
@@ -77,7 +81,7 @@ export function renderResearchRecord(record: ResearchRecord, detail?: { notes: s
       frontmatter = { ...common, source_kind: record.sourceKind, canonical_id: record.canonicalId, url: record.url, asset: record.asset ? wikilink(record.asset) : undefined, content_fingerprint: record.contentFingerprint, doi: record.doi, arxiv_id: record.arxivId, zotero_key: record.zoteroKey, authors: record.authors, published: record.published, publication: record.publication, abstract: record.abstract, open_access_url: record.openAccessUrl, discovery_provenance: record.discoveryProvenance ? JSON.stringify(record.discoveryProvenance) : undefined };
       body = record.capturedContent === undefined
         ? "# Research source\n\n## Notes"
-        : `# Research source\n\n## Captured content\n\n<!-- cavi:capture version=1 chars=${record.capturedContent.length} -->\n${record.capturedContent}\n<!-- cavi:capture:end -->\n\n## Notes`;
+        : `# Research source\n\n${captureSection(record.capturedContent)}\n\n## Notes`;
       break;
     case "evidence":
       frontmatter = { ...common, source: wikilink(record.source), source_fingerprint: record.sourceFingerprint, locator_kind: record.locatorKind, locator_value: record.locatorValue, review_state: record.reviewState, model: record.model };
