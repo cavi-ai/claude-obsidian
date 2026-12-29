@@ -163,6 +163,30 @@ configuration, or enables MCP writes. See
 [claude-code-bridge.md](claude-code-bridge.md) for manual recovery and the
 advanced live-vault API.
 
+## Clip a YouTube video
+
+1. Run **Open source inbox** in Obsidian and use **Set up Web Clipper** to
+   import the **Companion: video** template into Obsidian Web Clipper.
+2. In the Source Inbox options, enable **Source capture** and
+   **Auto-enrich new clips**. Approve automatic enrichment when prompted.
+3. To retrieve missing transcripts, enable **Fetch YouTube captions** under
+   **Capture & search → Source capture**. This sends the video URL to YouTube
+   during enrichment, even with a local model. It is off by default.
+4. Save a YouTube video with the template and open the saved note to see its
+   Properties.
+
+Companion uses a timestamped transcript from the clip first. The configured
+[utility model](local-models.md#routing-cheap-work-locally) analyzes the
+transcript, processing long transcripts in sections. The note gets a short
+`summary`, a fuller `transcript_summary`, timestamped `key_moments`, and a
+`chapters` count. Existing note text and properties are preserved.
+
+If the clip has no transcript and caption retrieval is off or fails,
+Companion still tries basic enrichment and shows
+**Transcript summary unavailable** in Source Inbox. Open the clip and run
+**Open living view for this source** to retry the transcript and build an
+interactive chapter map.
+
 ## Next steps
 
 - [agent-mode.md](agent-mode.md) — the loop, the tools, the guardrails.

@@ -98,6 +98,7 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   tidyAutoApply: "advanced",
   sourceCaptureEnabled: "basic",
   sourceEnrichOnCreate: "advanced",
+  sourceFetchYoutubeCaptions: "advanced",
   enrichmentDiagnostics: "advanced",
   sourceCaptureConsent: "advanced",
   sourceInboxFolder: "advanced",

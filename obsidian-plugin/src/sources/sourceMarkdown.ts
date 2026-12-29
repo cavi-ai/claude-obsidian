@@ -86,7 +86,8 @@ const STRING_FIELDS = new Set(["title", "summary", "description", "author", "sit
 
 /** Only repair scalar punctuation and list indentation whose meaning is unambiguous. */
 function repairYaml(yaml: string): string {
-  return yaml.replace(/^\t+(?=- )/gm, (tabs) => "  ".repeat(tabs.length)).replace(
+  return yaml.replace(/^(author|authors|channel):[ \t]+(@\w+)(?=[ \t]*(?:#|$))/gm, '$1: "$2"')
+    .replace(/^\t+(?=- )/gm, (tabs) => "  ".repeat(tabs.length)).replace(
     /^(\w+):[ \t]+([^\n\r]+)$/gm,
     (line: string, key: string, value: string) => STRING_FIELDS.has(key)
       && !['"', "'", "[", "]", "{", "|", ">", "!", "&", "*"].includes(value[0] ?? "") && !value.includes("#") && /:\s/.test(value)
