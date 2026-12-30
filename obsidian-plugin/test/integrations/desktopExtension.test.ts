@@ -294,6 +294,25 @@ describe("Claude Desktop extension proxy", () => {
     expect(replies[3]).toMatchObject({ id: 4, error: { code: -32601, message: expect.stringContaining("2026-07-28") } });
   });
 
+  it("rejects malformed requests before serving discovery or accepting subscriptions", async () => {
+    const replies = await runProxy(home().env, [
+      { ...DISCOVER, jsonrpc: "1.0" },
+      { ...DISCOVER, id: true },
+      { ...LISTEN, id: null },
+      { ...LISTEN, method: "" },
+      {
+        ...LISTEN,
+        params: { ...LISTEN.params, _meta: { ...LISTEN.params._meta, "io.modelcontextprotocol/clientCapabilities": [] } },
+      },
+    ]);
+    expect(replies).toHaveLength(5);
+    for (const response of replies.slice(0, 4)) {
+      expect(response).toMatchObject({ jsonrpc: "2.0", error: { code: -32600 } });
+      expect(response).not.toHaveProperty("id");
+    }
+    expect(replies[4]).toMatchObject({ id: LISTEN.id, error: { code: -32602 } });
+  });
+
   it("relays the bridge's own error for a method it does not implement", async () => {
     server = bridge({ token: "tok" });
     const url = await server.listen();
@@ -359,6 +378,24 @@ describe("Claude Desktop extension proxy", () => {
       { jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: { _meta: subscription, notifications: { toolsListChanged: true } } },
       { jsonrpc: "2.0", method: "notifications/tools/list_changed", params: { _meta: subscription } },
     ]);
+  });
+
+  it.skipIf(process.platform === "win32")("skips a cancelled write when Obsidian comes online and forwards the other call", async () => {
+    server = bridge({ token: "tok" });
+    const url = await server.listen();
+    const user = home({ url: CLOSED, token: "tok" });
+    const started = join(dirname(user.file), "started.json");
+    writeFileSync(started, connectionFileBody(url, "tok"));
+    const open = opener(0, { from: started, to: user.file });
+    const write = mcpMessage("write", "tools/call", { name: "note_create", arguments: { path: "Notes/Heron.md", content: "Heron" } });
+    const replies = await runProxy({ ...user.env, PATH: open.path }, [
+      write,
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: write.id } },
+      CALL,
+    ]);
+    expect(open.args()).not.toHaveLength(0);
+    expect(replies).toEqual([{ jsonrpc: "2.0", id: CALL.id, result: FOUND }]);
+    expect(server.seen.map((request) => request.name)).toEqual(["vault_search"]);
   });
 
   it.skipIf(process.platform === "win32")("answers a tool call with what to do when Obsidian cannot be opened", async () => {

@@ -298,7 +298,8 @@ Reporting policy and boundaries: [`SECURITY.md`](../SECURITY.md).
 ## Troubleshooting
 
 - **"Not running — check the port isn't in use."** Another process holds the port. Change it and re-copy the snippet.
-- **"Unsupported protocol version" from the client.** The client does not speak MCP `2026-07-28`. Update it.
+- **"Unsupported protocol version" from the client.** Update the client to one that speaks MCP `2026-07-28`. For Claude Desktop, open **Desktop integrations → Connect Claude Desktop** and install the offered extension update.
+- **`companion-vault` reports "Bridge initialize failed with HTTP 400".** Open **Desktop integrations → Cross-project vault skill → Reinstall vault skill** to replace the installed `companion-vault.mjs`.
 - **401 from the client.** The token doesn't match. Regenerate, or check whether `OBSIDIAN_COMPANION_MCP_TOKEN` is set and shadowing the stored one.
 - **403 from the client.** Something rewrote the `Host` header to a non-loopback value. Connect to `127.0.0.1` or `localhost` directly.
 - **Write tools missing from the client's tool list.** *Allow writes* is off — that's the gate working.

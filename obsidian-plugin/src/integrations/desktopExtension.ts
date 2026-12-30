@@ -24,7 +24,7 @@ import type { DesktopPlatform } from "./desktop";
 export const EXTENSION_FILE_NAME = "companion-obsidian-vault.mcpb";
 export const EXTENSION_NAME = "companion-obsidian-vault";
 /** Version of the proxy and manifest; raise it when either changes so Claude Desktop offers the update. */
-export const EXTENSION_VERSION = "1.2.0";
+export const EXTENSION_VERSION = "1.3.0";
 const CONNECTION_FILE = "bridge.json";
 /** The last tool list the bridge served, kept beside the connection file for starts while Obsidian is closed. */
 const TOOLS_FILE = "tools.json";
@@ -118,6 +118,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { spawn } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
 const FOLDER = ${bridgeDataDirExpression(COMPANION_APP_DIR)};
 // An agent CLI registered for one vault passes that vault's connection file; Claude Desktop passes none.
 const CONNECTION_FILE = process.argv[2] ? path.resolve(process.argv[2]) : path.join(FOLDER, "${CONNECTION_FILE}");
@@ -138,6 +139,7 @@ let servedFromCache = false;
 // Ids of the open subscriptions/listen requests that asked for tool list changes.
 const toolListeners = new Set();
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 ${BRIDGE_LOOPBACK_CHECK_SOURCE}
 function readConnection() {
   const value = readJson(CONNECTION_FILE);
@@ -151,11 +153,10 @@ function readConnection() {
   connection = hasFields ? value : null;
   return connection;
 }
-// Requests being answered, and those among them the client cancelled: a cancelled request gets no reply.
-const inFlight = new Set();
-const cancelled = new Set();
+// Cancellation stops pending retries and suppresses replies to cancelled requests.
+const inFlight = new Map();
 const out = (message) => {
-  if (message.id !== undefined && cancelled.delete(message.id)) return;
+  if (inFlight.get(message.id)?.signal.aborted) return;
   process.stdout.write(JSON.stringify(message) + "\n");
 };
 const reply = (id, result) => out({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result, _meta: { [META.serverInfo]: SERVER_INFO } } });
@@ -193,9 +194,11 @@ ${BRIDGE_PARSE_MESSAGES_SOURCE}
 function notifyToolListeners() {
   for (const id of toolListeners) out({ jsonrpc: "2.0", method: "notifications/tools/list_changed", params: { _meta: { [META.subscriptionId]: id } } });
 }
-async function request(message) {
+async function request(message, signal) {
+  signal.throwIfAborted();
   const response = await post(message);
   const messages = await parseMessages(response);
+  signal.throwIfAborted();
   const answer = messages.find((m) => m && m.id === message.id);
   if (!answer) {
     throw new Unavailable(response.ok ? "Companion's vault bridge sent no answer." : "Companion's vault bridge answered HTTP " + response.status + ".", "http");
@@ -207,32 +210,34 @@ async function request(message) {
   }
   return answer;
 }
-async function attempt(message) {
+async function attempt(message, signal) {
   try {
-    return await request(message);
+    return await request(message, signal);
   } catch (error) {
+    signal.throwIfAborted();
     if (!(error instanceof Unavailable)) throw error;
     // The port or token may have changed since the connection file was read.
     const before = connection ? connection.url + " " + connection.token : null;
     readConnection();
     if (!connection || connection.url + " " + connection.token === before) throw error;
-    return request(message);
+    return request(message, signal);
   }
 }
 ${BRIDGE_LAUNCH_OBSIDIAN_SOURCE}
-async function reachBridge(message) {
+async function reachBridge(message, signal) {
   try {
-    return await attempt(message);
+    return await attempt(message, signal);
   } catch (error) {
+    signal.throwIfAborted();
     if (!(error instanceof Unavailable) || error.reason !== "closed") throw error;
     launching = launching || launchObsidian(connection && connection.vault).finally(() => { launching = null; });
     if (!(await launching)) throw new Unavailable("Obsidian could not be opened. Open Obsidian with Companion's vault bridge turned on.", "closed");
     const deadline = Date.now() + LAUNCH_WAIT_MS;
     let last = error;
     while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      await delay(RETRY_MS, undefined, { signal });
       readConnection();
-      try { return await request(message); } catch (next) {
+      try { return await request(message, signal); } catch (next) {
         if (!(next instanceof Unavailable)) throw next;
         last = next;
       }
@@ -243,7 +248,7 @@ async function reachBridge(message) {
 const EMPTY = { "prompts/list": { prompts: [] }, "resources/list": { resources: [] }, "resources/templates/list": { resourceTemplates: [] } };
 /** Answers a request that is not at the served revision and returns true; false when it may be handled. */
 function refused({ id, method, params }) {
-  const meta = (params && params._meta) || {};
+  const meta = isRecord(params) && isRecord(params._meta) ? params._meta : {};
   const declared = meta[META.protocolVersion];
   // An initialize request names its version in params instead of _meta.
   const requested = declared === undefined && method === "initialize" ? params && params.protocolVersion : declared;
@@ -251,20 +256,13 @@ function refused({ id, method, params }) {
     fail(id, ${RPC.UNSUPPORTED_PROTOCOL_VERSION}, "Unsupported protocol version", { supported: [VERSION], requested });
   } else if (method === "initialize") {
     fail(id, ${RPC.METHOD_NOT_FOUND}, "Method not found: initialize. This server supports protocol version " + VERSION + ".");
-  } else if (typeof declared !== "string" || !meta[META.clientCapabilities] || typeof meta[META.clientCapabilities] !== "object") {
+  } else if (typeof declared !== "string" || !isRecord(meta[META.clientCapabilities])) {
     fail(id, ${RPC.INVALID_PARAMS}, "_meta requires '" + META.protocolVersion + "' and '" + META.clientCapabilities + "'");
   } else return false;
   return true;
 }
-async function handle(message) {
-  if (!message || typeof message !== "object" || typeof message.method !== "string") return fail(undefined, ${RPC.INVALID_REQUEST}, "Invalid request");
+async function handle(message, signal) {
   const { id, method } = message;
-  if (id === undefined || id === null) {
-    const target = method === "notifications/cancelled" && message.params ? message.params.requestId : undefined;
-    if (inFlight.has(target)) cancelled.add(target);
-    toolListeners.delete(target);
-    return;
-  }
   if (refused(message)) return;
   if (method === "server/discover") {
     return reply(id, {
@@ -282,7 +280,7 @@ async function handle(message) {
   }
   if (method === "tools/list") {
     try {
-      const answer = await attempt(message);
+      const answer = await attempt(message, signal);
       if (answer.result && Array.isArray(answer.result.tools)) saveTools(answer.result.tools);
       return out(answer);
     } catch (error) {
@@ -294,14 +292,14 @@ async function handle(message) {
   }
   if (method === "tools/call") {
     try {
-      return out(await reachBridge(message));
+      return out(await reachBridge(message, signal));
     } catch (error) {
       if (!(error instanceof Unavailable)) throw error;
       return reply(id, { content: [{ type: "text", text: error.message }], isError: true });
     }
   }
   try {
-    return out(await attempt(message));
+    return out(await attempt(message, signal));
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     return EMPTY[method] ? reply(id, { ...EMPTY[method], ...UNCACHED }) : fail(id, ${RPC.INTERNAL_ERROR}, error.message);
@@ -313,13 +311,28 @@ input.on("line", (line) => {
   if (!line.trim()) return;
   let message;
   try { message = JSON.parse(line); } catch { return fail(undefined, ${RPC.PARSE_ERROR}, "Parse error"); }
-  const id = message ? message.id : undefined;
-  if (id !== undefined) inFlight.add(id);
-  const task = handle(message).catch((error) => {
-    if (id !== undefined && id !== null) fail(id, ${RPC.INTERNAL_ERROR}, String((error && error.message) || error));
+  if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" || message.method.length === 0) {
+    return fail(undefined, ${RPC.INVALID_REQUEST}, "Invalid request");
+  }
+  const { id, method } = message;
+  if (id === undefined) {
+    if (method === "notifications/cancelled") {
+      const target = message.params?.requestId;
+      inFlight.get(target)?.abort();
+      toolListeners.delete(target);
+    }
+    return;
+  }
+  if ((typeof id !== "string" && typeof id !== "number") || inFlight.has(id)) {
+    return fail(undefined, ${RPC.INVALID_REQUEST}, "Invalid request id");
+  }
+  const controller = new AbortController();
+  inFlight.set(id, controller);
+  const task = handle(message, controller.signal).catch((error) => {
+    if (!controller.signal.aborted) fail(id, ${RPC.INTERNAL_ERROR}, String((error && error.message) || error));
   });
   pending.add(task);
-  task.finally(() => { pending.delete(task); inFlight.delete(id); cancelled.delete(id); });
+  task.finally(() => { pending.delete(task); inFlight.delete(id); });
 });
 input.on("close", () => { Promise.allSettled([...pending]).then(() => process.exit(0)); });
 `;
