@@ -50,7 +50,8 @@ async function duplicateCandidates(app: App, files: TFile[]): Promise<Map<string
  * files still in the vault. A kept "X 3" takes the name "X" after trashing that reviewed copy.
  */
 export async function reviewDuplicates(app: App, files: TFile[], ask: AskDuplicates = askWithModal(app)): Promise<TFile[]> {
-  const remainingFiles = () => files.filter((file) => app.vault.getAbstractFileByPath(file.path) === file);
+  const liveAtStart = new Set(files.filter((file) => app.vault.getAbstractFileByPath(file.path) === file));
+  const remainingFiles = () => files.filter((file) => !liveAtStart.has(file) || app.vault.getAbstractFileByPath(file.path) === file);
   const notes = await duplicateCandidates(app, files);
   const groups = findDuplicateGroups([...notes.values()]);
   if (groups.length === 0) return remainingFiles();
