@@ -298,8 +298,8 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
           schema,
           context,
         );
-        // Web Clipper notes may retain their URL under the supported legacy
-        // `source` alias even when canonical `url` is also present.
+        // Web Clipper writes the clip URL to `source`; validate it even when
+        // `url` is also present.
         if (provenance.source !== undefined && provenance.source !== provenance.url) {
           validateEnrichment(
             mergedSourceRecord(frontmatter, schema, provenance.source, provenance.assetPath),
@@ -319,7 +319,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
     const properties = sourceProperties(content);
     return properties.source_enriched === true && properties.asset === capture.path;
   };
-  // Find legacy sidecars in the source folder too: the model title may change,
+  // Look for the sidecar in the source folder too: the model title may change,
   // and a newly written sidecar may not have reached the metadata cache yet.
   const candidates = deps.app.vault.getMarkdownFiles().filter((file) =>
     (file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "") === dir

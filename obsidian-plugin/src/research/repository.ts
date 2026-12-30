@@ -7,7 +7,7 @@ import { parseResearchCandidate, parseResearchRecord, type ResearchNoteInput } f
 import { renderResearchRecord } from "./render";
 import { upsertInterpretation } from "./interpretation";
 import { renderEvidenceOutline } from "./outline";
-import { applyDraftSection, convertV1Document, draftMarkdownFingerprint, parseDraftSections, type DraftSectionEnvelope, type DraftSectionParseResult, type ParsedDraftSection } from "./draftSections";
+import { applyDraftSection, draftMarkdownFingerprint, parseDraftSections, type DraftSectionEnvelope, type DraftSectionParseResult, type ParsedDraftSection } from "./draftSections";
 import type { DraftGroundingPacket } from "./draftGrounding";
 import { validateRevisionResponse, type RevisionRequest } from "./revisionPolicy";
 import type {
@@ -445,21 +445,6 @@ export class ResearchRepository {
     if (!input.envelope.revisionIntent || !input.envelope.revisedFromFingerprint) throw new Error("Revision provenance is incomplete");
     if (input.envelope.revisedFromFingerprint !== draftMarkdownFingerprint(input.preview.markdown)) throw new Error("Revision source changed after the preview was generated");
     await this.acceptDraftSection(input);
-  }
-
-  async convertDocumentFormat(documentPath: string): Promise<number> {
-    safePath(documentPath);
-    if (!/\/Documents\/[^/]+\.md$/.test(documentPath)) throw new Error(`Research document is outside canonical layout: ${documentPath}`);
-    if (!this.io.updateText) throw new Error("Atomic research document updates are unavailable");
-    let converted = 0;
-    await this.io.updateText(documentPath, (current) => {
-      const frontmatter = frontmatterBlock(current);
-      if (!frontmatter || !/^type:\s*["']?research-document["']?\s*$/m.test(frontmatter.yaml)) throw new Error(`Research record is not a document: ${documentPath}`);
-      const result = convertV1Document(current.slice(frontmatter.end));
-      converted = result.converted;
-      return converted ? `${current.slice(0, frontmatter.end)}${result.document}` : current;
-    });
-    return converted;
   }
 
   async loadDraftSections(documentPath: string): Promise<DraftSectionParseResult> {

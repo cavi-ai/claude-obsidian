@@ -101,7 +101,6 @@ Audit and analysis findings appear as Fix first rows and as notes on the claim c
 - A `claude-provenance` block at the end of the note records each section's claim, passages, and citations.
 - The block renders as References in Reading view and Live Preview.
 - Renaming a managed heading detaches that section until the heading is restored or the outline is rebuilt.
-- Clean up format converts older notes to this layout.
 
 ## Claim-preserving revision
 

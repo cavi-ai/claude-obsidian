@@ -113,15 +113,12 @@ describe("scholarly discovery settings", () => {
     }));
   });
 
-  it("tuning knobs are constants at their former defaults", () => {
+  it("tuning knobs are constants", () => {
     expect(DISCOVERY_MAX_RESULTS).toBe(20);
     expect(DISCOVERY_EXPANSION_LIMIT).toBe(20);
     expect(DISCOVERY_CACHE_HOURS).toBe(24);
     expect(ARTIFACT_HEIGHT).toBe(640);
     expect(CLOUD_ROUTINE_BETA_HEADER).toBe("experimental-cc-routine-2026-04-01");
-    for (const key of ["discoveryMaxResults", "discoveryExpansionLimit", "discoveryCacheHours", "artifactHeight", "cloudRoutineBetaHeader"]) {
-      expect(DEFAULT_SETTINGS).not.toHaveProperty(key);
-    }
   });
 });
 

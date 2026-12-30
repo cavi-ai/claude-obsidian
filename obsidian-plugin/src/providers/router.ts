@@ -79,18 +79,6 @@ export function completionRequest(model: string, req: BufferedCompletionInput): 
   };
 }
 
-/**
- * Settings migration for `utilityBackend`: a persisted `localUtilityEnabled`
- * (pre-split) maps to "ollama", anything else to the default ("claude").
- * Returns the backend to force, or undefined when the new key already exists.
- */
-export function migrateUtilityBackend(
-  persisted: Partial<{ utilityBackend: PluginSettings["utilityBackend"]; localUtilityEnabled: boolean }> | null | undefined,
-): PluginSettings["utilityBackend"] | undefined {
-  if (!persisted || "utilityBackend" in persisted) return undefined;
-  return persisted.localUtilityEnabled === true ? "ollama" : undefined;
-}
-
 export type CliBackendId = "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
 
 export interface ChatCapabilities {

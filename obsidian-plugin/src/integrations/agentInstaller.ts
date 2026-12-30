@@ -41,8 +41,17 @@ export type ConfirmAgentInstall = (step:
 export interface AgentInstallInspection {
   /** The installer needs Node.js. */
   node: boolean;
-  /** Each host's version; null when its command was not found. */
-  hosts: { host: InstallerHost; version: string | null }[];
+  hosts: AgentHostInspection[];
+}
+
+export interface AgentHostInspection {
+  host: InstallerHost;
+  /** The host's own version; null when its command was not found. */
+  version: string | null;
+  /** Whether the host's folder holds obsidian-agent. */
+  installed: boolean;
+  /** The installed obsidian-agent's version, when its files carry one. */
+  agentVersion?: string;
 }
 
 export type ReleaseRequest = (url: string) => Promise<{ status: number; readonly json: unknown; readonly arrayBuffer: ArrayBuffer }>;
@@ -61,6 +70,31 @@ export function installerPlan(host: InstallerHost, label: string): (input: Insta
   }];
 }
 
+/** The record the installer leaves in the folder it installs into. */
+export const INSTALL_RECORD = ".obsidian-agent-install.json";
+
+const isInside = (path: string): boolean => !/[\\:]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+
+/** The installed files a host's record names, relative to its folder; empty when it does not record this host's install. */
+export function recordedFiles(host: InstallerHost, text: string): string[] {
+  const record: unknown = JSON.parse(text);
+  if (!isRecord(record) || record.identity !== "obsidian-agent" || record.host !== host || !Array.isArray(record.files)) return [];
+  return record.files.every((path): path is string => typeof path === "string" && isInside(path)) ? record.files : [];
+}
+
+/** Whether an installed file is the plugin manifest; hosts that take bare skills have none. */
+export const isManifest = (path: string): boolean => path === "plugin.json" || path.endsWith("/plugin.json");
+
+export function manifestVersion(text: string): string | undefined {
+  try {
+    const manifest: unknown = JSON.parse(text);
+    return isRecord(manifest) && typeof manifest.version === "string" && manifest.version ? manifest.version : undefined;
+  } catch (e) {
+    console.debug("Claude Companion: obsidian-agent manifest parse failed", e);
+    return undefined;
+  }
+}
+
 export function parseInstallPreview(stdout: string): Pick<AgentInstallPreview, "destination" | "files" | "hash"> {
   const destination = /^Destination: (.+)$/m.exec(stdout)?.[1]?.trim();
   const hash = /^Preview hash: ([0-9a-f]{64})\s*$/m.exec(stdout)?.[1];
@@ -74,7 +108,7 @@ function releaseFiles(archive: ArrayBuffer): Record<string, Uint8Array> {
   for (const [name, data] of Object.entries(unzipSync(new Uint8Array(archive)))) {
     if (name.endsWith("/")) continue;
     const path = name.slice(name.indexOf("/") + 1);
-    if (/[\\:]/.test(path) || path.split("/").some((part) => part === "" || part === "." || part === "..")) {
+    if (!isInside(path)) {
       throw new DesktopIntegrationError(DOWNLOAD, "The obsidian-agent release holds an unsafe path.");
     }
     files[path] = data;

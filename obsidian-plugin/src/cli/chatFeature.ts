@@ -18,7 +18,7 @@ import { claudeBackend } from "./backends/claude";
 import { codexBackend } from "./backends/codex";
 import { opencodeBackend } from "./backends/opencode";
 import type { CliBackend } from "./backends/types";
-import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, type InteractiveToolDeps } from "./bridgeTools";
+import { bridgeTools, cliAllowedTools, type InteractiveToolDeps } from "./bridgeTools";
 import { cliNotReadyText } from "./notReady";
 import { createNodeCliRuntime, type CliRuntime } from "./runtime";
 import { CliSession } from "./session";
@@ -142,7 +142,6 @@ export class CliChatFeature {
       },
       registry,
       (level, message) => { if (level === "error") console.error("[Claude Companion chat bridge]", message); },
-      CLI_HIDDEN_TOOLS,
     );
     await server.start();
     const addr = server.address();

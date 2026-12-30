@@ -65,11 +65,9 @@ Companion then:
 1. enables its token-required loopback server with writes off;
 2. writes the bridge address, token and vault name to a user-only file outside
    the vault (`Companion for Claude/bridge.json` in the system's application
-   data folder);
+   data folder); and
 3. opens the **Obsidian vault (Companion for Claude)** extension in Claude
-   Desktop. Click **Install**; it asks for no settings;
-4. removes, with a backup, the `obsidian-vault` entry earlier versions wrote to
-   `claude_desktop_config.json`.
+   Desktop. Click **Install**; it asks for no settings.
 
 Claude Desktop starts the extension for its chats and for its Cowork and Code
 sessions. It stays connected while Obsidian is closed: calling a vault
@@ -118,11 +116,10 @@ token changes. Start a new CLI session in the vault folder after connecting.
 A live status line shows `✓ Running at http://127.0.0.1:<port>/mcp`, or tells you
 the port is in use.
 
-On Obsidian 1.11.5 and later the bridge token lives in your device's encrypted
-secret storage, not in the vault — see [auth.md](auth.md). Setting
-`OBSIDIAN_COMPANION_MCP_TOKEN` in your environment keeps it out of plugin data on
-any version. Connection snippets are masked by default; copy buttons still copy
-the working value.
+The bridge token lives in your device's encrypted secret storage, not in the
+vault — see [auth.md](auth.md). Setting `OBSIDIAN_COMPANION_MCP_TOKEN` in your
+environment keeps it out of plugin data. Connection snippets are masked by
+default; copy buttons still copy the working value.
 
 For an advanced CLI MCP connection instead of the default workspace connector:
 

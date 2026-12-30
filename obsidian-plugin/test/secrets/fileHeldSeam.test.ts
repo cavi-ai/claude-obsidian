@@ -1,9 +1,9 @@
-// The upgrade path every existing user hits: loadSettings() must move plaintext
-// credentials out of data.json, keep them usable in memory, and say so once.
+// A credential the secret store refused stays in data.json. loadSettings() must
+// move it once the store accepts it, keep it usable in memory, and say so once.
 // This is the seam a future reorder would silently break.
 
-import { beforeEach, describe, expect, it } from "vitest";
-import { clearNotices, getNoticeMessages, setApiVersion } from "obsidian";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearNotices, getNoticeMessages } from "obsidian";
 import type ClaudeCompanionPlugin from "../../src/main";
 import { secretIdFor } from "../../src/secrets/store";
 import { buildPlugin } from "../fakes/plugin";
@@ -23,11 +23,8 @@ function harness(initialSettings: Record<string, unknown>): Harness {
   return { plugin, onDisk: () => JSON.stringify(stored) };
 }
 
-describe("loadSettings migration seam", () => {
-  beforeEach(() => {
-    clearNotices();
-    setApiVersion("1.11.5");
-  });
+describe("loadSettings with a credential in data.json", () => {
+  beforeEach(() => clearNotices());
 
   it("moves a plaintext key into secret storage and rewrites data.json without it", async () => {
     const { plugin, onDisk } = harness({ apiKey: "SENTINEL-KEY" });
@@ -37,7 +34,7 @@ describe("loadSettings migration seam", () => {
     expect(onDisk()).not.toContain("SENTINEL-KEY");
   });
 
-  it("keeps the credential usable in memory after migrating", async () => {
+  it("keeps the credential usable in memory after the move", async () => {
     const { plugin } = harness({ apiKey: "SENTINEL-KEY" });
     await plugin.loadSettings();
     expect(plugin.settings.apiKey).toBe("SENTINEL-KEY");
@@ -60,30 +57,34 @@ describe("loadSettings migration seam", () => {
     expect(plugin.settings.apiKey).toBe("SENTINEL-KEY");
   });
 
-  it("stays silent when there was nothing to migrate", async () => {
+  it("stays silent when there was nothing to move", async () => {
     const { plugin } = harness({});
     await plugin.loadSettings();
     expect(getNoticeMessages()).toEqual([]);
   });
 
-  it("below 1.11.5 leaves the key where it is rather than dropping it", async () => {
-    setApiVersion("1.11.4");
+  it("leaves the key where it is when the store refuses it, and moves it once the store accepts", async () => {
     const { plugin, onDisk } = harness({ apiKey: "SENTINEL-KEY" });
+    const refuse = vi.spyOn(plugin.app.secretStorage, "setSecret").mockImplementation(() => undefined);
     await plugin.loadSettings();
 
     expect(plugin.settings.apiKey).toBe("SENTINEL-KEY");
     expect(getNoticeMessages()).toEqual([]);
     // Nothing was persisted, so the original plaintext is still on disk.
     expect(onDisk()).toContain("SENTINEL-KEY");
+
+    refuse.mockRestore();
+    await plugin.loadSettings();
+    expect(plugin.secrets().get(secretIdFor("apiKey"))).toBe("SENTINEL-KEY");
+    expect(onDisk()).not.toContain("SENTINEL-KEY");
   });
 
   /**
-   * The migration persist() writes the whole payload, buildRuns included. If it
-   * ran before restoreBuildRuns() had populated them, it would serialize the
-   * empty initial value over the user's real runs — once, on the first load
-   * after upgrade, silently. This pins the ordering.
+   * The persist() after the move writes the whole payload, buildRuns included. If
+   * it ran before they were restored, it would serialize the empty initial value
+   * over the user's real runs. This pins the ordering.
    */
-  it("does not wipe build runs when it migrates on first load", async () => {
+  it("does not wipe build runs when it moves a key on load", async () => {
     const run = {
       id: "run-1",
       title: "Ship the thing",
@@ -98,7 +99,7 @@ describe("loadSettings migration seam", () => {
       updatedAt: 2,
     };
     const { plugin, onDisk } = harness({ apiKey: "SENTINEL-KEY" });
-    // Seed build runs alongside the plaintext credential, as a real upgrade would.
+    // Seed build runs alongside the plaintext credential, in the same file.
     Object.assign(plugin as unknown as Record<string, unknown>, {
       loadData: async () => structuredClone({
         settings: { apiKey: "SENTINEL-KEY" },
@@ -137,7 +138,7 @@ describe("loadSettings migration seam", () => {
     expect((JSON.parse(onDisk()) as { optimize?: unknown }).optimize).toEqual({ dismissed: ["a|b"], verdicts: {} });
   });
 
-  it("migrates every populated credential, not just the API key", async () => {
+  it("moves every populated credential, not just the API key", async () => {
     const { plugin, onDisk } = harness({ apiKey: "K1", mcpToken: "K2", cloudReplyToken: "K3", publishGithubToken: "K4" });
     await plugin.loadSettings();
 

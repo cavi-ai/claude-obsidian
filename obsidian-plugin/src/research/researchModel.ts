@@ -7,21 +7,6 @@ export function researchCoordinatorMode(model: ResearchModel): "current" | "clau
   return model;
 }
 
-function mapLegacy(value: unknown): ResearchModel | undefined {
-  if (value === "claude") return "claude";
-  if (value === "local") return "local";
-  if (value === "disabled") return "off";
-  return undefined;
-}
-
-export function migrateResearchModel(
-  persisted: { intelligenceNarrator?: unknown; discoveryReranker?: unknown; researchModel?: unknown } | null | undefined,
-): ResearchModel | undefined {
-  if (!persisted) return undefined;
-  if (RESEARCH_MODELS.includes(persisted.researchModel as ResearchModel)) return undefined;
-  return mapLegacy(persisted.intelligenceNarrator) ?? mapLegacy(persisted.discoveryReranker);
-}
-
 export interface ResearchModelStatus { model: ResearchModel; providerLabel: string; modelId: string; available: boolean; needsModel?: boolean }
 
 export function researchModelChip(status: ResearchModelStatus): { text: string; available: boolean } {

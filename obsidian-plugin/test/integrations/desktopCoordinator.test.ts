@@ -22,7 +22,7 @@ const deferred = <T>() => {
 const runtime = (overrides: Partial<DesktopIntegrationRuntime> = {}): DesktopIntegrationRuntime => ({
   inspectClaudeCode: async () => ready,
   setupClaudeCode: async () => ready,
-  installClaudeDesktop: async () => ({ bundlePath: "/tmp/companion-obsidian-vault.mcpb", connectionPath: "/bridge.json", configPath: "/config.json", backupPath: null, legacyRemoved: false }),
+  installClaudeDesktop: async () => ({ bundlePath: "/tmp/companion-obsidian-vault.mcpb", connectionPath: "/bridge.json", configPath: "/config.json" }),
   openTerminalAtVault: async () => ({ opened: true }),
   ...overrides,
 });
@@ -137,8 +137,6 @@ describe("DesktopIntegrationCoordinator", () => {
             bundlePath: "/tmp/companion-obsidian-vault.mcpb",
             connectionPath: "/bridge.json",
             configPath: "/config.json",
-            backupPath: "/config.backup",
-            legacyRemoved: true,
           };
         },
       }),
@@ -154,8 +152,7 @@ describe("DesktopIntegrationCoordinator", () => {
     expect(copied).toEqual([]);
     expect(JSON.stringify(coordinator.snapshot())).not.toContain("private-bridge-token");
     expect(coordinator.snapshot().message).toBe(
-      "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own."
-      + " The older Claude Desktop config entry was removed and backed up.",
+      "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own.",
     );
   });
 

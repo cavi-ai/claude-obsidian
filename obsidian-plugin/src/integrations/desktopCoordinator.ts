@@ -40,8 +40,6 @@ export interface DesktopIntegrationViewState {
   hosts?: CliHostInspection[];
   /** The hosts obsidian-agent's own installer covers, as last checked. */
   agentInstalls?: AgentInstallInspection;
-  /** The obsidian-agent release installed into each host from this window. */
-  agentInstalled?: Partial<Record<InstallerHost, string>>;
   /** Cross-project `companion-vault` CLI and global SKILL.md installation state. */
   vaultSkill?: VaultSkillInspection;
   message?: string;
@@ -80,7 +78,6 @@ export class DesktopIntegrationCoordinator {
       ...(this.state.inspection ? { inspection: structuredClone(this.state.inspection) } : {}),
       ...(this.state.hosts ? { hosts: structuredClone(this.state.hosts) } : {}),
       ...(this.state.agentInstalls ? { agentInstalls: structuredClone(this.state.agentInstalls) } : {}),
-      ...(this.state.agentInstalled ? { agentInstalled: { ...this.state.agentInstalled } } : {}),
       ...(this.state.vaultSkill ? { vaultSkill: structuredClone(this.state.vaultSkill) } : {}),
       ...(this.state.error ? { error: { ...this.state.error } } : {}),
     };
@@ -160,8 +157,7 @@ export class DesktopIntegrationCoordinator {
         this.setState({
           status: "ready",
           providerReady: this.options.providerReady(),
-          message: "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own."
-            + (result.legacyRemoved ? " The older Claude Desktop config entry was removed and backed up." : ""),
+          message: "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own.",
           claudeDesktopConfigPath: result.configPath,
         });
       } catch (cause) {
@@ -211,11 +207,12 @@ export class DesktopIntegrationCoordinator {
       const preview = await runtime.previewAgentInstall(host, (release) => confirm({ phase: "preview", release }), signal);
       if (!preview || !this.isCurrent(generation) || !(await confirm({ phase: "apply", preview })) || !this.isCurrent(generation)) return;
       await runtime.applyAgentInstall(preview, signal);
+      const agentInstalls = await runtime.inspectAgentInstalls?.();
       if (!this.isCurrent(generation)) return;
       this.setState({
         status: "ready",
         providerReady: this.options.providerReady(),
-        agentInstalled: { ...this.state.agentInstalled, [host]: preview.release.tag },
+        ...(agentInstalls ? { agentInstalls } : {}),
         message: `obsidian-agent ${preview.release.tag} is ${install.note ? "staged" : "installed"} for ${label} in ${preview.destination}.${install.note ? ` ${install.note}` : ""}`,
       });
     });
@@ -302,13 +299,12 @@ export class DesktopIntegrationCoordinator {
 
   private setState(state: DesktopIntegrationViewState): void {
     if (this.disposed) return;
-    // Preserve what was inspected or installed through unrelated actions until refreshed or updated.
-    const { inspection, hosts, agentInstalls, agentInstalled, vaultSkill } = this.state;
+    // Preserve what was inspected through unrelated actions until refreshed or updated.
+    const { inspection, hosts, agentInstalls, vaultSkill } = this.state;
     this.state = {
       ...(inspection ? { inspection } : {}),
       ...(hosts ? { hosts } : {}),
       ...(agentInstalls ? { agentInstalls } : {}),
-      ...(agentInstalled ? { agentInstalled } : {}),
       ...(vaultSkill ? { vaultSkill } : {}),
       ...state,
     };

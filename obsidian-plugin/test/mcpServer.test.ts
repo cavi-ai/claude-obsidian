@@ -135,8 +135,6 @@ describe("MCP bridge — discovery", () => {
     const json = (await res.json()) as { result: { tools: Array<{ name: string }> } };
     const names = json.result.tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["vault_search", "note_read", "list_recent", "vault_tags", "note_create", "note_append"]));
-    expect(names).not.toContain("research_evidence_create");
-    expect(names).not.toContain("research_outline_create");
   });
 
   it("tracks handled requests for the status UI", async () => {
@@ -208,37 +206,10 @@ describe("MCP bridge — vault tools over the wire", () => {
     expect(lines[0]).toContain("Notes/Welcome.md");
   });
 
-  it("executes both hidden research compatibility aliases without advertising them", async () => {
-    const project = JSON.parse((await call("research_project_create", {
-      title: "Compatibility",
-      question: "Do legacy clients keep working?",
-      folder: "Research/Compatibility",
-    })).text ?? "{}").path as string;
-    const source = JSON.parse((await call("research_source_import", {
-      project,
-      title: "Legacy source",
-      source_kind: "web",
-      url: "https://example.test/legacy",
-      captured_text: "A stable result.",
-    })).text ?? "{}").path as string;
-
-    const evidence = await call("research_evidence_create", {
-      project,
-      source,
-      title: "Legacy evidence",
-      excerpt: "A stable result.",
-    });
-    expect(evidence.isError).toBe(false);
-    expect(JSON.parse(evidence.text ?? "{}").path).toContain("Research/Compatibility/Evidence/");
-
-    const outline = await call("research_outline_create", { project, claims: [] });
-    expect(outline.isError).toBe(false);
-    expect(JSON.parse(outline.text ?? "{}").path).toBe("Research/Compatibility/Documents/Outline.md");
-  });
-
-  it("still rejects an unrelated unadvertised tool as invalid params", async () => {
-    const result = await call("research_unadvertised_unknown", {});
-    expect(result.error?.code).toBe(RPC.INVALID_PARAMS);
+  it.each(["research_unadvertised_unknown", "research_outline_create"])("rejects %s, which it does not list, as invalid params", async (name) => {
+    const listed = (await (await rpc("tools/list")).json()) as { result: { tools: Array<{ name: string }> } };
+    expect(listed.result.tools.map((tool) => tool.name)).not.toContain(name);
+    expect((await call(name, {})).error?.code).toBe(RPC.INVALID_PARAMS);
   });
 });
 
@@ -265,43 +236,6 @@ describe("MCP bridge — write gating", () => {
     }
   });
 
-  it("routes hidden research aliases through the disabled-write gate", async () => {
-    const app2 = new App();
-    const ro = new VaultTools(app2 as never, { allowWrites: false, defaultFolder: "Claude" });
-    const s2 = new McpHttpServer({ port: 0, token: TOKEN, serverInfo: { name: "obsidian-vault", version: "0.4.0" } }, ro);
-    await s2.start();
-    try {
-      const url = `http://127.0.0.1:${s2.address()?.port}/mcp`;
-      for (const name of ["research_evidence_create", "research_outline_create"]) {
-        const response = await fetch(url, mcpPost(TOKEN, 3, "tools/call", { name, arguments: {} }));
-        const json = (await response.json()) as { result?: { content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number } };
-        expect(json.error).toBeUndefined();
-        expect(json.result?.isError).toBe(true);
-        expect(json.result?.content?.[0]?.text).toMatch(/write tools.*disabled/i);
-      }
-    } finally {
-      await s2.stop();
-    }
-  });
-});
-
-describe("MCP bridge — hidden tools option", () => {
-  it("calls a hidden tool without listing it", async () => {
-    const hidden = new McpHttpServer(
-      { port: 0, token: TOKEN, serverInfo: { name: "obsidian-vault", version: "0.4.0" } },
-      { definitions: () => [{ name: "shown", description: "s", inputSchema: { type: "object" } }], call: async (name) => `ran:${name}` },
-      undefined,
-      new Set(["secret_tool"]),
-    );
-    await hidden.start();
-    const addr = hidden.address();
-    const url = `http://127.0.0.1:${addr!.port}/mcp`;
-    const list = await (await fetch(url, mcpPost(TOKEN, 1, "tools/list"))).json() as { result: { tools: { name: string }[] } };
-    expect(list.result.tools.map((t) => t.name)).toEqual(["shown"]);
-    const run = await (await fetch(url, mcpPost(TOKEN, 2, "tools/call", { name: "secret_tool", arguments: {} }))).json() as { result: { content: { text: string }[] } };
-    expect(run.result.content[0]!.text).toBe("ran:secret_tool");
-    await hidden.stop();
-  });
 });
 
 describe("MCP bridge — resources & prompts", () => {

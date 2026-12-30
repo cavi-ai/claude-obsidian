@@ -11,9 +11,7 @@ export interface InteractiveToolDeps {
   proposeEdit(block: ToolUseBlock): Promise<string>;
 }
 
-/** Claude Code resolves --permission-prompt-tool against tools/list, so the permission tool is listed, not hidden. */
-export const CLI_HIDDEN_TOOLS: ReadonlySet<string> = new Set();
-
+/** Claude Code resolves --permission-prompt-tool against tools/list, so the permission tool is listed there. */
 export const PERMISSION_PROMPT_MCP_DEF: McpToolDef = {
   name: CLI_PERMISSION_TOOL,
   description: "Internal permission handler for Companion. Never call this tool.",

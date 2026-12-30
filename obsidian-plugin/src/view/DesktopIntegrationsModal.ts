@@ -41,7 +41,7 @@ function probeLabel(probe: ProbeResult): string {
 }
 
 const CLAUDE_CODE_DISCLOSURE = "For this vault only: adds cavi-ai/plugins when Claude Code does not know it, installs or enables obsidian-agent@cavi-ai in the vault's .claude/settings.json, and registers Companion's loopback vault tools (obsidian-vault) in the vault's .mcp.json when the MCP bridge is on. Nothing is written to Claude Code's user settings.";
-const CLAUDE_DESKTOP_DISCLOSURE = "Enables Companion's read-only loopback bridge, saves its address and token to a file only your user account can read, and opens the Obsidian vault extension in Claude Desktop to install. Replaces the obsidian-vault entry earlier versions wrote to Claude Desktop's configuration. Calling a vault tool opens Obsidian when it is closed.";
+const CLAUDE_DESKTOP_DISCLOSURE = "Enables Companion's read-only loopback bridge, saves its address and token to a file only your user account can read, and opens the Obsidian vault extension in Claude Desktop to install. Calling a vault tool opens Obsidian when it is closed.";
 type BridgeHost = ReturnType<typeof bridgeHosts>[number];
 const cliHostDisclosure = ({ label, bridge }: BridgeHost): string =>
   `Enables Companion's read-only loopback bridge, saves its address and token to a file only your user account can read, writes a small connector beside it, and registers that connector as obsidian-vault in this vault's ${bridge.configFile.join("/")}, never ${label}'s user config.${bridge.note ? ` ${bridge.note}` : ""} Runs with Node.js; calling a vault tool opens Obsidian when it is closed.`;
@@ -189,10 +189,9 @@ export class DesktopIntegrationsModal extends Modal {
       if (!node) install.createDiv({ cls: "cc-desktop-integration-state is-needed", text: NODE_MISSING });
       for (const record of installerHosts()) {
         const { host } = record.install;
-        const version = detected.find((entry) => entry.host === host)?.version;
-        const release = state.agentInstalled?.[host];
+        const { version, installed, agentVersion } = detected.find((entry) => entry.host === host) ?? {};
         const cliStatus = version ? `CLI ${version}` : "CLI not found";
-        const done = release ? ` · obsidian-agent ${release} ${record.install.note ? "staged" : "installed"}` : "";
+        const done = installed ? ` · obsidian-agent ${agentVersion ? `${agentVersion} ` : ""}${record.install.note ? "staged" : "installed"}` : "";
         install.createDiv({
           cls: `cc-desktop-integration-state ${done ? "is-ready" : ""}`.trim(),
           text: `${record.label} installer · ${cliStatus}${done}`,

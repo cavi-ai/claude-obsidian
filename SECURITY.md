@@ -31,9 +31,9 @@ Useful reports include:
   Zotero, Brave Search, MCP bridge token, cloud routine and reply tokens,
   publishing GitHub token) are stored in Obsidian's secret storage, not in the
   vault's `data.json`.
-- Plaintext credentials found in `data.json` from earlier versions are moved to
-  secret storage on load and blanked in the file. A credential is removed from
-  `data.json` only after it has been read back from secret storage.
+- Plaintext credentials found in `data.json` are moved to secret storage on load and
+  blanked in the file. A credential is removed from `data.json` only after it has
+  been read back from secret storage.
 - If the operating system's secret backend does not retain a value, that
   credential stays in `data.json`, which lives inside the vault and is included
   in vault sync and version control. Rotate any credential that was stored in a
