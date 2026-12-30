@@ -158,8 +158,8 @@ matter to you:
 ## Memory feeds back in
 
 With session memory on (*Settings → Companion for Claude → Files & privacy → Session memory*,
-desktop only, default folder `Claude/Sessions`), Claude Code session transcripts
-are digested into per-session notes, and those digests are consolidated into one
+desktop only, default folder `Claude/Sessions`), sessions of the agents you select there
+(Claude Code, Codex, OpenCode) are digested into per-session notes, and those digests are consolidated into one
 evolving **"What Claude Knows"** note.
 
 That note is not injected into every prompt. The agent instruction tells Claude

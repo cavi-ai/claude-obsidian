@@ -37,6 +37,9 @@ import { ProviderSetupWizardModal, type ProviderSetupWizardDeps } from "../../sr
 import { QuickOptionsModal } from "../../src/view/QuickOptionsModal";
 import { ProviderRouter } from "../../src/providers/router";
 import { OllamaProvider } from "../../src/providers/ollama";
+import { claudeBackend } from "../../src/cli/backends/claude";
+import type { CliRuntime } from "../../src/cli/runtime";
+import { CliProvider } from "../../src/providers/cliProvider";
 import { secretIdFor } from "../../src/secrets/store";
 import { conversationFakes } from "../fakes/conversations";
 import { CHOSEN_MODEL, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
@@ -279,6 +282,29 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     content.querySelector(".cc-wizard-recheck")!.dispatchEvent({ type: "click" });
     await vi.waitFor(() => expect(env.settings.chatBackend).toBe("claude-cli"));
     await vi.waitFor(() => expect(content.querySelector(".cc-wizard-summary")?.querySelector("p")?.textContent).toContain("Claude Code connected"));
+  });
+
+  it("says what keeps the installed CLI from running on the provider card and the configure step", async () => {
+    const problem = "Claude Code 2.1.257 does not support --print, which Companion needs to run it. Install a version that does.";
+    const claudeCli = new CliProvider(claudeBackend, {
+      find: async () => ({ executable: "/usr/local/bin/claude", version: "2.1.257" }),
+      probe: async () => ({ loggedIn: false, method: "", problem }),
+    } as unknown as CliRuntime);
+    await claudeCli.refresh();
+    const env = createWizardEnv();
+    const router = env.deps.router();
+    Object.defineProperty(router, "claudeCli", { value: claudeCli });
+    const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    const card = content.querySelectorAll(".cc-wizard-provider-card").find((el) => el.getAttribute("data-provider") === "claude-cli")!;
+    expect(card.querySelector(".cc-wizard-badge")?.textContent).toBe("Cannot run");
+    expect(card.querySelector(".cc-wizard-card-detail")?.textContent).toBe(problem);
+    card.dispatchEvent({ type: "click" });
+    expect(content.querySelector(".cc-wizard-status")?.textContent).toBe(problem);
+    expect(content.querySelector(".cc-wizard-copy-cmd")).toBeNull();
+    expect(content.querySelector(".cc-wizard-cmd-code")).toBeNull();
+    expect(content.querySelector(".cc-wizard-recheck")?.textContent).toBe("Re-check");
   });
 
   it("recovers when a missing CLI binary is installed and signed in before clicking Re-check", async () => {

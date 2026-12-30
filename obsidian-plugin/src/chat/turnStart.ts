@@ -5,7 +5,8 @@ import type { StartTurnInput } from "./turnService";
 import { modelMissing } from "../claude/models";
 export interface CliSignIn {
   label: string;
-  signInHint: string;
+  /** Why the CLI cannot take a turn, from its latest check. */
+  notReadyText(): string;
   available(): boolean;
   refresh(): Promise<unknown>;
 }
@@ -51,7 +52,7 @@ export async function preflightTurn<P extends ProviderLike>(deps: PreflightDeps<
       }
     }
     if (!caps.cli) {
-      return { ok: false, notice: signIn?.available() ? `${label} is not signed in — ${signIn.signInHint}, or add an API key in Companion settings.` : `${label} runs on desktop only. Add an API key to chat here.` };
+      return { ok: false, notice: signIn?.available() ? `${signIn.notReadyText()} You can also add an API key in Companion settings.` : `${label} runs on desktop only. Add an API key to chat here.` };
     }
   }
   if (!provider.hasCredentials() && (backend !== "auto" || deps.hasMedia)) {

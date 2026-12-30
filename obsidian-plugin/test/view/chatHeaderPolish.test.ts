@@ -250,7 +250,7 @@ describe("Desktop chat header polish", () => {
     expect(openModelMenu).not.toHaveBeenCalled();
   });
 
-  it("overflow menu includes Distill this chat, MCP bridge…, and Capture a Claude Code session… when memoryEnabled", () => {
+  it("overflow menu includes Distill this chat, MCP bridge…, and Capture an agent session… when memoryEnabled", () => {
     const plugin = headerPlugin();
     plugin.settings.memoryEnabled = true;
     const view = new ChatView(new WorkspaceLeaf(plugin.app as unknown as App), plugin);
@@ -262,7 +262,7 @@ describe("Desktop chat header polish", () => {
     expect(titles).toContain("Distill this chat");
     expect(titles).not.toContain("Save chat to vault");
     expect(titles).toContain("MCP bridge…");
-    expect(titles).toContain("Capture a Claude Code session…");
+    expect(titles).toContain("Capture an agent session…");
   });
 
   it("mobile keeps labeled Sessions and More without desktop-only MCP", async () => {

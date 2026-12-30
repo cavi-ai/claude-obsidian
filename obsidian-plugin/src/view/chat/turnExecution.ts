@@ -15,6 +15,7 @@ import type { ChatTurnService } from "../../chat/turnService";
 import { rememberTurnContext, rememberTurnMedia, type TurnContextAttachments } from "../../chat/turnSources";
 import { preflightTurn, startTurn, turnHistory, turnPersistence, type TurnStart } from "../../chat/turnStart";
 import type { ChatControls } from "../../claude/chatControls";
+import { cliNotReadyText } from "../../cli/notReady";
 import { resolveModelId } from "../../claude/models";
 import type { PreparedAttachedNote } from "../../context/attachedNotes";
 import type { MediaAttachment } from "../../context/attachments";
@@ -231,7 +232,7 @@ export class TurnExecution {
       cliSignIn: () => {
         const entry = cliEntries(router).find((e) => e.backend.id === backend);
         return entry
-          ? { label: entry.backend.label, signInHint: entry.backend.signInHint, available: () => entry.provider.available(), refresh: () => entry.provider.refresh() }
+          ? { label: entry.backend.label, notReadyText: () => cliNotReadyText(entry.backend, entry.provider.probe?.()), available: () => entry.provider.available(), refresh: () => entry.provider.refresh() }
           : null;
       },
     });

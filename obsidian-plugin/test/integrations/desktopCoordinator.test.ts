@@ -28,6 +28,25 @@ const runtime = (overrides: Partial<DesktopIntegrationRuntime> = {}): DesktopInt
 });
 
 describe("DesktopIntegrationCoordinator", () => {
+  it("keeps Claude Code readiness when another host's installer is canceled", async () => {
+    const coordinator = new DesktopIntegrationCoordinator({
+      runtime: runtime({
+        previewAgentInstall: async () => ({ host: "codex", release: { tag: "v1", commit: "c".repeat(40) }, destination: "/plugins", files: [], hash: "hash" }),
+        applyAgentInstall: async () => { throw new Error("Installation was canceled"); },
+      }),
+      providerReady: () => true,
+      vaultPath: "/Vault",
+      prepareClaudeDesktopBridge: async () => ({ port: 22360, token: "secret" }),
+      copy: async () => undefined,
+    });
+
+    await coordinator.refresh();
+    const installation = coordinator.installAgent("codex", async () => false);
+    expect(coordinator.snapshot().inspection).toEqual(ready);
+    await installation;
+    expect(coordinator.snapshot().inspection).toEqual(ready);
+  });
+
   it("coalesces concurrent refreshes into one runtime inspection", async () => {
     const pending = deferred<ClaudeCodeInspection>();
     let calls = 0;

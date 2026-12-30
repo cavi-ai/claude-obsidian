@@ -227,7 +227,7 @@ chunk, so a brand-new note isn't invisible while the index catches up.
 | Ollama utility work | Yes | Yes — with a reachable LAN/remote HTTP(S) endpoint |
 | Ollama embeddings | Yes | Reachable LAN/remote endpoint |
 | MCP bridge | Yes | No — use cloud sessions |
-| Session capture from Claude Code transcripts | Yes | No — browsing captured memory works |
+| Session capture from agent transcripts | Yes | No — browsing captured memory works |
 
 On mobile the settings tab collapses the desktop-only items into one
 *🖥 Desktop-only features* note.

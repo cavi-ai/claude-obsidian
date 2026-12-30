@@ -6,14 +6,18 @@ import type { CliEvent } from "../streamJson";
 export interface CliAuthStatus {
   loggedIn: boolean;
   method: string;
+  /** Why the installed CLI cannot run Companion's turns, whatever its sign-in state. */
+  problem?: string;
 }
+
+export type CliProbeRun = (argv: string[]) => Promise<{ stdout: string; stderr?: string; code: number }>;
 
 /** Duck-typed CLI sign-in surface — real routers always have all three; a partial test stub is skipped, not crashed on. */
 export interface CliSignInProvider {
   hasCredentials(): boolean;
   available(): boolean;
   refresh(): Promise<unknown>;
-  probe?(): { executable: string; version: string; loggedIn: boolean; method: string } | null;
+  probe?(): { executable: string; version: string; loggedIn: boolean; method: string; problem?: string } | null;
 }
 
 export interface CliArgvInput {
@@ -49,7 +53,7 @@ export interface CliBackend {
   readonly id: "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
   readonly label: string;
   readonly binary: string;
-  /** "persistent": one process per conversation, fed over stdin (claude). "per-turn": one process per run(), prompt as an argv (codex, opencode). */
+  /** "persistent": one process per conversation, fed over stdin (claude). "per-turn": one process per run(), prompt on stdin or as an argv (codex, opencode, agy). */
   readonly processModel: "persistent" | "per-turn";
   /** False when the backend has no `--permission-prompt-tool` equivalent; writes gate in bridgeTools instead. */
   readonly supportsPermissionPrompt: boolean;
@@ -57,11 +61,16 @@ export interface CliBackend {
   readonly supportsMcp: boolean;
   /** Instruction fragment for setup copy, e.g. "run `claude auth login`". */
   readonly signInHint: string;
-  probe(run: (argv: string[]) => Promise<{ stdout: string; stderr?: string; code: number }>): Promise<CliAuthStatus>;
+  /** Every flag buildArgv can pass; the probe reports the ones the CLI's help does not list. */
+  readonly requiredFlags?: readonly string[];
+  /** Prints the help of the command buildArgv runs. */
+  readonly helpArgv?: readonly string[];
+  probe(run: CliProbeRun, version?: string): Promise<CliAuthStatus>;
   buildArgv(input: CliArgvInput): string[];
   /** One tool-less, MCP-less, single-turn argv for buffered completions. */
   buildCompletionArgv(input: CliCompletionArgvInput): string[];
   env?(input: CliArgvInput): Record<string, string>;
+  completionEnv?(): Record<string, string>;
   parseLine(line: string): CliEvent[];
   /** The stream-json line (or backend-native message) for the request's last user message. Backends without stdin messaging return null; the caller appends the message to argv/env instead. */
   userMessageLine?(req: CompletionRequest, transcript: string | null): string | null;

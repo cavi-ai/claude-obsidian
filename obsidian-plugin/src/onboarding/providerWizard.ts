@@ -5,6 +5,7 @@ import { claudeBackend } from "../cli/backends/claude";
 import { codexBackend } from "../cli/backends/codex";
 import { opencodeBackend } from "../cli/backends/opencode";
 import type { CliBackend } from "../cli/backends/types";
+import { cliNotReadyText } from "../cli/notReady";
 import type { CliProvider } from "../providers/cliProvider";
 import type { CliBackendId, ProviderRouter } from "../providers/router";
 import { sanitizeEndpointForDisplay } from "../providers/endpointPolicy";
@@ -79,12 +80,12 @@ export function buildWizardProviderCards(settings: PluginSettings, router: Provi
         id,
         label: b.label,
         subtitle: CLI_SUBTITLES[id],
-        badgeText: ok ? "Signed in" : probe ? "Sign-in required" : "Not detected",
+        badgeText: ok ? "Signed in" : probe ? (probe.problem ? "Cannot run" : "Sign-in required") : "Not detected",
         badgeState: ok ? "ready" : probe ? "warning" : "missing",
         detail: ok
           ? (probe?.version ? `${b.label} ${probe.version} ready` : `${b.label} is signed in and ready.`)
           : probe
-            ? `Installed (${probe.executable}) · ${b.signInHint}`
+            ? cliNotReadyText(b, probe)
             : `Install ${b.binary}, then ${b.signInHint}`,
         cliBackend: b,
       });

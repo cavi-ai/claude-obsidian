@@ -1,3 +1,5 @@
+import type { AgentInstallInspection, AgentInstallPreview, AgentReleaseRevision, ConfirmAgentInstall, InstallerHost } from "./agentInstaller";
+import { installerHost } from "./hosts";
 import { CLI_HOST_LABELS, type CliHost, type CliHostInspection } from "./cliHosts";
 import { sanitizeDesktopError, type ClaudeCodeInspection } from "./desktop";
 import type {
@@ -17,6 +19,9 @@ export interface DesktopIntegrationRuntime {
   refreshConnection?(input: BridgeConnectionInput): Promise<boolean>;
   inspectCliHosts?(): Promise<CliHostInspection[]>;
   connectCliHost?(host: CliHost, input: BridgeConnectionInput): Promise<CliHostInspection>;
+  inspectAgentInstalls?(): Promise<AgentInstallInspection>;
+  previewAgentInstall?(host: InstallerHost, approve: (release: AgentReleaseRevision) => Promise<boolean>, signal: AbortSignal): Promise<AgentInstallPreview | null>;
+  applyAgentInstall?(preview: AgentInstallPreview, signal: AbortSignal): Promise<void>;
   inspectVaultSkill?(): Promise<VaultSkillInspection>;
   installVaultSkill?(hostIds?: readonly GlobalSkillHostId[]): Promise<VaultSkillInstallResult>;
   openTerminalAtVault(path: string): Promise<TerminalLaunchResult>;
@@ -24,15 +29,19 @@ export interface DesktopIntegrationRuntime {
 }
 
 export type DesktopIntegrationStatus = "idle" | "loading" | "ready" | "error";
-export type DesktopRecovery = "retry-refresh" | "retry-claude-code" | "retry-claude-desktop" | "retry-codex" | "retry-agy" | "retry-vault-skill" | "open-bridge-settings";
+export type DesktopRecovery = "retry-refresh" | "retry-claude-code" | "retry-claude-desktop" | "retry-codex" | "retry-agy" | "retry-vault-skill" | "open-bridge-settings" | `retry-install-${InstallerHost}`;
 
 export interface DesktopIntegrationViewState {
   status: DesktopIntegrationStatus;
   providerReady: boolean;
-  operation?: "refresh" | "claude-code" | "claude-desktop" | "vault-skill" | "terminal" | CliHost;
+  operation?: "refresh" | "claude-code" | "claude-desktop" | "vault-skill" | "terminal" | CliHost | `install-${InstallerHost}`;
   inspection?: ClaudeCodeInspection;
   /** The agent CLIs Companion can connect, as last checked. */
   hosts?: CliHostInspection[];
+  /** The hosts obsidian-agent's own installer covers, as last checked. */
+  agentInstalls?: AgentInstallInspection;
+  /** The obsidian-agent release installed into each host from this window. */
+  agentInstalled?: Partial<Record<InstallerHost, string>>;
   /** Cross-project `companion-vault` CLI and global SKILL.md installation state. */
   vaultSkill?: VaultSkillInspection;
   message?: string;
@@ -55,6 +64,7 @@ type Listener = (state: DesktopIntegrationViewState) => void;
 export class DesktopIntegrationCoordinator {
   private state: DesktopIntegrationViewState;
   private readonly listeners = new Set<Listener>();
+  private readonly installerLifetime = new AbortController();
   private generation = 0;
   private disposed = false;
   private refreshInFlight: Promise<void> | null = null;
@@ -69,6 +79,8 @@ export class DesktopIntegrationCoordinator {
       ...this.state,
       ...(this.state.inspection ? { inspection: structuredClone(this.state.inspection) } : {}),
       ...(this.state.hosts ? { hosts: structuredClone(this.state.hosts) } : {}),
+      ...(this.state.agentInstalls ? { agentInstalls: structuredClone(this.state.agentInstalls) } : {}),
+      ...(this.state.agentInstalled ? { agentInstalled: { ...this.state.agentInstalled } } : {}),
       ...(this.state.vaultSkill ? { vaultSkill: structuredClone(this.state.vaultSkill) } : {}),
       ...(this.state.error ? { error: { ...this.state.error } } : {}),
     };
@@ -87,9 +99,10 @@ export class DesktopIntegrationCoordinator {
     this.setState({ status: "loading", operation: "refresh", providerReady: this.options.providerReady(), message: "Checking desktop integrations…" });
     const task = (async () => {
       try {
-        const [inspection, hosts, vaultSkill] = await Promise.all([
+        const [inspection, hosts, agentInstalls, vaultSkill] = await Promise.all([
           this.options.runtime.inspectClaudeCode(),
           this.options.runtime.inspectCliHosts?.(),
+          this.options.runtime.inspectAgentInstalls?.(),
           this.options.runtime.inspectVaultSkill?.(),
         ]);
         if (!this.isCurrent(generation)) return;
@@ -98,6 +111,7 @@ export class DesktopIntegrationCoordinator {
           providerReady: this.options.providerReady(),
           inspection,
           ...(hosts ? { hosts } : {}),
+          ...(agentInstalls ? { agentInstalls } : {}),
           ...(vaultSkill ? { vaultSkill } : {}),
           message: inspection.pluginInstalled && inspection.pluginEnabled
             ? "Claude Code and obsidian-agent are ready."
@@ -188,6 +202,25 @@ export class DesktopIntegrationCoordinator {
     });
   }
 
+  installAgent(host: InstallerHost, confirm: ConfirmAgentInstall): Promise<void> {
+    const { label, install } = installerHost(host);
+    return this.runMutation(`install-${host}`, `Preparing obsidian-agent for ${label}…`, `retry-install-${host}`, async (generation) => {
+      const runtime = this.options.runtime;
+      if (!runtime.previewAgentInstall || !runtime.applyAgentInstall) throw new Error("obsidian-agent cannot be installed on this device.");
+      const { signal } = this.installerLifetime;
+      const preview = await runtime.previewAgentInstall(host, (release) => confirm({ phase: "preview", release }), signal);
+      if (!preview || !this.isCurrent(generation) || !(await confirm({ phase: "apply", preview })) || !this.isCurrent(generation)) return;
+      await runtime.applyAgentInstall(preview, signal);
+      if (!this.isCurrent(generation)) return;
+      this.setState({
+        status: "ready",
+        providerReady: this.options.providerReady(),
+        agentInstalled: { ...this.state.agentInstalled, [host]: preview.release.tag },
+        message: `obsidian-agent ${preview.release.tag} is ${install.note ? "staged" : "installed"} for ${label} in ${preview.destination}.${install.note ? ` ${install.note}` : ""}`,
+      });
+    });
+  }
+
   installVaultSkill(hostIds?: readonly GlobalSkillHostId[]): Promise<void> {
     return this.runMutation("vault-skill", "Installing cross-project vault skill…", "retry-vault-skill", async (generation) => {
       const runtime = this.options.runtime;
@@ -223,6 +256,7 @@ export class DesktopIntegrationCoordinator {
     if (this.disposed) return;
     this.disposed = true;
     this.generation += 1;
+    this.installerLifetime.abort();
     this.listeners.clear();
   }
 
@@ -268,9 +302,16 @@ export class DesktopIntegrationCoordinator {
 
   private setState(state: DesktopIntegrationViewState): void {
     if (this.disposed) return;
-    // Preserve the CLI list and vault-skill state through unrelated actions until refreshed or updated.
-    const withHosts = state.hosts || !this.state.hosts ? state : { ...state, hosts: this.state.hosts };
-    this.state = withHosts.vaultSkill || !this.state.vaultSkill ? withHosts : { ...withHosts, vaultSkill: this.state.vaultSkill };
+    // Preserve what was inspected or installed through unrelated actions until refreshed or updated.
+    const { inspection, hosts, agentInstalls, agentInstalled, vaultSkill } = this.state;
+    this.state = {
+      ...(inspection ? { inspection } : {}),
+      ...(hosts ? { hosts } : {}),
+      ...(agentInstalls ? { agentInstalls } : {}),
+      ...(agentInstalled ? { agentInstalled } : {}),
+      ...(vaultSkill ? { vaultSkill } : {}),
+      ...state,
+    };
     const snapshot = this.snapshot();
     for (const listener of this.listeners) listener(snapshot);
   }

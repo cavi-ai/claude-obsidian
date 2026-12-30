@@ -82,11 +82,19 @@ if (args.includes("--version")) {
 }
 `;
 
-// Keep commands outside the modeled protocols hermetic as well.
-const fakeMinimalCli = (name: string): string => `#!/bin/sh
+const FAKE_OPENCODE = `#!/bin/sh
+event() { printf '{"type":"%s","timestamp":1,"sessionID":"ses_e2e","part":{"id":"%s","sessionID":"ses_e2e","messageID":"msg_e2e",%s}}\\n' "$1" "$2" "$3"; }
 case "$*" in
-  *--version*) printf '0.0.0-e2e (${name})\\n' ;;
-  *) printf '{"type":"result","result":"fixture ${name} completed"}\\n' ;;
+  *--version*) printf '0.0.0-e2e\\n' ;;
+  "run --help") printf 'FLAGS\\n  --session, -s string\\n  --model, -m string\\n  --format choice\\n  --archived\\n  --title string\\n\\nGLOBAL FLAGS\\n  --standalone\\n' ;;
+  "auth list"*) printf '[{"id":"e2e","name":"E2E","connections":[{"type":"env","name":"E2E_API_KEY"}]}]\\n' ;;
+  models*) printf 'e2e/opencode-model\\n' ;;
+  "run --format json --standalone"*)
+    cat > /dev/null
+    event step_start prt_1 '"type":"step-start","snapshot":"e2e"'
+    event text prt_2 '"type":"text","text":"pong from opencode","time":{"start":1,"end":1}'
+    event step_finish prt_3 '"type":"step-finish","reason":"stop","snapshot":"e2e","cost":0,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}' ;;
+  *) printf 'Unsupported fixture OpenCode command\\n' >&2; exit 2 ;;
 esac
 `;
 
@@ -110,11 +118,9 @@ export async function installFakeCli(root: string): Promise<{ bin: string; argvL
   const nodeExecutable = `'${process.execPath.replace(/'/g, "'\\''")}'`;
   await writeFile(codex, `#!/bin/sh\nexec ${nodeExecutable} "$(dirname "$0")/codex.mjs" "$@"\n`);
   await chmod(codex, 0o755);
-  for (const name of ["opencode"]) {
-    const path = join(bin, name);
-    await writeFile(path, fakeMinimalCli(name));
-    await chmod(path, 0o755);
-  }
+  const opencode = join(bin, "opencode");
+  await writeFile(opencode, FAKE_OPENCODE);
+  await chmod(opencode, 0o755);
   const loginShell = join(bin, "login-shell");
   await writeFile(loginShell, LOGIN_SHELL);
   await chmod(loginShell, 0o755);

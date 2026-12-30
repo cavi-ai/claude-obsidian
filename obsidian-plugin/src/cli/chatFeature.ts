@@ -19,6 +19,7 @@ import { codexBackend } from "./backends/codex";
 import { opencodeBackend } from "./backends/opencode";
 import type { CliBackend } from "./backends/types";
 import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, type InteractiveToolDeps } from "./bridgeTools";
+import { cliNotReadyText } from "./notReady";
 import { createNodeCliRuntime, type CliRuntime } from "./runtime";
 import { CliSession } from "./session";
 import { CliSessionPool, type PoolEntry } from "./sessionPool";
@@ -78,9 +79,10 @@ export class CliChatFeature {
     const cli = this.deps.router().get(backend.id) as CliProvider;
     const executable = cli.executable();
     if (!executable) {
+      const probe = cli.probe();
       throw new Error(
-        cli.probe()
-          ? `${backend.label} is not signed in. ${backend.signInHint[0]!.toUpperCase()}${backend.signInHint.slice(1)} in a terminal.`
+        probe
+          ? cliNotReadyText(backend, probe)
           : `${backend.label} not found.`,
       );
     }

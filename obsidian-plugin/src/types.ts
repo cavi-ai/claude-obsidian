@@ -1,5 +1,6 @@
 // Shared types for the Claude Companion plugin.
 
+import type { HostRecord } from "./integrations/hosts";
 import type { ResearchModel } from "./research/researchModel";
 import { DEFAULT_DEVICE_MODEL } from "./device/models";
 import { MODELS_DEV_URL } from "./models/modelsDev";
@@ -259,9 +260,11 @@ export interface PluginSettings {
   /** Test-only override of the GitHub API base; empty uses api.github.com. */
   publishApiBase: string;
 
-  // ----- episodic memory (capture Claude Code sessions into the vault) -----
+  // ----- episodic memory (capture agent sessions into the vault) -----
   /** Master switch for the session-memory feature (commands + view). */
   memoryEnabled: boolean;
+  /** Agent hosts whose sessions are listed for import; the others are never read. */
+  memorySessionHosts: Partial<Record<HostRecord["id"], boolean>>;
   /** Folder where session digest notes are written. */
   memoryFolder: string;
   /** Default state of the "ingest on save" checkbox in the chat view. */
@@ -424,6 +427,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   publishApiBase: "",
 
   memoryEnabled: true,
+  memorySessionHosts: { "claude-code": true, codex: false, opencode: false },
   memoryFolder: "Claude/Sessions",
   memoryIngestOnSave: false,
   memoryBaseTags: ["claude", "session"],

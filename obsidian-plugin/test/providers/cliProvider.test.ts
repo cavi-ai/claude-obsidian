@@ -34,11 +34,15 @@ function fakeSpawn() {
 function reply(c: FakeChild, backend: CliBackend, t: string): void {
   if (backend.processModel === "persistent") {
     c.stdout.emit("data", Buffer.from(`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"${t}"}}}\n{"type":"result","subtype":"success","result":"${t}","session_id":"s","is_error":false}\n`));
-  } else if (backend.id === "codex-cli") {
+    return;
+  }
+  if (backend.id === "codex-cli") {
     c.stdout.emit("data", Buffer.from(`{"type":"item.completed","item":{"type":"agent_message","text":"${t}"}}\n{"type":"turn.completed","usage":{}}\n`));
   } else {
     c.stdout.emit("data", Buffer.from(`{"type":"text","part":{"text":"${t}"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n`));
   }
+  c.emit("exit", 0);
+  c.emit("close", 0);
 }
 
 function runtime(overrides: Partial<CliRuntime>): CliRuntime {
@@ -197,6 +201,7 @@ describe.each([
     const done = p.stream(req, { onText: () => undefined, onError: (e) => { error = e; } });
     await flush();
     t.children[0]!.emit("exit", 3);
+    t.children[0]!.emit("close", 3);
     await done;
     expect(error?.message).toContain(backend.label);
   });
@@ -210,6 +215,7 @@ describe.each([
     p.cancelAll();
     expect(t.children[0]!.signals).toEqual(["SIGTERM"]);
     t.children[0]!.emit("exit", null);
+    t.children[0]!.emit("close", null);
     await expect(done).rejects.toThrow();
   });
 });
@@ -229,7 +235,6 @@ describe("CliProvider abort", () => {
     expect(t.children[1]!.signals).toEqual([]);
     await expect(first).rejects.toThrow();
     reply(t.children[1]!, codexBackend, "ok");
-    t.children[1]!.emit("exit", 0);
     await expect(second).resolves.toBe("ok");
   });
 });

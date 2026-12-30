@@ -19,6 +19,7 @@ describe("source-capture defaults", () => {
 describe("memory settings defaults", () => {
   it("ships sane defaults", () => {
     expect(DEFAULT_SETTINGS.memoryEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.memorySessionHosts).toEqual({ "claude-code": true, codex: false, opencode: false });
     expect(DEFAULT_SETTINGS.memoryFolder).toBe("Claude/Sessions");
     expect(DEFAULT_SETTINGS.memoryIngestOnSave).toBe(false);
     expect(DEFAULT_SETTINGS.memoryBaseTags).toEqual(["claude", "session"]);
