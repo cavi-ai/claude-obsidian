@@ -24,7 +24,7 @@ The public release repository is
 
 1. In Obsidian, open **Settings → Community plugins → Browse**, search for
    **Companion for Claude**, then install and enable it.
-2. Open Companion and choose a signed-in Claude Code, Codex, or OpenCode CLI on
+2. Open Companion and choose a signed-in Claude Code, Codex, OpenCode, or Antigravity CLI on
    desktop, an Anthropic API key on any device, or a local model.
 3. Open a project note, turn on the **Note** context chip and choose **Act**.
    Start with a question worth answering:
@@ -84,7 +84,7 @@ returns as stopped work with a **Retry** action.
 ## Choose your connection
 
 - **CLI sign-in** — desktop chat through an installed, signed-in Claude Code,
-  Codex, or OpenCode command. Each CLI keeps its own credentials.
+  Codex, OpenCode, or Antigravity command. Each CLI keeps its own credentials.
 - **Anthropic API** — direct streaming chat on desktop and mobile with your API
   key, long-term OAuth token, or environment credential.
 - **Local models** — Ollama or an OpenAI-compatible endpoint for chat and
