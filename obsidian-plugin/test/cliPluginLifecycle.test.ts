@@ -19,8 +19,7 @@ const runtime = () => ({
   spawn: vi.fn(() => { throw new Error("spawn is stubbed at the session level"); }),
 });
 
-function plugin(rt: ReturnType<typeof runtime>): ClaudeCompanionPlugin {
-  const app = new App();
+function plugin(rt: ReturnType<typeof runtime>, app = new App()): ClaudeCompanionPlugin {
   (app.vault as unknown as { adapter: unknown }).adapter = new FileSystemAdapter("/vault");
   return buildPlugin({
     settings: { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli", apiKey: "" },
@@ -291,6 +290,45 @@ describe("plugin Claude CLI lifecycle", () => {
 });
 
 describe("plugin ACP agent lifecycle", () => {
+  function appWithLocalStorage() {
+    const stored = new Map<string, unknown>();
+    return Object.assign(new App(), {
+      loadLocalStorage: (key: string) => stored.get(key) ?? null,
+      saveLocalStorage: (key: string, value: unknown) => { stored.set(key, value); },
+    });
+  }
+
+  it("only probes a locally configured command and keeps it out of vault settings", async () => {
+    const app = appWithLocalStorage();
+    const rt = { ...runtime(), find: vi.fn(runtime().find), listModels: vi.fn(async () => []) };
+    let vaultData: unknown = { settings: { chatBackend: "acp-cli", acpCommand: "synced-agent --acp" } };
+    const loadData = async () => vaultData;
+    const p = plugin(rt, app);
+    Object.assign(p, { loadData, saveData: async (data: unknown) => { vaultData = data; }, persist: ClaudeCompanionPlugin.prototype.persist });
+    await p.loadSettings();
+    expect((await p.router().acpCli.refresh()).ok).toBe(false);
+    expect(await p.router().acpCli.listModels()).toEqual([]);
+    expect(rt.find).not.toHaveBeenCalled();
+
+    p.settings.acpCommand = "local-agent --acp";
+    await p.saveSettings();
+    expect(vaultData).not.toHaveProperty("settings.acpCommand");
+    const originalScope = p.router().acpCli.backend.protocol?.sessionScope;
+    expect(originalScope).toBeTruthy();
+
+    const reloaded = plugin(rt, app);
+    Object.assign(reloaded, { loadData });
+    await reloaded.loadSettings();
+    expect(reloaded.settings.acpCommand).toBe("local-agent --acp");
+    expect(reloaded.router().acpCli.backend.protocol?.sessionScope).toBe(originalScope);
+    expect((await reloaded.router().acpCli.refresh()).ok).toBe(true);
+    expect(rt.find.mock.calls).toHaveLength(1);
+
+    reloaded.settings.acpCommand = "another-agent --acp";
+    await reloaded.saveSettings();
+    expect(reloaded.router().acpCli.backend.protocol?.sessionScope).not.toBe(originalScope);
+  });
+
   function acpPlugin(kind: string) {
     vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(McpHttpServer.prototype, "isRunning").mockReturnValue(true);
@@ -308,10 +346,11 @@ describe("plugin ACP agent lifecycle", () => {
     });
     const spawned: unknown[][] = [];
     const rt = { ...runtime(), spawn: vi.fn((...args: unknown[]) => { spawned.push(args); return agent; }) };
-    const p = plugin(rt as never);
+    const p = plugin(rt as never, appWithLocalStorage());
     Object.assign(p.settings, { chatBackend: "acp-cli", acpCommand: "scripted-agent --acp", agentAllowWrites: true });
     const confirmAgentAction = vi.fn(async () => true);
     const turn = async (run: "chat" | "plan") => {
+      await p.saveSettings();
       await p.router().acpCli.refresh();
       const runner = await p.cliTurnRunner({ conversationId: "c1", run, model: "", deps: { confirmWrite: async () => true, proposeEdit: async () => "", confirmAgentAction }, transcript: "" });
       return runner.run({ system: "", messages: [{ role: "user", content: "hi" }], model: "", maxTokens: 10 }, { onText: () => undefined });

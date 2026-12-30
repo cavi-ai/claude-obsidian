@@ -6,13 +6,12 @@ import { acpHosts } from "../integrations/hosts";
 import { setAcpCommand } from "./actions";
 import type { ConnectionItemsContext } from "./connection";
 
-/** The command runs only on an explicit check or a chat turn, never while it is being typed. */
 export function acpCommandItem(ctx: ConnectionItemsContext): SettingGroupItem {
   const { plugin } = ctx;
   return {
     name: "ACP agent command",
     aliases: ["agent client protocol", ...acpHosts().map((host) => host.label.toLowerCase())],
-    desc: "The command that starts an agent speaking the Agent Client Protocol. It runs in your vault folder with its own tools, settings and sign-in. Companion asks you about each action the agent requests permission for; what the agent does without asking follows its own settings.",
+    desc: "The command is saved on this device. In chat, the agent runs in your vault folder with its own tools, settings and sign-in. Companion asks about each action the agent requests permission for.",
     visible: () => !Platform.isMobile && (plugin.settings.chatBackend === "acp-cli" || plugin.settings.settingsShowAdvanced),
     render: (setting) => {
       const status = setting.settingEl.querySelector<HTMLElement>(".cc-conn-status")

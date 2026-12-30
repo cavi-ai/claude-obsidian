@@ -3,12 +3,14 @@
 import { CLI_MCP_SERVER } from "../argv";
 import type { CliModel } from "../modelDiscovery";
 import type { CliChild } from "../session";
+import { isRecord } from "../../records";
 import { AcpConnection, AcpError } from "./connection";
 import {
   ACP_ERROR, ACP_PROTOCOL_VERSION,
-  type AuthStatusResult, type ConfigOption, type HttpMcpServer, type InitializeResult, type PermissionOutcome,
+  type AuthStatusResult, type ConfigOption, type HttpMcpServer, type InitializeResult, type PermissionOption, type PermissionOutcome,
   type PermissionRequest, type PromptResult, type SessionResult, type SessionUpdate, type TextContent,
 } from "./protocol";
+import { isSessionUpdate, isToolCallPatch } from "./updates";
 
 export interface AcpClientHandlers {
   update(update: SessionUpdate): void;
@@ -45,15 +47,17 @@ export class AcpClient {
   constructor(child: CliChild, private readonly handlers: AcpClientHandlers) {
     this.rpc = new AcpConnection(child, {
       notification: (method, params) => {
-        if (method !== "session/update") return;
-        const { sessionId, update } = params as { sessionId: string; update: SessionUpdate };
-        if (sessionId === this.session) this.handlers.update(update);
+        if (method !== "session/update" || !this.session || !isRecord(params) || params.sessionId !== this.session) return;
+        if (isSessionUpdate(params.update)) this.handlers.update(params.update);
       },
       request: async (method, params) => {
         if (method !== "session/request_permission") throw new AcpError(`Method not found: ${method}`, ACP_ERROR.methodNotFound);
-        const request = params as PermissionRequest;
-        if (request.sessionId !== this.session || !request.toolCall || !Array.isArray(request.options)) throw new AcpError("Unknown session or malformed permission request", ACP_ERROR.invalidParams);
-        return { outcome: await this.handlers.permission(request) };
+        if (!this.session || !isRecord(params) || params.sessionId !== this.session || !isToolCallPatch(params.toolCall) || !Array.isArray(params.options)) {
+          throw new AcpError("Unknown session or malformed permission request", ACP_ERROR.invalidParams);
+        }
+        const options = (params.options as unknown[]).filter((option): option is PermissionOption =>
+          isRecord(option) && typeof option.kind === "string" && typeof option.name === "string" && typeof option.optionId === "string");
+        return { outcome: await this.handlers.permission({ sessionId: this.session, toolCall: params.toolCall, options }) };
       },
     });
   }
@@ -116,7 +120,8 @@ export class AcpClient {
       if (!result?.sessionId) throw new Error(`${this.name} did not return a session.`);
       this.session = result.sessionId;
     }
-    if (input.model) await this.selectModel(input.model, modelOption(result?.configOptions));
+    const option = modelOption(result?.configOptions);
+    if (input.model && (option || !input.resumeSessionId)) await this.selectModel(input.model, option);
     return { resumable: resume !== null, unsentSystemPrompt: native || input.resumeSessionId ? "" : input.systemPrompt, vaultTools };
   }
 

@@ -2,7 +2,43 @@
 
 import type { AgentAction } from "../backends/types";
 import type { CliEvent } from "../streamJson";
+import { isRecord } from "../../records";
 import type { PermissionOption, SessionUpdate, ToolCallContent, ToolCallPatch } from "./protocol";
+
+function isContentBlock(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return value.type === "text" ? typeof value.text === "string"
+    : value.type === "image" || value.type === "audio" || value.type === "resource" || value.type === "resource_link";
+}
+
+function isToolContent(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.type === "content") return isContentBlock(value.content);
+  if (value.type === "terminal") return typeof value.terminalId === "string";
+  return value.type === "diff" && typeof value.path === "string" && typeof value.newText === "string"
+    && (value.oldText == null || typeof value.oldText === "string");
+}
+
+export function isToolCallPatch(value: unknown): value is ToolCallPatch {
+  return isRecord(value) && typeof value.toolCallId === "string"
+    && [value.title, value.kind, value.status].every((field) => field == null || typeof field === "string")
+    && (value.content == null || (Array.isArray(value.content) && value.content.every(isToolContent)))
+    && (value.locations == null || (Array.isArray(value.locations) && value.locations.every((location: unknown) => isRecord(location) && typeof location.path === "string")));
+}
+
+export function isSessionUpdate(value: unknown): value is SessionUpdate {
+  if (!isRecord(value)) return false;
+  switch (value.sessionUpdate) {
+    case "agent_message_chunk":
+    case "agent_thought_chunk":
+      return isContentBlock(value.content) && (value.messageId == null || typeof value.messageId === "string");
+    case "tool_call":
+    case "tool_call_update":
+      return isToolCallPatch(value);
+    default:
+      return false;
+  }
+}
 
 function contentText(item: ToolCallContent): string {
   if (item.type === "diff") return `${item.path}\n${item.oldText ? `--- before\n${item.oldText}\n` : ""}+++ after\n${item.newText}`;
@@ -71,8 +107,7 @@ function inputOf(call: ToolCallPatch): Record<string, unknown> {
   return path ? { path } : {};
 }
 
-/** The option for a single decision. An approval is never widened to a standing one; undefined when the agent offers no single approval. */
+/** The option for a one-time decision, if the agent offers it. */
 export function optionFor(options: PermissionOption[], allowed: boolean): PermissionOption | undefined {
-  const of = (kind: string): PermissionOption | undefined => options.find((option) => option.kind === kind);
-  return allowed ? of("allow_once") : of("reject_once") ?? of("reject_always");
+  return options.find((option) => option.kind === (allowed ? "allow_once" : "reject_once"));
 }

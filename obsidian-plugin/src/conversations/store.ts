@@ -27,6 +27,7 @@ export interface Conversation {
   messages: ChatMessage[];
   /** The Claude Code --session-id this chat runs under; memory ingest skips it. */
   cliSessionId?: string;
+  cliSessionScope?: string;
   /** Earlier Claude Code session ids of this chat; memory ingest skips them too. */
   cliSessionHistory?: string[];
   /** Durable receipt for the one turn that has not reached a persisted success. */
@@ -56,6 +57,7 @@ export interface ChatTurnReceipt {
   createdAt: number;
   updatedAt: number;
   cliSessionId?: string;
+  cliSessionScope?: string;
   error?: string;
   /** Handoff packet from a capped turn — injected into the continuation prompt. */
   handoff?: string;
@@ -393,6 +395,7 @@ function normalizeTurnReceipt(value: unknown): ChatTurnReceipt | undefined {
     createdAt: receipt.createdAt,
     updatedAt: receipt.updatedAt,
     ...(typeof receipt.cliSessionId === "string" ? { cliSessionId: receipt.cliSessionId } : {}),
+    ...(typeof receipt.cliSessionScope === "string" ? { cliSessionScope: receipt.cliSessionScope } : {}),
     ...(typeof receipt.error === "string" ? { error: receipt.error.slice(0, 500) } : {}),
     ...(typeof receipt.handoff === "string" && receipt.handoff.length > 0 ? { handoff: receipt.handoff.slice(0, 1500) } : {}),
     ...(typeof receipt.continuationDepth === "number" && Number.isInteger(receipt.continuationDepth) && receipt.continuationDepth > 0 ? { continuationDepth: receipt.continuationDepth } : {}),
@@ -432,10 +435,11 @@ function historyOf(convo: Conversation): string[] {
   return Array.isArray(convo.cliSessionHistory) ? convo.cliSessionHistory.filter((id): id is string => typeof id === "string") : [];
 }
 
-export function withCliSession(convo: Conversation, sessionId: string): Conversation {
+export function withCliSession(convo: Conversation, sessionId: string, sessionScope?: string): Conversation {
   const previous = convo.cliSessionId;
   const history = previous !== undefined && previous !== sessionId ? [...historyOf(convo), previous] : historyOf(convo);
-  return { ...convo, cliSessionId: sessionId, ...(history.length > 0 ? { cliSessionHistory: history } : {}) };
+  const { cliSessionScope: _scope, ...rest } = convo;
+  return { ...rest, cliSessionId: sessionId, ...(sessionScope ? { cliSessionScope: sessionScope } : {}), ...(history.length > 0 ? { cliSessionHistory: history } : {}) };
 }
 
 /** Every Claude Code session id this chat has run under, oldest first. */

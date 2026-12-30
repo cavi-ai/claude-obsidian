@@ -35,6 +35,7 @@ import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
 import { ChatView } from "../../src/view/ChatView";
 import { SetupCard, type SetupCardDeps } from "../../src/view/chat/SetupCard";
 import { ProviderSetupWizardModal, type ProviderSetupWizardDeps } from "../../src/view/ProviderSetupWizardModal";
+import type { ProviderStatus } from "../../src/providers/types";
 import { QuickOptionsModal } from "../../src/view/QuickOptionsModal";
 import { ProviderRouter } from "../../src/providers/router";
 import { OllamaProvider } from "../../src/providers/ollama";
@@ -117,7 +118,10 @@ function createWizardEnv(overrides: {
   const acpChecked: string[] = [];
   const acpRuntime = {
     find: async (backend: { binary: string }) => (backend.binary ? { executable: `/bin/${backend.binary}`, version: "" } : null),
-    probe: async () => { acpChecked.push(settings.acpCommand); return { loggedIn: true, method: "Scripted agent", version: "4.5.6" }; },
+    probe: async (backend: { protocol?: { commandLine(): string } }) => {
+      acpChecked.push(backend.protocol?.commandLine() ?? "");
+      return { loggedIn: true, method: "Scripted agent", version: "4.5.6" };
+    },
     listModels: async () => [{ id: "m1", label: "Model one" }],
   } as unknown as CliRuntime;
   const acpCli = new CliProvider(acpBackendFor(() => settings.acpCommand), acpRuntime);
@@ -178,6 +182,7 @@ function createWizardEnv(overrides: {
     connection: () => connection,
     secrets: () => store,
     modelCatalogs: reportedCatalogs,
+    testAcpCommand: (command) => new CliProvider(acpBackendFor(() => command), acpRuntime).test(),
     ...(overrides.ollamaTest || overrides.endpointTest || overrides.deviceTest ? {
       testCandidate: async (candidate: PluginSettings) => {
         const r = new ProviderRouter(candidate);
@@ -595,7 +600,7 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     modal2.close();
   });
 
-  it("saves the typed ACP command, checks the agent with it, and connects", async () => {
+  it("checks the typed ACP command before saving it and connecting", async () => {
     const env = createWizardEnv({ settings: { chatBackend: "claude", acpModel: "from-another-agent" } });
     const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
     modal.open();
@@ -610,6 +615,30 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     await vi.waitFor(() => expect(env.settings.chatBackend).toBe("acp-cli"));
     expect(env.settings).toMatchObject({ acpCommand: "scripted --acp", acpModel: "" });
     expect(new Set(env.acpChecked)).toEqual(new Set(["scripted --acp"]));
+  });
+
+  it.each([false, true])("keeps the working ACP agent when a draft check fails or the wizard closes (closed: %s)", async (close) => {
+    const env = createWizardEnv({ settings: { chatBackend: "acp-cli", acpCommand: "working --acp", acpModel: "m1" } });
+    let finish: (result: ProviderStatus) => void = () => undefined;
+    const testAcpCommand = vi.fn((_command: string) => new Promise<ProviderStatus>((resolve) => { finish = resolve; }));
+    const modal = new ProviderSetupWizardModal(env.app as never, { ...env.deps, testAcpCommand });
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    selectProvider(content, "acp-cli");
+    const command = content.querySelector(".cc-wizard-agent-command")!;
+    command.value = "candidate --acp";
+    command.dispatchEvent({ type: "input" });
+    const recheck = content.querySelector(".cc-wizard-recheck")!;
+    recheck.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(testAcpCommand).toHaveBeenCalledWith("candidate --acp"));
+    expect(env.settings).toMatchObject({ acpCommand: "working --acp", acpModel: "m1" });
+    if (close) modal.close();
+    finish(close ? { ok: true, detail: "Ready" } : { ok: false, detail: "Check failed" });
+    if (close) await Promise.resolve();
+    else await vi.waitFor(() => expect(content.querySelector(".cc-wizard-status")?.textContent).toBe("Check failed"));
+    expect(env.settings).toMatchObject({ chatBackend: "acp-cli", acpCommand: "working --acp", acpModel: "m1" });
+    expect(env.saveSettings).not.toHaveBeenCalled();
+    if (!close) modal.close();
   });
 
   it("fills in a documented agent command without running it", () => {

@@ -44,7 +44,7 @@ async function exchange<T>(spawn: () => CliChild, run: (client: AcpClient) => Pr
   }
 }
 
-export function acpBackendFor(commandLine: () => string): CliBackend {
+export function acpBackendFor(commandLine: () => string, sessionScope?: string): CliBackend {
   const args = (): string[] => splitCommandLine(commandLine()).slice(1);
   return {
     id: "acp-cli",
@@ -60,6 +60,7 @@ export function acpBackendFor(commandLine: () => string): CliBackend {
     parseLine: (line) => [JSON.parse(line) as CliEvent],
     protocol: {
       commandLine,
+      ...(sessionScope ? { sessionScope } : {}),
       async probe(spawn) {
         try {
           return await exchange(spawn, async (client) => ({ loggedIn: await client.signedIn(), method: client.name, version: client.version }));

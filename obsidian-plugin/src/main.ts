@@ -68,7 +68,6 @@ import { ExternalMcpManager } from "./mcp/externalManager";
 import { readMcpToken } from "./secrets/externalMcp";
 import { externalAnthropicTools } from "./mcp/external";
 import type { AnthropicToolDef } from "./providers/types";
-import type { ToolRunKind } from "./agent/toolAccess";
 import { parseTemplateNote, TEMPLATE_SCAFFOLD, type PromptTemplate } from "./templates/promptTemplates";
 import type { OrdersController } from "./orders/controller";
 import type { OrdersFeature } from "./orders/ordersFeature";
@@ -80,11 +79,11 @@ import { stripFrontmatter } from "./markdown/frontmatter";
 import type { BridgeSetupInput } from "./integrations/desktopRuntime";
 import type { ConnectionVault } from "./integrations/desktopExtension";
 import type { AgentTurnRunner } from "./agent/loop";
-import type { CliChatFeature } from "./cli/chatFeature";
-import type { InteractiveToolDeps } from "./cli/bridgeTools";
+import type { CliChatFeature, CliTurnRunnerOptions } from "./cli/chatFeature";
 import type { CliRuntime } from "./cli/runtime";
 import { CliProvider } from "./providers/cliProvider";
 import { acpBackendFor } from "./cli/backends/acp";
+import { isRecord } from "./records";
 import { agyBackend } from "./cli/backends/agy";
 import { claudeBackend } from "./cli/backends/claude";
 import { codexBackend } from "./cli/backends/codex";
@@ -134,6 +133,8 @@ interface PersistedData {
   published?: unknown;
   optimize?: unknown;
 }
+
+const ACP_AGENT_STORAGE_KEY = "claude-companion-acp-agent";
 
 export default class ClaudeCompanionPlugin extends Plugin {
   override settings: PluginSettings = DEFAULT_SETTINGS;
@@ -228,6 +229,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
   private _opencodeProvider: CliProvider | null = null;
   private _agyProvider: CliProvider | null = null;
   private _acpProvider: CliProvider | null = null;
+  private acpAgent: { command: string; sessionScope: string } | null = null;
   private _cliRuntime: CliRuntime | null | undefined;
   private _cliChat?: CliChatFeature;
   private cliChat(): CliChatFeature {
@@ -658,6 +660,13 @@ export default class ClaudeCompanionPlugin extends Plugin {
     const store = this.secrets();
     const { moved, settings } = migrateSecrets(loaded, store);
     this.settings = hydrate(settings, store);
+    const agent: unknown = Platform.isMobile ? null : this.app.loadLocalStorage?.(ACP_AGENT_STORAGE_KEY);
+    this.acpAgent = isRecord(agent) && typeof agent.command === "string" && typeof agent.sessionScope === "string"
+      ? { command: agent.command, sessionScope: agent.sessionScope }
+      : null;
+    this.settings.acpCommand = this.acpAgent?.command ?? "";
+    this._acpProvider = null;
+    this._router = null;
     this._mcpServersSnapshot = JSON.stringify(this.settings.mcpClientServers);
     if (moved.length > 0) {
       await this.persist();
@@ -673,8 +682,10 @@ export default class ClaudeCompanionPlugin extends Plugin {
       // silently refused stay in the file so they are not lost from both places.
       const stripped = stripVerifiedSecrets(this.settings, store);
       this.unverifiedSecrets = stripped.unverified;
+      const vaultSettings: Partial<PluginSettings> = stripped.settings;
+      delete vaultSettings.acpCommand;
       const data = JSON.parse(JSON.stringify({
-        settings: stripped.settings,
+        settings: vaultSettings,
         conversations: this.convState.conversations,
         activeConversationId: this.convState.activeId,
         ...this.orders().serializeState(),
@@ -692,6 +703,14 @@ export default class ClaudeCompanionPlugin extends Plugin {
     // Credentials go to the secret store first; persist() then strips them.
     syncSecrets(this.settings, this.secrets());
     await this.persist();
+    const command = this.settings.acpCommand.trim();
+    if (!Platform.isMobile && command !== (this.acpAgent?.command ?? "")) {
+      const agent = command ? { command, sessionScope: crypto.randomUUID() } : null;
+      this.app.saveLocalStorage(ACP_AGENT_STORAGE_KEY, agent);
+      this.acpAgent = agent;
+      this._acpProvider?.cancelAll();
+      this._acpProvider = null;
+    }
     // Rebuild providers if any credentials/hosts changed.
     this._router = null;
     void this._modelCatalogs?.claude.refresh();
@@ -797,7 +816,8 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this._codexProvider ??= new CliProvider(codexBackend, runtime, () => this.vaultBasePath());
     this._opencodeProvider ??= new CliProvider(opencodeBackend, runtime, () => this.vaultBasePath());
     this._agyProvider ??= new CliProvider(agyBackend, runtime, () => this.vaultBasePath());
-    this._acpProvider ??= new CliProvider(acpBackendFor(() => this.settings.acpCommand), runtime, () => this.vaultBasePath());
+    const agent = this.acpAgent;
+    this._acpProvider ??= new CliProvider(acpBackendFor(() => agent?.command ?? "", agent?.sessionScope), runtime, () => this.vaultBasePath());
     if (!this._router) {
       const router: ProviderRouter = new ProviderRouter(this.settings, () => this.utilityRouting().resolveSession(), {
         cliRuntime: runtime,
@@ -814,6 +834,12 @@ export default class ClaudeCompanionPlugin extends Plugin {
       this._router = router;
     }
     return this._router;
+  }
+
+  testAcpCommand(command: string): ReturnType<CliProvider["test"]> {
+    const candidate = command.trim();
+    if (candidate === this.acpAgent?.command) return this.router().acpCli.test();
+    return new CliProvider(acpBackendFor(() => candidate), this.cliRuntime()).test();
   }
 
   private _deviceChat?: DeviceChatClient;
@@ -874,7 +900,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     return this.cliChat().runtime();
   }
 
-  async cliTurnRunner(opts: { conversationId: string; run: ToolRunKind; model: string; deps: InteractiveToolDeps; transcript: string; resumeSessionId?: string }): Promise<AgentTurnRunner> {
+  async cliTurnRunner(opts: CliTurnRunnerOptions): Promise<AgentTurnRunner> {
     return this.cliChat().turnRunner(opts);
   }
 
@@ -890,8 +916,8 @@ export default class ClaudeCompanionPlugin extends Plugin {
     await this._cliChat?.closeAll();
   }
 
-  async setConversationCliSession(conversationId: string, sessionId: string): Promise<void> {
-    return this.conversations().setCliSession(conversationId, sessionId);
+  async setConversationCliSession(conversationId: string, sessionId: string, sessionScope?: string): Promise<void> {
+    return this.conversations().setCliSession(conversationId, sessionId, sessionScope);
   }
 
   /**

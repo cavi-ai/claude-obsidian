@@ -74,6 +74,8 @@ export interface CliProtocolOptions {
 export interface CliProtocol {
   /** The configured command line; empty until the user sets one. */
   commandLine: () => string;
+  /** Device-local identity of the configuration that owns its sessions. */
+  sessionScope?: string;
   probe: (spawn: () => CliChild) => Promise<CliAuthStatus>;
   listModels: (spawn: () => CliChild, cwd: string) => Promise<CliModel[]>;
   /** Wraps the process so user lines go in and `parseLine` lines come out. */

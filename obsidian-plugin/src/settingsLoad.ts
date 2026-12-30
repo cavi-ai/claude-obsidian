@@ -45,6 +45,7 @@ export function resolveSettings(raw: NamespacedData | Partial<PluginSettings> | 
   return {
     ...DEFAULT_SETTINGS,
     ...(settingsData ? withoutRemovedKeys(settingsData) : {}),
+    acpCommand: "",
     ...(migratedEngine ? { embeddingEngine: migratedEngine } : {}),
     ...(migratedUtility ? { utilityBackend: migratedUtility } : {}),
     ...(migratedPrompt ? { systemPrompt: migratedPrompt } : {}),

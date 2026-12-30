@@ -44,6 +44,7 @@ export interface ProviderSetupWizardDeps {
   connection(): ConnectionController;
   secrets(): SecretStore;
   modelCatalogs(): ModelCatalogs;
+  testAcpCommand(command: string): Promise<ProviderStatus>;
   testCandidate?(candidate: PluginSettings): Promise<ProviderStatus>;
   detectOllamaModels?(host: string): Promise<string[]>;
   refreshViews?(): void;
@@ -385,21 +386,21 @@ export class ProviderSetupWizardModal extends Modal {
       }, `Copy ${b.label} command`);
     }
 
-    // The check and the turn run the saved command, so the typed one is saved first.
-    const saveCommand = async (): Promise<void> => {
-      if (!b.protocol || st.acpCommand.trim() === deps.settings().acpCommand) return;
-      setAcpCommand(deps.settings(), st.acpCommand);
-      st.cliModelDraft[id] = "";
-      await deps.saveSettings();
-    };
-
     const connectCli = async (): Promise<void> => {
-      await saveCommand();
-      const res = await connectCliProvider(this.controllerDeps(), {
-        id,
-        ...(id !== "claude-cli" ? { draftModel: st.cliModelDraft[id] } : {}),
-        canCommit,
-      });
+      const controller = this.controllerDeps();
+      const candidate = { ...deps.settings(), acpModel: st.cliModelDraft["acp-cli"] ?? deps.settings().acpModel };
+      setAcpCommand(candidate, st.acpCommand);
+      const res = id === "acp-cli"
+        ? await testAndCommitProvider({ ...controller, testCandidate: (draft) => deps.testAcpCommand(draft.acpCommand) }, {
+          backend: id,
+          candidateOverrides: { acpCommand: candidate.acpCommand, acpModel: candidate.acpModel },
+          canCommit,
+        })
+        : await connectCliProvider(controller, {
+          id,
+          ...(id !== "claude-cli" ? { draftModel: st.cliModelDraft[id] } : {}),
+          canCommit,
+        });
       if (!st.closed) {
         if (res.ok) done(`${b.label} connected.`);
         else if (!res.aborted) fail(statusEl, res.detail);
@@ -409,7 +410,7 @@ export class ProviderSetupWizardModal extends Modal {
     makeBtn(footer, ok ? "cc-wizard-recheck" : "mod-cta cc-wizard-recheck", "Re-check", () => {
       if (!p) return;
       runAction(statusEl, `Checking ${b.label}…`, async () => {
-        await saveCommand();
+        if (id === "acp-cli") { await connectCli(); return; }
         const check: ProviderStatus = await p.refresh();
         if (st.closed) return;
         if (p.hasCredentials()) await connectCli();
@@ -435,7 +436,11 @@ export class ProviderSetupWizardModal extends Modal {
     const input = makeInp(body, "Agent command", "cc-wizard-agent-command", "text", "agent --acp", st.acpCommand, (value) => { st.acpCommand = value; });
     const presets = div(body, "cc-wizard-cmd-box");
     for (const host of acpHosts()) {
-      makeBtn(presets, "cc-wizard-agent-preset", host.label, () => { st.acpCommand = host.acpCommand; input.value = host.acpCommand; }, `Use the ${host.label} command`);
+      makeBtn(presets, "cc-wizard-agent-preset", host.label, () => {
+        if (st.busy) return;
+        st.acpCommand = host.acpCommand;
+        input.value = host.acpCommand;
+      }, `Use the ${host.label} command`);
     }
   }
 

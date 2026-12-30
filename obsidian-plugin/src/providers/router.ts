@@ -7,7 +7,7 @@ import { ollamaKey, supportsOllamaChat } from "./localModels";
 import { OpenAICompatProvider } from "./openaiCompat";
 import { DeviceProvider } from "./device";
 import { CliProvider } from "./cliProvider";
-import { acpBackend, acpBackendFor } from "../cli/backends/acp";
+import { acpBackend } from "../cli/backends/acp";
 import { agyBackend } from "../cli/backends/agy";
 import { claudeBackend } from "../cli/backends/claude";
 import { codexBackend } from "../cli/backends/codex";
@@ -171,7 +171,7 @@ export class ProviderRouter {
     this.codexCli = options.codexProvider ?? new CliProvider(codexBackend, runtime);
     this.opencodeCli = options.opencodeProvider ?? new CliProvider(opencodeBackend, runtime);
     this.agyCli = options.agyProvider ?? new CliProvider(agyBackend, runtime);
-    this.acpCli = options.acpProvider ?? new CliProvider(acpBackendFor(() => settings.acpCommand), runtime);
+    this.acpCli = options.acpProvider ?? new CliProvider(acpBackend, runtime);
     this.cliProviders = { "claude-cli": this.claudeCli, "codex-cli": this.codexCli, "opencode-cli": this.opencodeCli, "agy-cli": this.agyCli, "acp-cli": this.acpCli };
   }
 

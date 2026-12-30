@@ -86,6 +86,7 @@ export class CliProvider implements Provider {
   private async refreshStatus(): Promise<ProviderStatus> {
     if (!this.runtime) return { ok: false, detail: this.desktopOnlyMessage() };
     this.dropStaleResults();
+    if (this.backend.protocol && !this.backend.binary) return { ok: false, detail: this.notFoundMessage() };
     const command = this.checkedCommand;
     const found = await this.runtime.find(this.backend);
     if (!found) {
@@ -107,6 +108,7 @@ export class CliProvider implements Provider {
   listModels(refresh = false): Promise<CliModel[]> {
     if (!this.runtime?.listModels) return Promise.resolve([]);
     this.dropStaleResults();
+    if (this.backend.protocol && !this.backend.binary) return Promise.resolve([]);
     const command = this.checkedCommand;
     if (this.modelDiscovery) return this.modelDiscovery;
     if (!refresh && this.modelCache && Date.now() - this.modelCache.at < 60_000) return Promise.resolve(this.modelCache.models);

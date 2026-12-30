@@ -58,6 +58,7 @@ export function buildDeviceModels(): ModelCatalog {
 export function buildModelCatalogs(host: ModelsHost): ModelCatalogs {
   const router = () => host.router();
   const endpoint = (): string => host.settings.openaiCompatHost.trim();
+  const acpScope = (): string | null => router().acpCli?.backend?.protocol?.sessionScope ?? null;
   return {
     claude: buildClaudeModels(host),
     "claude-cli": buildCliModels("claude-cli", () => router().claudeCli, () => claudeCodeAnswers(host)),
@@ -67,9 +68,9 @@ export function buildModelCatalogs(host: ModelsHost): ModelCatalogs {
     "acp-cli": new ModelCatalog({
       source: {
         live: true,
-        identity: () => (router().acpCli?.available() && host.settings.acpCommand.trim() ? `acp-cli|${host.settings.acpCommand}` : null),
+        identity: () => router().acpCli?.available() ? acpScope() : null,
         canDiscover: () => !Platform.isMobile,
-        scope: () => `acp-cli|${host.settings.acpCommand}`,
+        scope: acpScope,
         list: () => router().acpCli.listModels(),
       },
     }),

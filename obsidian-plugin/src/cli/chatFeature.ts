@@ -45,7 +45,7 @@ export interface CliChatFeatureDeps {
   promptTemplates: () => Promise<PromptTemplate[]>;
   chatProjectFor: (conversationId: string) => Promise<ChatProject | null>;
   composeSystemPrompt: (opts?: { agent?: boolean; plan?: boolean; project?: ChatProject | null; compact?: boolean }) => string;
-  setConversationCliSession: (conversationId: string, sessionId: string) => Promise<void>;
+  setConversationCliSession: (conversationId: string, sessionId: string, sessionScope?: string) => Promise<void>;
   runtimeOverride: {
     get(): CliRuntime | null | undefined;
     set(next: CliRuntime | null | undefined): void;
@@ -179,7 +179,7 @@ export class CliChatFeature {
       let session: CliSession;
       let sessionIdToPersist: string | undefined;
       if (backend.protocol) {
-        const { connect } = backend.protocol;
+        const { connect, sessionScope } = backend.protocol;
         const { confirmAgentAction } = opts.deps;
         const argv = backend.buildArgv({ model: opts.model, systemPromptFile: "", mcpConfigJson: "", allowedTools, maxTurns, cwd });
         session = new CliSession({
@@ -193,7 +193,7 @@ export class CliChatFeature {
             confirm: async (action) =>
               mayAskAgentAction(opts.run, this.deps.settings().agentAllowWrites, action.kind) && await confirmAgentAction?.(action) === true,
           }),
-          onSessionId: (id) => void this.deps.setConversationCliSession(opts.conversationId, id),
+          onSessionId: (id) => void this.deps.setConversationCliSession(opts.conversationId, id, sessionScope),
           ...(opts.transcript ? { transcript: opts.transcript } : {}),
         });
       } else if (backend.processModel === "persistent") {

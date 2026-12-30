@@ -41,6 +41,20 @@ function asking(toolCall: Record<string, unknown>, optionKinds: string[]): Scrip
 afterEach(() => { vi.useRealTimers(); });
 
 describe("ACP turn", () => {
+  it("ignores incomplete session notifications and continues the turn", async () => {
+    const agent = new ScriptedAcpAgent({
+      ...answering(),
+      "session/prompt": (_params, self) => {
+        self.send({ method: "session/update" });
+        self.send({ method: "session/update", params: { sessionId: "sess-1" } });
+        self.update({ sessionUpdate: "agent_message_chunk" });
+        self.update(messageChunk("Still here"));
+        return { result: { stopReason: "end_turn" } };
+      },
+    });
+    expect((await session(agent).run(req, { onText: () => undefined })).text).toBe("Still here");
+  });
+
   it("turns two message chunks and the end of the turn into two text events and one done event", async () => {
     const agent = new ScriptedAcpAgent(answering("Hello ", "vault"));
     const { child, events, done } = connect(agent);
@@ -207,6 +221,12 @@ describe("ACP permission requests", () => {
     expect(notices.join()).toContain("only a standing approval");
   });
 
+  it("cancels a declined action when the only rejection is standing", async () => {
+    const agent = asking(command, ["allow_once", "reject_always"]);
+    await session(agent, { confirm: async () => false }).run(req, { onText: () => undefined });
+    expect(agent.answer("ask")!.result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
   it("uses the description from the earlier tool call when the request only names it", async () => {
     const seen: AgentAction[] = [];
     const agent = asking({ toolCallId: "t9" }, ["allow_once", "reject_once"]);
@@ -272,6 +292,18 @@ describe("ACP session continuity", () => {
     expect(result.text).toBe("new");
     expect(agent.sent("session/load")[0]!.params.sessionId).toBe("stored");
     expect(agent.sent("session/prompt")[0]!.params).toEqual({ sessionId: "stored", prompt: [{ type: "text", text: "hello" }] });
+  });
+
+  it("keeps the restored model when a loaded session omits model options", async () => {
+    const agent = new ScriptedAcpAgent({
+      ...answering(),
+      initialize: () => initialized({ loadSession: true }),
+      "session/load": () => ({ result: {} }),
+      "session/prompt": (_params, self) => { self.update(messageChunk("Continued"), "stored"); return { result: { stopReason: "end_turn" } }; },
+    });
+    const result = await session(agent, { resumeSessionId: "stored", model: "b" }).run(req, { onText: () => undefined });
+    expect(result.text).toBe("Continued");
+    expect(agent.sent("session/set_config_option")).toEqual([]);
   });
 
   it("reports a session id only when the agent can take the session up again", async () => {

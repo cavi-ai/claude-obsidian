@@ -181,7 +181,8 @@ export function createNodeCliRuntime(): CliRuntime {
         // Read for a full path too: the agent starts with this PATH.
         const dirs = await readSearchDirs();
         const candidates = binary === "" ? [] : /[\\/]/.test(binary) ? [binary] : inSearchDirs(binary, platform, dirs);
-        for (const executable of candidates) {
+        for (const candidate of candidates) {
+          const executable = path.resolve(candidate);
           if (await fs.access(executable, fs.constants.X_OK).then(() => true, () => false)) return { executable, version: "" };
         }
         return null;
