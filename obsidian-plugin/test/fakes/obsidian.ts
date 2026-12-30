@@ -307,16 +307,6 @@ export class App {
   };
 }
 
-/** Version the fake reports; tests flip it to exercise the pre-1.11.5 path. */
-let fakeApiVersion = "1.11.5";
-export function setApiVersion(version: string): void { fakeApiVersion = version; }
-export function requireApiVersion(version: string): boolean {
-  const parse = (v: string) => v.split(".").map((n) => Number.parseInt(n, 10) || 0);
-  const [a, b, c] = parse(fakeApiVersion);
-  const [x, y, z] = parse(version);
-  return a !== x ? a > x : b !== y ? b > y : c >= z;
-}
-
 /** Bases' null-cell sentinel; real toString() is undeclared, so assume the worst. */
 export class NullValue { toString(): string { return "null"; } }
 

@@ -418,10 +418,7 @@ export class HeaderControls {
     } else if (route === "custom") {
       settings.openaiCompatModel = id;
       settings.chatBackend = route;
-    } else {
-      this.controls.model = value;
-      if (settings.chatBackend !== "claude" && settings.chatBackend !== "claude-cli") settings.chatBackend = "auto";
-    }
+    } else return;
     await this.plugin.saveSettings();
     const router = this.plugin.router();
     const cli = cliEntries(router).find(({ backend }) => backend.id === settings.chatBackend)?.provider;

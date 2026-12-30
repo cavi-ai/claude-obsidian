@@ -99,7 +99,7 @@ describe("chat reply actions and provenance", () => {
     expect(list.querySelector(".cc-context-note")?.textContent).toContain("Notes/Original.md");
   });
 
-  it("does not invent source context for legacy messages", () => {
+  it("does not invent source context for messages without a snapshot", () => {
     const { transcript, list } = harness();
     transcript.renderStoredMessage({ role: "user", content: "Old request" });
     expect(list.querySelector(".cc-context-note")?.textContent).toBe("Context details unavailable");

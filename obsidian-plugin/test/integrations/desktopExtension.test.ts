@@ -22,7 +22,6 @@ import {
   extensionManifest,
   refreshedConnectionBody,
   vaultConnectionFilePath,
-  withoutLegacyBridgeEntry,
 } from "../../src/integrations/desktopExtension";
 import { MCP_PROTOCOL_VERSION } from "../../src/mcp/protocol";
 import { mcpMessage } from "../fakes/mcpClient";
@@ -38,11 +37,6 @@ describe("Claude Desktop extension bundle", () => {
     const valid = validateManifest(extensionManifest(EXTENSION_VERSION));
     expect(validateManifest.errors ?? []).toEqual([]);
     expect(valid).toBe(true);
-  });
-
-  it("also accepts the legacy version marker", () => {
-    const { manifest_version, ...manifest } = extensionManifest(EXTENSION_VERSION);
-    expect(validateManifest({ ...manifest, dxt_version: manifest_version })).toBe(true);
   });
 
   it.each([
@@ -135,23 +129,6 @@ describe("refreshedConnectionBody", () => {
     expect(refreshedConnectionBody(connectionFileBody("http://127.0.0.1:22360/mcp", "old"), "http://127.0.0.1:1/mcp", "new", vault)).toBeNull();
     expect(refreshedConnectionBody(null, "http://127.0.0.1:1/mcp", "new", vault)).toBeNull();
     expect(refreshedConnectionBody("{", "http://127.0.0.1:1/mcp", "new", vault)).toBeNull();
-  });
-});
-
-describe("withoutLegacyBridgeEntry", () => {
-  const legacy = { command: "npx", args: ["-y", "mcp-remote", "http://127.0.0.1:22360/mcp", "--header", "Authorization: Bearer secret"] };
-
-  it("removes only the mcp-remote entry earlier versions wrote and keeps everything else", () => {
-    const source = JSON.stringify({ theme: "dark", mcpServers: { keep: { command: "keep" }, "obsidian-vault": legacy } });
-    expect(JSON.parse(withoutLegacyBridgeEntry(source)!)).toEqual({ theme: "dark", mcpServers: { keep: { command: "keep" } } });
-  });
-
-  it("never touches a config Companion did not write", () => {
-    expect(withoutLegacyBridgeEntry(null)).toBeNull();
-    expect(withoutLegacyBridgeEntry("{")).toBeNull();
-    expect(withoutLegacyBridgeEntry(JSON.stringify({ mcpServers: { keep: { command: "keep" } } }))).toBeNull();
-    expect(withoutLegacyBridgeEntry(JSON.stringify({ mcpServers: { "obsidian-vault": { command: "node", args: ["vault.js"] } } }))).toBeNull();
-    expect(withoutLegacyBridgeEntry(JSON.stringify({ mcpServers: { "obsidian-vault": { ...legacy, args: ["-y", "mcp-remote", "https://example.com/mcp"] } } }))).toBeNull();
   });
 });
 

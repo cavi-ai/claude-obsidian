@@ -5,21 +5,7 @@ import { errorHint } from "../src/providers/errorHints";
 import { parseTaggerOutput } from "../src/indexing/taggerParse";
 import { summarizeAndTag } from "../src/indexing/autoTagger";
 import { buildVocabulary } from "../src/tags/vocabulary";
-import { migrateSystemPrompt, DEFAULT_SETTINGS } from "../src/types";
 import type { CompletionRequest } from "../src/providers/types";
-
-describe("migrateSystemPrompt", () => {
-  it("upgrades only the exact legacy default, never a customized prompt", () => {
-    const legacy =
-      "You are Claude, working inside the user's Obsidian vault. Be concise and precise. " +
-      "When the user asks for a plan, report, diagram, or anything visual, prefer producing a single " +
-      "self-contained HTML artifact in a ```claude-html code block using the provided design system.";
-    expect(migrateSystemPrompt(legacy)).toBe(DEFAULT_SETTINGS.systemPrompt);
-    expect(migrateSystemPrompt(`${legacy} Extra user sentence.`)).toBeUndefined();
-    expect(migrateSystemPrompt(DEFAULT_SETTINGS.systemPrompt)).toBeUndefined();
-    expect(migrateSystemPrompt(undefined)).toBeUndefined();
-  });
-});
 
 const baseReq: CompletionRequest = {
   system: "Extract JSON.",

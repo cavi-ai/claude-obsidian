@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../../src/types";
 import { SECRET_FIELDS, secretIdFor, unavailableStore, type SecretStore } from "../../src/secrets/store";
-import { migrateSecrets, migrationNotice, pendingSecrets } from "../../src/secrets/migrate";
+import { moveToStore, movedNotice, fileHeldSecrets } from "../../src/secrets/fileHeld";
 
 function fakeStore(): SecretStore & { data: Record<string, string> } {
   const data: Record<string, string> = {};
@@ -18,25 +18,25 @@ function droppingStore(): SecretStore {
   return { available: () => true, get: () => null, set: () => false };
 }
 
-describe("pendingSecrets", () => {
+describe("fileHeldSecrets", () => {
   it("is empty for default settings", () => {
-    expect(pendingSecrets(DEFAULT_SETTINGS)).toEqual([]);
+    expect(fileHeldSecrets(DEFAULT_SETTINGS)).toEqual([]);
   });
 
   it("ignores whitespace-only values", () => {
-    expect(pendingSecrets({ ...DEFAULT_SETTINGS, apiKey: "   " })).toEqual([]);
+    expect(fileHeldSecrets({ ...DEFAULT_SETTINGS, apiKey: "   " })).toEqual([]);
   });
 
   it("reports each populated credential", () => {
     const settings = { ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x", cloudReplyToken: "ghp_x" };
-    expect(pendingSecrets(settings)).toEqual(["apiKey", "cloudReplyToken"]);
+    expect(fileHeldSecrets(settings)).toEqual(["apiKey", "cloudReplyToken"]);
   });
 });
 
-describe("migrateSecrets", () => {
+describe("moveToStore", () => {
   it("moves plaintext into the store and blanks the field", () => {
     const store = fakeStore();
-    const { moved, settings } = migrateSecrets({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" }, store);
+    const { moved, settings } = moveToStore({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" }, store);
     expect(moved).toEqual(["apiKey"]);
     expect(settings.apiKey).toBe("");
     expect(store.data[secretIdFor("apiKey")]).toBe("sk-ant-api-x");
@@ -46,7 +46,7 @@ describe("migrateSecrets", () => {
     const store = fakeStore();
     const seeded = { ...DEFAULT_SETTINGS };
     for (const field of SECRET_FIELDS) seeded[field] = `v-${field}`;
-    const { moved, settings } = migrateSecrets(seeded, store);
+    const { moved, settings } = moveToStore(seeded, store);
     expect(moved).toEqual(SECRET_FIELDS);
     for (const field of SECRET_FIELDS) {
       expect(settings[field]).toBe("");
@@ -56,35 +56,35 @@ describe("migrateSecrets", () => {
 
   it("is idempotent", () => {
     const store = fakeStore();
-    const first = migrateSecrets({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" }, store);
-    const second = migrateSecrets(first.settings, store);
+    const first = moveToStore({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" }, store);
+    const second = moveToStore(first.settings, store);
     expect(second.moved).toEqual([]);
     expect(store.data[secretIdFor("apiKey")]).toBe("sk-ant-api-x");
   });
 
   it("trims before storing", () => {
     const store = fakeStore();
-    migrateSecrets({ ...DEFAULT_SETTINGS, apiKey: "  sk-ant-api-x  " }, store);
+    moveToStore({ ...DEFAULT_SETTINGS, apiKey: "  sk-ant-api-x  " }, store);
     expect(store.data[secretIdFor("apiKey")]).toBe("sk-ant-api-x");
   });
 
   it("leaves settings untouched when the store is unavailable", () => {
     const settings = { ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" };
-    const result = migrateSecrets(settings, unavailableStore());
+    const result = moveToStore(settings, unavailableStore());
     expect(result.moved).toEqual([]);
     expect(result.settings.apiKey).toBe("sk-ant-api-x");
   });
 
   it("does not mutate its input", () => {
     const settings = { ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" };
-    migrateSecrets(settings, fakeStore());
+    moveToStore(settings, fakeStore());
     expect(settings.apiKey).toBe("sk-ant-api-x");
   });
 
   // Blanking a field the store never kept would lose the credential outright.
   it("keeps the plaintext when the store drops the write", () => {
     const settings = { ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x" };
-    const result = migrateSecrets(settings, droppingStore());
+    const result = moveToStore(settings, droppingStore());
     expect(result.moved).toEqual([]);
     expect(result.settings.apiKey).toBe("sk-ant-api-x");
   });
@@ -98,20 +98,20 @@ describe("migrateSecrets", () => {
       set: (id, value) => (id === only ? store.set(id, value) : false),
     };
     const seeded = { ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-x", mcpToken: "tok" };
-    const { moved, settings } = migrateSecrets(seeded, partial);
+    const { moved, settings } = moveToStore(seeded, partial);
     expect(moved).toEqual(["apiKey"]);
     expect(settings.apiKey).toBe("");
     expect(settings.mcpToken).toBe("tok");
   });
 });
 
-describe("migrationNotice", () => {
+describe("movedNotice", () => {
   it("is empty when nothing moved", () => {
-    expect(migrationNotice([])).toBe("");
+    expect(movedNotice([])).toBe("");
   });
 
   it("names what moved and tells the user to rotate", () => {
-    const notice = migrationNotice(["apiKey", "mcpToken"]);
+    const notice = movedNotice(["apiKey", "mcpToken"]);
     expect(notice).toContain("Anthropic API key");
     expect(notice).toContain("MCP bridge token");
     expect(notice).toContain("rotate");

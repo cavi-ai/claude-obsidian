@@ -30,7 +30,6 @@ import {
   connectorScriptPath,
   refreshedConnectionBody,
   vaultConnectionFilePath,
-  withoutLegacyBridgeEntry,
   type ConnectionVault,
 } from "./desktopExtension";
 import {
@@ -256,9 +255,6 @@ export interface ClaudeDesktopInstallResult {
   /** The user-only file the extension reads the bridge URL and token from. */
   connectionPath: string;
   configPath: string;
-  /** Set when the mcp-remote entry earlier versions wrote was removed from the config. */
-  backupPath: string | null;
-  legacyRemoved: boolean;
 }
 
 export interface TerminalLaunchResult {
@@ -489,9 +485,8 @@ export class DesktopRuntime {
 
   /**
    * Hand Claude Desktop the vault extension: write the connection file the
-   * extension reads (bridge URL and token, user-only), write the bundle, open it
-   * so Claude Desktop shows its install dialog, then drop the mcp-remote entry
-   * earlier versions wrote into Claude Desktop's config.
+   * extension reads (bridge URL and token, user-only), write the bundle, and open it
+   * so Claude Desktop shows its install dialog. Claude Desktop's config is not touched.
    */
   async installClaudeDesktop(input: ClaudeDesktopInstallInput): Promise<ClaudeDesktopInstallResult> {
     const stage = "Install the Claude Desktop extension";
@@ -510,20 +505,14 @@ export class DesktopRuntime {
     } catch (cause) {
       throw commandError(stage, new Error(`${cause instanceof Error ? cause.message : String(cause)}. Open ${bundlePath} with Claude Desktop.`));
     }
-    const cleaned = withoutLegacyBridgeEntry(await this.options.fs.read(configPath));
-    let backupPath: string | null = null;
-    if (cleaned !== null) {
-      backupPath = await this.options.fs.backup(configPath);
-      await this.options.fs.atomicWrite(configPath, cleaned);
-    }
-    return { bundlePath, connectionPath, configPath, backupPath, legacyRemoved: cleaned !== null };
+    return { bundlePath, connectionPath, configPath };
   }
 
   /**
    * Keep the connectors on this vault's running bridge: when the connection
    * file names this vault, write the current address and token if they changed,
-   * and replace a connector script an earlier version wrote. True when anything
-   * was written.
+   * and replace a connector script that differs from this build's. True when
+   * anything was written.
    */
   async refreshConnection(input: BridgeConnectionInput): Promise<boolean> {
     if (!input.token.trim()) return false;

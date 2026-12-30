@@ -43,8 +43,6 @@ guarantee immunity from iOS memory termination.
 
 Run **Companion: Check on-device GPU support** to diagnose the actual Obsidian
 runtime. Safari support alone does not establish support in an embedded WebView.
-The earlier native MLX result callback remains available for pending requests;
-the plugin no longer offers the command that launches the helper app.
 
 ## Never lose functionality: the Auto backend
 
