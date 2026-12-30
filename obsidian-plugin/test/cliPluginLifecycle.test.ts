@@ -148,6 +148,15 @@ describe("plugin Claude CLI lifecycle", () => {
     await expect(p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "m", deps: { confirmWrite: async () => true, proposeEdit: async () => "" }, transcript: "" })).rejects.toThrow(/not signed in/);
   });
 
+  it("says what keeps the installed CLI from running instead of asking for a sign-in", async () => {
+    const problem = "Claude Code 2.1.257 does not support --print, which Companion needs to run it. Install a version that does.";
+    const rt = runtime();
+    const p = plugin({ ...rt, probe: async () => ({ loggedIn: false, method: "", problem }) });
+    await p.router().claudeCli.refresh();
+    const turn = p.cliTurnRunner({ conversationId: "c1", run: "chat" as const, model: "m", deps: { confirmWrite: async () => true, proposeEdit: async () => "" }, transcript: "" });
+    await expect(turn).rejects.toThrow(new Error(problem));
+  });
+
   it("keeps the sign-in probe across a settings save (router rebuild reuses the same ClaudeCliProvider)", async () => {
     const rt = runtime();
     const p = plugin(rt);

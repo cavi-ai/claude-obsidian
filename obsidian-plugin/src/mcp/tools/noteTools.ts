@@ -62,7 +62,6 @@ const RESERVED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   TIDY_HASH_KEY,
   // memory digests (memory/note.ts)
   "session_id",
-  "claude-session",
 ]);
 
 const RESEARCH_RESERVED_KEYS: ReadonlySet<string> = new Set([
@@ -323,7 +322,7 @@ export class NoteTools {
       for (const [k, v] of Object.entries(properties ?? {})) if (!PROTECTED_KEYS.has(k)) safeProps[k] = v;
       const merged: Record<string, unknown> = { ...base, type: typeName, ...safeProps };
       const r = conform(merged, resolved, (target) => lookupRelationTargetType(this.app, registry, target));
-      // Unknown type: fall back to the untyped legacy frontmatter — advisory, never blocking.
+      // Unknown type: write the untyped frontmatter — advisory, never blocking.
       data = resolved ? toFrontmatterData(r.fixed) : base;
       if (r.issues.length > 0) {
         const messages = r.issues.map((i) =>

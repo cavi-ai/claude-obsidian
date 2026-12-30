@@ -2,15 +2,12 @@
 // and the desktop-integrations entry point, above the first heading.
 
 import { Platform, type SettingGroupItem } from "obsidian";
+import type { CliSignInProvider } from "../cli/backends/types";
+import { cliNotReadyText } from "../cli/notReady";
 import type ClaudeCompanionPlugin from "../main";
 import { chatBackendForRuntime } from "../providers/runtimeBackend";
 import { needsCredentialSetup } from "../providers/setupState";
-import { agyBackend } from "../cli/backends/agy";
-import { claudeBackend } from "../cli/backends/claude";
-import { codexBackend } from "../cli/backends/codex";
-import { opencodeBackend } from "../cli/backends/opencode";
-import type { CliBackend } from "../cli/backends/types";
-import { capitalize } from "./codecs";
+import { hostForChatBackend } from "../integrations/hosts";
 
 export interface IntroItemsContext {
   plugin: Pick<ClaudeCompanionPlugin, "desktopIntegrations" | "onboarding" | "refreshViews" | "router" | "secrets" | "settings">;
@@ -62,15 +59,16 @@ export function introItems(ctx: IntroItemsContext): SettingGroupItem[] {
         const callout = setting.settingEl.createDiv({ cls: "cc-connect-callout" });
         const p = callout.createEl("p");
         const backend = chatBackendForRuntime(plugin.settings.chatBackend, Platform.isMobile);
-        const cliBackends: Record<string, CliBackend> = { "claude-cli": claudeBackend, "codex-cli": codexBackend, "opencode-cli": opencodeBackend, "agy-cli": agyBackend };
-        const cli = cliBackends[backend];
+        const cli = hostForChatBackend(backend)?.chat;
         if (cli) {
-          p.appendText(`${cli.label} is not signed in on this computer. ${capitalize(cli.signInHint)} in a terminal, or add an Anthropic API key below. `);
+          const cliProvider = (): CliSignInProvider | undefined => {
+            const r = plugin.router();
+            return backend === "claude-cli" ? r.claudeCli : backend === "codex-cli" ? r.codexCli : backend === "opencode-cli" ? r.opencodeCli : r.agyCli;
+          };
+          p.appendText(`${cliNotReadyText(cli, cliProvider()?.probe?.())} You can also add an Anthropic API key below. `);
           setting.addButton((btn) =>
             btn.setButtonText("Re-check").onClick(async () => {
-              const r = plugin.router();
-              const provider = backend === "claude-cli" ? r.claudeCli : backend === "codex-cli" ? r.codexCli : backend === "opencode-cli" ? r.opencodeCli : r.agyCli;
-              await provider?.refresh?.();
+              await cliProvider()?.refresh?.();
               plugin.refreshViews?.();
             }),
           );

@@ -26,7 +26,7 @@ Four things need special handling because they rely on a desktop-local runtime:
 - **Ollama** — local chat and embedding models need a localhost server. Utility
   work can use a reachable LAN/remote endpoint; if only a loopback endpoint is
   configured, Companion asks before using Claude for that mobile session.
-- **Session capture** — it reads Claude Code transcripts from disk. Browsing already-captured memory works fine on mobile.
+- **Session capture** — it reads Claude Code and Codex sessions from disk and OpenCode's through its CLI. Browsing already-captured memory works fine on mobile.
 
 On mobile the settings tab collapses those into one *🖥 Desktop-only features*
 note, so nothing looks broken.
@@ -57,8 +57,8 @@ contact their own configured providers and services.
 | Any MCP server URL you configure | External MCP client tools, on explicit agent tool calls |
 
 On desktop, two optional features touch files outside the vault: session capture
-reads Claude Code transcripts from your Claude projects folder, and "open artifact
-in browser" writes a temp HTML file. Semantic search reads every note in your vault
+reads the sessions of the agents you select (Claude Code and Codex from their own
+folders, OpenCode through its CLI), and "open artifact in browser" writes a temp HTML file. Semantic search reads every note in your vault
 to build a local index. Desktop filesystem integrations are disabled on mobile.
 
 ## API key or subscription?

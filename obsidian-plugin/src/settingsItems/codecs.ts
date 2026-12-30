@@ -1,8 +1,5 @@
+import { sessionHosts } from "../integrations/hosts";
 import type { PluginSettings } from "../types";
-
-export function capitalize(s: string): string {
-  return s.length > 0 ? s[0]!.toUpperCase() + s.slice(1) : s;
-}
 
 /** Text controls hand back a string; anything else is an empty field. */
 function asText(v: unknown): string {
@@ -58,6 +55,13 @@ for (const [key, fallback] of [
 ] as const) trimmedOr(key, fallback);
 
 for (const key of ["artifactBaseTags", "chatBaseTags", "sourceBaseTags"] as const) tagList(key);
+
+for (const { id } of sessionHosts()) {
+  CODECS[`memorySessionHosts.${id}`] = {
+    read: (s) => s.memorySessionHosts[id] === true,
+    write: (s, v) => { s.memorySessionHosts = { ...s.memorySessionHosts, [id]: v === true }; },
+  };
+}
 
 for (const key of ["activeNote", "selection", "linkedNotes", "searchVault"] as const) {
   CODECS[`context.${key}`] = {

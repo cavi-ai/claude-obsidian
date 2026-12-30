@@ -91,6 +91,7 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   publishGithubToken: "basic",
   publishApiBase: "advanced",
   memoryEnabled: "advanced",
+  memorySessionHosts: "advanced",
   memoryFolder: "advanced",
   memoryIngestOnSave: "advanced",
   memoryBaseTags: "advanced",

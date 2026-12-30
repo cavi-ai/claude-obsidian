@@ -1,5 +1,6 @@
 import { App, FakeElement } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
+import type { AgentInstallPreview } from "../../src/integrations/agentInstaller";
 import type { CliHost } from "../../src/integrations/cliHosts";
 import type { DesktopIntegrationViewState } from "../../src/integrations/desktopCoordinator";
 import type { DesktopPlatform, ProbeResult } from "../../src/integrations/desktop";
@@ -214,6 +215,33 @@ describe("DesktopIntegrationsModal", () => {
     expect(visibleText(modal)).toContain("desktop-only");
     expect(root(modal).querySelectorAll("button")).toHaveLength(0);
     expect(controller.refresh).not.toHaveBeenCalled();
+  });
+
+  it("offers obsidian-agent only where the agent and Node.js were found, and shows the installer's file list", async () => {
+    const hosts = [{ host: "codex" as const, version: "0.162.1" }, { host: "opencode" as const, version: null }, { host: "agy" as const, version: null }];
+    const confirm = vi.fn(async () => true);
+    const controller = Object.assign(new Controller({ status: "ready", providerReady: true, agentInstalls: { node: false, hosts } }), {
+      installAgent: async (host: "codex" | "opencode" | "agy", accept: (preview: AgentInstallPreview) => Promise<boolean>) => {
+        await accept({ host, release: "v9.1.0", destination: "/Users/me/plugins/obsidian-agent", files: ["skills/source-digest/SKILL.md"], hash: "h" });
+      },
+    });
+    const modal = new DesktopIntegrationsModal(new App(), {
+      controller,
+      mobile: false,
+      platform: "darwin",
+      openConnectionSettings: vi.fn(),
+      openBridgeSettings: vi.fn(),
+      openObsidianCliSettings: vi.fn(),
+      confirm,
+    });
+    modal.onOpen();
+    expect(visibleText(modal)).toContain("Node.js was not found");
+    expect(button(modal, "Stage for Codex")).toBeUndefined();
+
+    controller.emit({ status: "ready", providerReady: true, agentInstalls: { node: true, hosts } });
+    expect(button(modal, "Install for OpenCode")).toBeUndefined();
+    button(modal, "Stage for Codex")?.dispatchEvent({ type: "click" });
+    expect(confirm).toHaveBeenCalledWith("install-codex", expect.stringMatching(/v9\.1\.0 .*\/Users\/me\/plugins\/obsidian-agent: skills\/source-digest\/SKILL\.md\. Staging does not activate/));
   });
 
   it("disposes controller work when the modal closes", () => {

@@ -3,7 +3,7 @@ import {
   MARKETPLACE_NAME,
   OBSIDIAN_AGENT_PLUGIN_ID,
   claudeDesktopConfigPath,
-  claudeCodeSetupPlan,
+  claudeExecutableCandidates,
   parseClaudeVersion,
   parseMarketplaceList,
   parsePluginList,
@@ -15,7 +15,10 @@ import {
   type DesktopPlatform,
   type ProbeResult,
 } from "./desktop";
+import { NODE_MISSING, parseInstallPreview, releaseFilePath, type AgentInstallInspection, type AgentInstallPreview, type AgentRelease, type InstallerHost } from "./agentInstaller";
+import { hostInstall, installerHost, installerHosts } from "./hosts";
 import type { ManagedProcessPort } from "../build/desktopExecutor";
+import { createNodeCliRuntime, type CliRuntime } from "../cli/runtime";
 import {
   EXTENSION_FILE_NAME,
   EXTENSION_VERSION,
@@ -132,6 +135,10 @@ export interface DesktopRuntimeOptions {
   tempDir?: string | undefined;
   /** Open a file with the app the OS registers for it. */
   openPath?: ((path: string) => Promise<void>) | undefined;
+  /** Finds a command and its version on the PATH the CLI chat backends use. */
+  locate?: CliRuntime["locate"];
+  /** Downloads the newest obsidian-agent release. */
+  agentRelease?: (() => Promise<AgentRelease>) | undefined;
 }
 
 interface ProcessStreamLike {
@@ -274,12 +281,6 @@ const parseLooseVersion = (stdout: string): ProbeResult => {
 
 export { claudeDesktopConfigPath } from "./desktop";
 
-/** Candidate `claude` executables: PATH first, then every documented install location. */
-export function claudeExecutableCandidates(platform: DesktopPlatform, homeDir: string): string[] {
-  if (platform === "win32") return ["claude", `${homeDir}\\.local\\bin\\claude.exe`];
-  return ["claude", `${homeDir}/.local/bin/claude`, "/usr/local/bin/claude", "/opt/homebrew/bin/claude"];
-}
-
 export class DesktopRuntime {
   private claudeExecutable = "claude";
 
@@ -410,7 +411,7 @@ export class DesktopRuntime {
   async setupClaudeCode(): Promise<ClaudeCodeInspection> {
     const before = await this.inspectClaudeCode();
     const target = this.claudeCodeTarget();
-    const plan = claudeCodeSetupPlan(before, this.options.platform, target);
+    const plan = hostInstall("claude-code", "marketplace").plan(before, this.options.platform, target);
     const bridge = this.options.bridge ?? DISABLED_BRIDGE;
     const vault = this.options.vault;
     if (target && vault && plan.some((command) => command.args[0] === "mcp")) {
@@ -429,6 +430,51 @@ export class DesktopRuntime {
       throw new DesktopIntegrationError("Verify obsidian-agent", "Claude Code did not report obsidian-agent as installed and enabled.");
     }
     return after;
+  }
+
+  async inspectAgentInstalls(): Promise<AgentInstallInspection> {
+    const find = async (binary: string) => (await this.options.locate?.(binary)) ?? null;
+    const [node, hosts] = await Promise.all([
+      find("node"),
+      Promise.all(installerHosts().map(async ({ chat, install }) => ({ host: install.host, version: (await find(chat.binary))?.version ?? null }))),
+    ]);
+    return { node: node !== null, hosts };
+  }
+
+  /** Unpacks the newest obsidian-agent release into Companion's data folder and runs its installer without a confirmation hash, which writes nothing. */
+  async previewAgentInstall(host: InstallerHost): Promise<AgentInstallPreview> {
+    const node = await this.installerNode();
+    if (!this.options.agentRelease) throw new DesktopIntegrationError("Download obsidian-agent", "This device cannot download obsidian-agent.");
+    const { tag, files } = await this.options.agentRelease();
+    for (const [path, data] of Object.entries(files)) await this.options.fs.writeBinary(this.releasePath(tag, path), data);
+    return { host, release: tag, ...parseInstallPreview(await this.runInstaller(host, node, tag)) };
+  }
+
+  /** Runs the previewed release's installer with the hash the user confirmed; it writes only if the plan still matches. */
+  async applyAgentInstall(preview: AgentInstallPreview): Promise<void> {
+    await this.runInstaller(preview.host, await this.installerNode(), preview.release, preview.hash);
+  }
+
+  private releasePath(tag: string, path?: string): string {
+    return releaseFilePath(this.options.platform, this.options.homeDir, this.options.env ?? {}, tag, path);
+  }
+
+  private async installerNode(): Promise<string> {
+    const node = await this.options.locate?.("node");
+    if (!node) throw new DesktopIntegrationError("Install obsidian-agent", NODE_MISSING);
+    return node.executable;
+  }
+
+  private async runInstaller(host: InstallerHost, node: string, tag: string, confirm?: string): Promise<string> {
+    let stdout = "";
+    for (const command of installerHost(host).install.plan({ node, script: this.releasePath(tag), ...(confirm ? { confirm } : {}) })) {
+      try {
+        ({ stdout } = await this.options.exec.run(command.executable, command.args, { ...COMMAND_OPTIONS, timeoutMs: 30_000 }));
+      } catch (cause) {
+        throw commandError(command.stage, cause);
+      }
+    }
+    return stdout;
   }
 
   /**
@@ -602,6 +648,7 @@ export async function createNodeDesktopRuntime(
   env: Record<string, string | undefined>,
   bridge?: BridgeSetupInput,
   vault?: ConnectionVault,
+  agentRelease?: () => Promise<AgentRelease>,
 ): Promise<DesktopRuntime> {
   // Obsidian's renderer exposes Node through Electron's require boundary.
   // Leaving dynamic `import("node:…")` in the CJS bundle delegates it to
@@ -687,7 +734,10 @@ export async function createNodeDesktopRuntime(
     if (failure) throw new Error(failure);
   };
 
-  return new DesktopRuntime({ exec, fs: desktopFs, platform, homeDir, env, execDir, bridge, vault, tempDir: os.tmpdir(), openPath });
+  let cliRuntime: CliRuntime | undefined;
+  const locate = async (binary: string) => (await (cliRuntime ??= createNodeCliRuntime()).locate?.(binary)) ?? null;
+
+  return new DesktopRuntime({ exec, fs: desktopFs, platform, homeDir, env, execDir, bridge, vault, tempDir: os.tmpdir(), openPath, locate, agentRelease });
 }
 
 export function createNodeManagedProcessPort(): ManagedProcessPort {

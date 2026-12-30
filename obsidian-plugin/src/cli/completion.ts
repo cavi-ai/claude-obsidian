@@ -40,7 +40,7 @@ export async function runCliCompletion(deps: CliCompletionDeps, req: CompletionR
       stdinText = backend.completionStdinPrompt?.(completionInput) ?? null;
     }
     if (req.signal?.aborted) throw cancelled();
-    return await converse(deps, req, deps.spawn(argv), stdinText, onText);
+    return await converse(deps, req, deps.spawn(argv, backend.completionEnv?.()), stdinText, onText);
   } finally {
     if (promptFile !== undefined) await deps.removeFile?.(promptFile);
   }

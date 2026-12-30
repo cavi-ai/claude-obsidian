@@ -3,6 +3,7 @@
 import { htmlToMarkdown, Platform, requestUrl, TFile, normalizePath } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import { cliSessionIds } from "../conversations/store";
+import { sessionHosts } from "../integrations/hosts";
 import type ClaudeCompanionPlugin from "../main";
 import { fetchVideoTranscript } from "../living/youtube";
 import { MemoryController } from "../memory/controller";
@@ -109,7 +110,7 @@ export function buildEnrichment(host: EnrichmentHost): SourceEnrichmentControlle
   });
 }
 
-export type MemoryHost = Pick<ClaudeCompanionPlugin, "app" | "conversations" | "router" | "settings" | "vaultBasePath" | "views">;
+export type MemoryHost = Pick<ClaudeCompanionPlugin, "app" | "cliRuntime" | "conversations" | "router" | "settings" | "vaultBasePath" | "views">;
 
 export function buildMemory(host: MemoryHost): MemoryController {
   return new MemoryController({
@@ -134,10 +135,9 @@ export function buildMemory(host: MemoryHost): MemoryController {
     router: () => host.router(),
     excludedSessionIds: () => host.conversations().list().flatMap(cliSessionIds),
     getActiveConversation: () => host.conversations().getActive(),
-    nodeSessionReader: async () => {
-      const { nodeSessionReader, defaultProjectsRoot } = await import("../memory/nodeReader");
-      return { reader: nodeSessionReader, defaultProjectsRoot };
-    },
+    sessionHosts: () => sessionHosts()
+      .filter(({ id }) => host.settings.memorySessionHosts[id] === true)
+      .map(({ label, sessions }) => ({ label, open: (vaultPath) => sessions.open({ vaultPath, cliRuntime: host.cliRuntime() }) })),
     notice: (msg, timeout) => new Notice(msg, timeout),
     refreshMemoryView: () => host.views().refreshMemoryView(),
     openFile: async (path) => {

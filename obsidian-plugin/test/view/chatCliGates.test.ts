@@ -1,3 +1,6 @@
+import { CliProvider } from "../../src/providers/cliProvider";
+import { claudeBackend } from "../../src/cli/backends/claude";
+import type { CliRuntime } from "../../src/cli/runtime";
 import { ConnectionController } from "../../src/providers/connection";
 import { unavailableStore } from "../../src/secrets/store";
 import { describe, expect, it, vi } from "vitest";
@@ -216,7 +219,47 @@ describe("ChatView on the claude-cli backend", () => {
     const started = await (view as unknown as { run(text: string): Promise<boolean> }).run("hello");
     expect(started).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(getNoticeMessages()).toEqual(["Claude Code is not signed in — run `claude auth login`, or add an API key in Companion settings."]);
+    expect(getNoticeMessages()).toEqual(["Claude Code is not signed in. Run `claude auth login` in a terminal. You can also add an API key in Companion settings."]);
+  });
+
+  it("shows what keeps the installed CLI from running, in the send notice and on the setup card", async () => {
+    clearNotices();
+    let problem: string | undefined = "Claude Code 2.1.257 does not support --print, which Companion needs to run it. Install a version that does.";
+    const claudeCli = new CliProvider(claudeBackend, {
+      find: async () => ({ executable: "/usr/local/bin/claude", version: "2.1.257" }),
+      probe: async () => ({ loggedIn: false, method: "", ...(problem ? { problem } : {}) }),
+    } as unknown as CliRuntime);
+    const { plugin } = gatePluginStub(false, false);
+    const router = plugin.router();
+    plugin.router = () => ({ ...router, claudeCli });
+    const view = new ChatView(new WorkspaceLeaf(new App()), plugin);
+    expect(await (view as unknown as { run(text: string): Promise<boolean> }).run("hello")).toBe(false);
+    expect(getNoticeMessages()).toEqual([`${problem} You can also add an API key in Companion settings.`]);
+
+    const host = new FakeElement() as unknown as HTMLElement;
+    const seam = view as unknown as { messagesEl: HTMLElement; refreshModelLabel(): void; setupCard: { render(parent: HTMLElement): void } };
+    seam.messagesEl = host;
+    seam.refreshModelLabel = () => {};
+    seam.setupCard.render(host);
+    const shown = () => (host as unknown as FakeElement).querySelector(".cc-setup-cli-signedout-text")?.textContent;
+    const buttons = () => (host as unknown as FakeElement).querySelector(".cc-setup-cli-signedout")!.querySelectorAll("button").map((b) => b.textContent);
+    const recheck = () => (host as unknown as FakeElement).querySelector(".cc-setup-cli-recheck")!.dispatchEvent({ type: "click" });
+    expect(shown()).toBe(problem);
+    expect(buttons()).toEqual(["Re-check"]);
+    problem = "Claude Code 2.1.258 does not support --verbose, which Companion needs to run it. Install a version that does.";
+    recheck();
+    await vi.waitFor(() => expect(shown()).toBe(problem));
+    expect(buttons()).toEqual(["Re-check"]);
+
+    const lastProblem = problem;
+    problem = undefined;
+    recheck();
+    await vi.waitFor(() => expect(shown()).toBe("Claude Code is not signed in. Run `claude auth login` in a terminal."));
+    expect(buttons()).toEqual(["Copy command", "Re-check"]);
+    problem = lastProblem;
+    recheck();
+    await vi.waitFor(() => expect(shown()).toBe(lastProblem));
+    expect(buttons()).toEqual(["Re-check"]);
   });
 
   it("re-probes once on a blocked send and proceeds when the CLI is now signed in", async () => {

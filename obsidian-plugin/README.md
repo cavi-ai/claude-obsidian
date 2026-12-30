@@ -226,14 +226,17 @@ take or a backend you choose.
   terms or bibliographic identifiers to OpenAlex, Crossref, arXiv, or Zotero.
 - **Web pages and search services:** web capture, `web_fetch`, and `web_search`
   send only the URL or query you supplied.
+- **GitHub:** installing `obsidian-agent` for another agent in **Desktop
+  integrations** requests that project's newest release and its archive after
+  you click; nothing about your vault is sent.
 - **External MCP servers:** a tool call you confirm sends that tool's arguments
   to the server you configured.
 
 Semantic and keyword indexes stay on device. Credentials live in Obsidian's
 encrypted secret storage, never the vault-synced `data.json`. Desktop shell
 execution uses argument arrays rather than shell strings and covers only the
-Claude/Obsidian CLIs, browsers you select for artifacts, and stdio MCP servers
-you configure; it is disabled on mobile.
+agent CLIs you use, the Obsidian CLI, the `obsidian-agent` installer you confirm, browsers you
+select for artifacts, and stdio MCP servers you configure; it is disabled on mobile.
 
 For the complete endpoint, WebAssembly, site-specific capture, and cloud-session
 details, see [Authentication and cost](../guides/auth.md),

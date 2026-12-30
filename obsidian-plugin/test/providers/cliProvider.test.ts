@@ -38,6 +38,7 @@ function reply(c: FakeChild, backend: CliBackend, t: string): void {
     c.stdout.emit("data", Buffer.from(`{"type":"item.completed","item":{"type":"agent_message","text":"${t}"}}\n{"type":"turn.completed","usage":{}}\n`));
   } else {
     c.stdout.emit("data", Buffer.from(`{"type":"text","part":{"text":"${t}"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n`));
+    c.emit("exit", 0);
   }
 }
 
