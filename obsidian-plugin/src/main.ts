@@ -111,6 +111,7 @@ import { OntologyRegistry } from "./ontology/registry";
 import { captureWebSource } from "./research/webCapture";
 import { requestUrlCaptureIo } from "./web/requestFetch";
 import type { WebCapture } from "./context/webCapture";
+import { releaseKeywordIndex } from "./context/hybridSearch";
 import { ActivityStore } from "./activity/store";
 import { EnrichDiagnostics } from "./sources/enrichDiagnostics";
 import type { DesktopIntegrationRuntime } from "./integrations/desktopCoordinator";
@@ -380,6 +381,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     };
     this.register(this.onSettingsChanged(publishCaptureProfile));
     this.register(() => nativeCapture.dispose());
+    this.register(() => releaseKeywordIndex(this.app));
     this.app.workspace.onLayoutReady(publishCaptureProfile);
 
     this.registerViews();
