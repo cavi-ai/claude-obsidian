@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - YouTube clips get summaries, chapter counts, and timestamped key moments from embedded transcripts or optional YouTube caption retrieval.
-- Chat on desktop can run through any agent that speaks the Agent Client Protocol, started with a command kept on the device, with presets for Gemini CLI and OpenCode. Each permission the agent requests opens a dialog with the full action.
+- Desktop chat supports agents that speak version 1 of the Agent Client Protocol (ACP) over standard input and output. The agent command is saved on the device, with presets for Gemini CLI and OpenCode. Permission dialogs show available action details during chat.
 - **Claude utility model** setting, and optional **Batch runs** that send **Enrich all** and folder tidying as one lower-priced batch, apply the results when they arrive, and delete the batch at the provider afterwards.
 - A declined request shows a notice with the provider's category and explanation, saved with the conversation.
 - Two settings, off by default: progress notes between tool calls, and provider web tools, which run the enabled web tools on the provider's servers and render citations as links.
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The semantic index status names the embedding server in use and reports whether it is reachable.
 
 ### Changed
-- Models, limits, and request controls come from what each backend reports instead of built-in tables: pickers list the reported models with none preselected, Claude Haiku 5.5 and later models work once the API lists them, Claude Haiku 4.5 thinks with a token budget, and effort offers only the levels the model accepts.
+- The Claude API, Ollama, custom endpoint, and CLI model pickers list reported models and start without a preselected model. Claude Haiku 5.5 and later models are available once the API lists them. Companion uses Claude API metadata for model limits and request controls, applies a token budget for Haiku 4.5 extended thinking, and offers the effort levels each model accepts.
 - **Save & test connection** pings the selected model.
 - Session cost comes from a price catalog that can be changed or turned off in settings; a model it does not list shows tokens without a cost.
 - The context gauge estimates from the characters per token in each model's reported usage.
@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connecting a CLI names a flag it lacks instead of reporting that it is signed out.
 - Keyword vault search keeps a word index and reads only the notes it returns; semantic index vectors are 32-bit floats.
 - Development and CI require Node 26.
-- CI caps every job at 15 minutes, runs the e2e suite as five parallel jobs, and skips documentation-only changes; a release verifies its tag and reuses the CI result for its commit.
+- CI caps jobs at 15 minutes and runs one critical end-to-end suite plus 12 regression shards. Runs routed as documentation-only use the Documentation validation job. Releases verify their tags and reuse CI results for the tagged commit when available.
 - Updated `defuddle`, the HTML parser dependencies, `@cavi-ai/mcp-eval`, development tooling, and the `agent-plugin` pin to `bf29984`.
 
 ### Removed
@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Desktop setup no longer edits the `mcp-remote` entry in the Claude Desktop config.
 
 ### Fixed
-- Model lists, price lookups, and connection tests stop waiting after 20 seconds.
+- Model-list requests, price lookups, and HTTP provider connection requests time out after 20 seconds. ACP connection checks give the agent 30 seconds to respond.
 - Semantic search on a custom endpoint sends nothing until an embedding model is chosen.
 - Model pickers list each model once per provider, follow the active host and credential, and keep a saved selection.
 - An HTTP error from the Claude API is shown once and the request is not sent again; an agent turn sends its thinking back unchanged between tool calls.
