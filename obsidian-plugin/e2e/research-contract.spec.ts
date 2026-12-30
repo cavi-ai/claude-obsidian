@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
+import { mcpPost } from "../test/fakes/mcpClient";
 import { expect, test } from "./fixtures";
 
 async function freePort(): Promise<number> {
@@ -41,12 +42,8 @@ test("research bridge registers ten questions, preserves titles and completes a 
     });
     const read = (path: string) => page.evaluate((p) => (window as unknown as { app: Host }).app.vault.adapter.read(p), path);
     let id = 0;
-    const rpc = async (method: string, params: object) => {
-      const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${bearer}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
-      });
+    const rpc = async (method: string, params: Record<string, unknown>) => {
+      const res = await fetch(`http://127.0.0.1:${port}/mcp`, mcpPost(bearer, ++id, method, params));
       const reply = await res.json();
       expect(reply.error).toBeUndefined();
       return reply.result;
@@ -57,7 +54,6 @@ test("research bridge registers ten questions, preserves titles and completes a 
       expect(result.isError, text).toBeFalsy();
       return text;
     };
-    await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "research", version: "1" } });
     await expect.poll(async () => JSON.parse(await call("ontology_get", { type: "research-question" })).types[0]?.name).toBe("research-question");
     const project = JSON.parse(await call("research_project_create", {
       title: "Estuary: seasonal change", question: "What explains salinity changes?", folder: "Research/Estuary",
