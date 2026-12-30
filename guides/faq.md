@@ -20,7 +20,7 @@ search — including building the index — all work on mobile.
 
 Four things need special handling because they rely on a desktop-local runtime:
 
-- **CLI chat** — Claude Code, Codex, and OpenCode run only on desktop; use a direct
+- **CLI chat** — Claude Code, Codex, OpenCode, and Antigravity run only on desktop; use a direct
   API credential on mobile.
 - **The MCP bridge** — it runs an HTTP server. Use cloud sessions on mobile instead.
 - **Ollama** — local chat and embedding models need a localhost server. Utility
@@ -65,7 +65,7 @@ to build a local index. Desktop filesystem integrations are disabled on mobile.
 ## API key or subscription?
 
 Either. An **API key** works on desktop and mobile and bills your Anthropic API
-account. On desktop, **Claude Code**, **Codex**, and **OpenCode** use the
+account. On desktop, **Claude Code**, **Codex**, **OpenCode**, and **Antigravity** use the
 installed CLI’s sign-in without storing its credential in Companion. A **long-term OAuth token** from
 `claude setup-token` is the direct-API subscription alternative.
 
