@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi } from "vitest";
 import { CliProvider } from "../../src/providers/cliProvider";
+import { acpBackendFor } from "../../src/cli/backends/acp";
 import { claudeBackend } from "../../src/cli/backends/claude";
 import { codexBackend } from "../../src/cli/backends/codex";
 import { opencodeBackend } from "../../src/cli/backends/opencode";
@@ -236,5 +237,36 @@ describe("CliProvider abort", () => {
     await expect(first).rejects.toThrow();
     reply(t.children[1]!, codexBackend, "ok");
     await expect(second).resolves.toBe("ok");
+  });
+});
+
+describe("CliProvider for an ACP agent", () => {
+  function configured(command: string) {
+    const settings = { command };
+    const find = vi.fn(async (backend: CliBackend) => (backend.binary ? { executable: `/bin/${backend.binary}`, version: "" } : null));
+    const listModels = vi.fn(async (backend: CliBackend) => [{ id: `${backend.binary}-model`, label: "M" }]);
+    const rt = runtime({ find, listModels, probe: async (backend) => ({ loggedIn: true, method: `${backend.binary} agent`, version: "4.5.6" }) });
+    return { settings, listModels, provider: new CliProvider(acpBackendFor(() => settings.command), rt, () => "/vault") };
+  }
+
+  it("reports the agent's name and version without claiming a sign-in", async () => {
+    const { provider } = configured("one --acp");
+    expect(await provider.refresh()).toEqual({ ok: true, detail: "one agent 4.5.6 · answers as an ACP agent · /bin/one" });
+  });
+
+  it("drops the check and the models of the previous command", async () => {
+    const { provider, settings, listModels } = configured("one --acp");
+    await provider.refresh();
+    await provider.listModels();
+    settings.command = "two --acp";
+    expect(provider.hasCredentials()).toBe(false);
+    expect(provider.executable()).toBeNull();
+    expect(await provider.listModels()).toEqual([{ id: "two-model", label: "M" }]);
+    expect(listModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for a command when none is set", async () => {
+    const { provider } = configured("");
+    expect(await provider.refresh()).toEqual({ ok: false, detail: "Set the ACP agent command in Companion settings → Provider & model." });
   });
 });

@@ -165,6 +165,7 @@ export class ConversationsController {
       "codex-cli": "Codex is working",
       "opencode-cli": "OpenCode is working",
       "agy-cli": "Antigravity is working",
+      "acp-cli": "ACP agent is working",
     };
     activity.update(activityId, {
       currentItem: cliWorking[input.backend] ?? "Response is running",
@@ -427,15 +428,17 @@ export class ConversationsController {
     await persist();
   }
 
-  /** Bind a Claude Code session id to a conversation (and its in-flight turn). */
-  async setCliSession(conversationId: string, sessionId: string): Promise<void> {
+  /** Bind a CLI session to its conversation and in-flight turn. */
+  async setCliSession(conversationId: string, sessionId: string, sessionScope?: string): Promise<void> {
     const { state, persist } = this.deps;
     state.set({
       ...state.get(),
       conversations: state.get().conversations.map((c) => {
         if (c.id !== conversationId) return c;
-        const updated = withCliSession(c, sessionId);
-        return updated.activeTurn ? { ...updated, activeTurn: { ...updated.activeTurn, cliSessionId: sessionId, updatedAt: Date.now() } } : updated;
+        const updated = withCliSession(c, sessionId, sessionScope);
+        if (!updated.activeTurn) return updated;
+        const { cliSessionScope: _scope, ...receipt } = updated.activeTurn;
+        return { ...updated, activeTurn: { ...receipt, cliSessionId: sessionId, ...(sessionScope ? { cliSessionScope: sessionScope } : {}), updatedAt: Date.now() } };
       }),
     });
     await persist();

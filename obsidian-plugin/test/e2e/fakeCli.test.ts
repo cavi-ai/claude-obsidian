@@ -2,10 +2,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { installFakeCli } from "../../e2e/rig/fakeCli";
 import { listClaudeCodeModels, listCodexModels } from "../../src/cli/modelDiscovery";
+import { acpBackendFor } from "../../src/cli/backends/acp";
 import { codexBackend } from "../../src/cli/backends/codex";
+import { createNodeCliRuntime } from "../../src/cli/runtime";
 import { CliSession } from "../../src/cli/session";
 import { CLAUDE_MODELS_ARGV, mcpConfigJson } from "../../src/cli/argv";
 
@@ -58,6 +60,30 @@ describe.skipIf(process.platform === "win32")("fake CLI control requests", () =>
       });
       expect(invocations[0].argv).not.toContain("Use the selected Codex model.");
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("finds, checks and runs the fixture ACP agent through the real runtime", async () => {
+    const root = await mkdtemp(join(tmpdir(), "companion fake acp "));
+    try {
+      const { bin } = await installFakeCli(root);
+      vi.stubEnv("SHELL", join(bin, "login-shell"));
+      const runtime = createNodeCliRuntime();
+      const backend = acpBackendFor(() => `"${join(bin, "acp-agent")}" --acp`);
+      const found = await runtime.find(backend);
+      expect(found?.executable).toBe(join(bin, "acp-agent"));
+      expect(await runtime.probe(backend, found!.executable)).toEqual({ loggedIn: true, method: "E2E agent", version: "0.0.0" });
+      expect(await runtime.listModels!(backend, found!.executable)).toEqual([{ id: "e2e-acp-model", label: "E2E ACP model" }]);
+      const seen: string[] = [];
+      const session = new CliSession({
+        backend,
+        spawn: () => backend.protocol!.connect(runtime.spawn(found!.executable, ["--acp"], root), { cwd: root, model: "e2e-acp-model", systemPrompt: "", confirm: async (action) => { seen.push(action.detail); return true; } }),
+      });
+      const result = await session.run({ system: "", model: "e2e-acp-model", maxTokens: 100, messages: [{ role: "user", content: "Please list the folder." }] }, { onText: () => undefined });
+      expect(result.error).toBeUndefined();
+      expect(result.text).toBe("pong from an approved action");
+      expect(seen.join()).toContain("ls -la");
+      await session.close();
+    } finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
   });
 
   it("keeps Codex app-server alive through model discovery", async () => {

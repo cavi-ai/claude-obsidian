@@ -3,14 +3,14 @@
 import { sanitizeEndpointForDisplay } from "./endpointPolicy";
 import { DECLINED } from "./refusal";
 
-export type ErrorHintProvider = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
+export type ErrorHintProvider = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
 
-type CliHintProvider = "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
-const CLI_LABELS: Record<CliHintProvider, string> = { "claude-cli": "Claude Code", "codex-cli": "Codex", "opencode-cli": "OpenCode", "agy-cli": "Antigravity" };
-const CLI_SIGN_IN: Record<CliHintProvider, string> = { "claude-cli": "run `claude auth login`", "codex-cli": "run `codex login`", "opencode-cli": "run `opencode auth login`", "agy-cli": "run `agy` and sign in" };
+type CliHintProvider = "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
+const CLI_LABELS: Record<CliHintProvider, string> = { "claude-cli": "Claude Code", "codex-cli": "Codex", "opencode-cli": "OpenCode", "agy-cli": "Antigravity", "acp-cli": "The ACP agent" };
+const CLI_SIGN_IN: Record<CliHintProvider, string> = { "claude-cli": "run `claude auth login`", "codex-cli": "run `codex login`", "opencode-cli": "run `opencode auth login`", "agy-cli": "run `agy` and sign in", "acp-cli": "sign in with the agent's own command" };
 
 function isCliHintProvider(provider: ErrorHintProvider): provider is CliHintProvider {
-  return provider === "claude-cli" || provider === "codex-cli" || provider === "opencode-cli" || provider === "agy-cli";
+  return provider === "claude-cli" || provider === "codex-cli" || provider === "opencode-cli" || provider === "agy-cli" || provider === "acp-cli";
 }
 
 function redactUrlUserinfo(message: string): string {

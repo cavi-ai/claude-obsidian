@@ -51,42 +51,47 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
   };
 }
 
-export function cliModelItem(ctx: ConnectionItemsContext, backend: CliBackend, key: "codexModel" | "opencodeModel" | "agyModel"): SettingGroupItem {
+export function cliModelItem(ctx: ConnectionItemsContext, backend: CliBackend, key: "codexModel" | "opencodeModel" | "agyModel" | "acpModel"): SettingGroupItem {
   const { plugin } = ctx;
+  // An ACP agent accepts only the models it reports.
+  const custom = key !== "acpModel";
   return {
     name: `${backend.label} model`,
     visible: () => !Platform.isMobile && (plugin.settings.chatBackend === backend.id || plugin.settings.settingsShowAdvanced),
-    desc: `Choose a model detected by ${backend.label}, keep its default, or enter a custom model ID.`,
+    desc: custom ? `Choose a model detected by ${backend.label}, keep its default, or enter a custom model ID.` : "Choose a model the agent reports, or keep its default.",
     render: (setting) => {
       const r = plugin.router() as Partial<ReturnType<typeof plugin.router>>;
-      const provider = key === "codexModel" ? r.codexCli : key === "agyModel" ? r.agyCli : r.opencodeCli;
+      const provider = key === "codexModel" ? r.codexCli : key === "agyModel" ? r.agyCli : key === "acpModel" ? r.acpCli : r.opencodeCli;
       let models: CliModel[] = [];
       let dropdown: DropdownComponent;
-      let custom: TextComponent;
+      let customId: TextComponent | undefined;
       const fill = (): void => {
         dropdown.selectEl.empty();
         for (const model of cliModelChoices(models, plugin.settings[key], backend.label)) dropdown.addOption(model.id, model.label);
-        dropdown.addOption(CUSTOM, "Custom model…").setValue(plugin.settings[key]);
+        if (custom) dropdown.addOption(CUSTOM, "Custom model…");
+        dropdown.setValue(plugin.settings[key]);
       };
       setting.addDropdown((component) => {
         dropdown = component;
         dropdown.selectEl.setAttr("aria-label", `${backend.label} model`);
         fill();
         dropdown.onChange(async (value) => {
-          if (value === CUSTOM) { custom.inputEl.hidden = false; custom.inputEl.focus(); return; }
-          custom.inputEl.hidden = true;
-          custom.setValue(value);
+          if (customId) {
+            if (value === CUSTOM) { customId.inputEl.hidden = false; customId.inputEl.focus(); return; }
+            customId.inputEl.hidden = true;
+            customId.setValue(value);
+          }
           plugin.settings[key] = value;
           await plugin.saveSettings();
           plugin.refreshViews();
         });
       });
-      setting.addText((component) => {
-        custom = component;
-        custom.setPlaceholder("Custom model ID").setValue(plugin.settings[key]);
-        custom.inputEl.setAttr("aria-label", `Custom ${backend.label} model ID`);
-        custom.inputEl.hidden = true;
-        custom.onChange(async (value) => {
+      if (custom) setting.addText((component) => {
+        customId = component;
+        component.setPlaceholder("Custom model ID").setValue(plugin.settings[key]);
+        component.inputEl.setAttr("aria-label", `Custom ${backend.label} model ID`);
+        component.inputEl.hidden = true;
+        component.onChange(async (value) => {
           plugin.settings[key] = value.trim();
           fill();
           await plugin.saveSettings();
@@ -101,7 +106,7 @@ export function cliModelItem(ctx: ConnectionItemsContext, backend: CliBackend, k
           try {
             models = provider ? await provider.listModels(refresh) : [];
             fill();
-            status.setText(models.length ? `${models.length} models detected.` : "No models detected. Use the CLI default or a custom model ID.");
+            status.setText(models.length ? `${models.length} models detected.` : custom ? "No models detected. Use the CLI default or a custom model ID." : "The agent reports no models and uses its own default.");
           } catch (error) {
             status.setText(`Couldn’t detect models: ${error instanceof Error ? error.message : String(error)}`);
           } finally { button.setDisabled(false); }

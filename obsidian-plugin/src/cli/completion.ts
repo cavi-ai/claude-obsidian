@@ -30,7 +30,9 @@ export async function runCliCompletion(deps: CliCompletionDeps, req: CompletionR
   try {
     let argv: string[];
     let stdinText: string | null = null;
-    if (backend.processModel === "persistent") {
+    if (backend.protocol) {
+      argv = backend.buildCompletionArgv({ model: req.model, cwd });
+    } else if (backend.processModel === "persistent") {
       if (!deps.writeSystemPromptFile) throw new Error("writeSystemPromptFile is required for this backend");
       promptFile = await deps.writeSystemPromptFile(req.system);
       argv = backend.buildCompletionArgv({ model: req.model, cwd, systemPromptFile: promptFile });
@@ -40,7 +42,9 @@ export async function runCliCompletion(deps: CliCompletionDeps, req: CompletionR
       stdinText = backend.completionStdinPrompt?.(completionInput) ?? null;
     }
     if (req.signal?.aborted) throw cancelled();
-    return await converse(deps, req, deps.spawn(argv, backend.completionEnv?.()), stdinText, onText);
+    const spawned = deps.spawn(argv, backend.completionEnv?.());
+    const child = backend.protocol?.connect(spawned, { cwd, model: req.model, systemPrompt: req.system }) ?? spawned;
+    return await converse(deps, req, child, stdinText, onText);
   } finally {
     if (promptFile !== undefined) await deps.removeFile?.(promptFile);
   }

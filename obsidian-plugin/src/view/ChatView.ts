@@ -90,6 +90,7 @@ export class ChatView extends ItemView {
   private get turnRenderUnsubscribe(): (() => void) | null { return this.turn.turnRenderUnsubscribe; }
   private set turnRenderUnsubscribe(v: (() => void) | null) { this.turn.turnRenderUnsubscribe = v; }
   private resumeCliSessionId: string | null = null;
+  private resumeAcpScope: string | null = null;
   private continuationDepth = 0;
   private get session(): SessionUsage { return this.turn.session; }
   private set session(v: SessionUsage) { this.turn.session = v; }
@@ -235,7 +236,7 @@ export class ChatView extends ItemView {
     });
     this.runners = new TurnRunners(this.app, plugin, this.chat, {
       turnOverrides: () => ({ model: this.turnModelOverride, maxTokens: this.maxTokensOverride }),
-      resumeCliSessionId: () => this.resumeCliSessionId,
+      resumeCliSessionId: () => this.currentResumeCliSessionId(),
       conversationId: () => this.conversationId,
       onWriteGrant: () => this.header.updateWriteGrantPill(),
       renderRecoverableEdit: (conversation) => this.transcript.renderRecoverableEdit(conversation),
@@ -247,7 +248,7 @@ export class ChatView extends ItemView {
       consumeDraft: (conversationId) => this.drafts.consume(conversationId),
       conversationId: () => this.conversationId,
       setConversationId: (id) => { this.conversationId = id; },
-      resumeCliSessionId: () => this.resumeCliSessionId,
+      resumeCliSessionId: () => this.currentResumeCliSessionId(),
       continuationDepth: () => this.continuationDepth,
       setTurnOverrides: ({ model, maxTokens }) => {
         this.turnModelOverride = model;
@@ -693,16 +694,33 @@ export class ChatView extends ItemView {
     if (!receipt || !continuation) return;
     if (original?.role !== "user") { new Notice("Original request unavailable. Start a new question instead."); return; }
     if (this.conversationId !== conversation.id) this.loadConversation(conversation);
-    const cliBackend = this.plugin.router().chatCapabilities().cliBackend;
-    this.resumeCliSessionId = cliBackend === receipt.backend ? receipt.cliSessionId ?? conversation.cliSessionId ?? null : null;
+    const router = this.plugin.router();
+    const cliBackend = router.chatCapabilities().cliBackend;
+    if (cliBackend && cliBackend === receipt.backend) {
+      const owner = receipt.cliSessionId ? receipt : conversation;
+      const scope = cliBackend === "acp-cli" ? router.acpCli.backend.protocol?.sessionScope : undefined;
+      if (owner.cliSessionScope === scope && (cliBackend !== "acp-cli" || scope)) {
+        this.resumeCliSessionId = owner.cliSessionId ?? null;
+        this.resumeAcpScope = scope ?? null;
+      }
+    }
     this.continuationDepth = continuation.depth;
     try {
       await this.run(continuation.prompt, continuation.display, undefined, { media: readTurnMedia([original]), sources: readTurnContext([original]) });
     } catch (error) { new Notice(`Request not sent. ${errorMessage(error)}`); }
     finally {
       this.resumeCliSessionId = null;
+      this.resumeAcpScope = null;
       this.continuationDepth = 0;
     }
+  }
+
+  private currentResumeCliSessionId(): string | null {
+    if (this.resumeAcpScope) {
+      const router = this.plugin.router();
+      if (router.chatCapabilities().cliBackend !== "acp-cli" || router.acpCli.backend.protocol?.sessionScope !== this.resumeAcpScope) return null;
+    }
+    return this.resumeCliSessionId;
   }
 
   // ---------- rendering ----------

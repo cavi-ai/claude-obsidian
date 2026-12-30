@@ -1,6 +1,8 @@
 // Shared shape every CLI chat backend implements: argv, env, auth probe, and JSONL event parsing.
 
 import type { CompletionRequest } from "../../providers/types";
+import type { CliModel } from "../modelDiscovery";
+import type { CliChild } from "../session";
 import type { CliEvent } from "../streamJson";
 
 export interface CliAuthStatus {
@@ -8,6 +10,8 @@ export interface CliAuthStatus {
   method: string;
   /** Why the installed CLI cannot run Companion's turns, whatever its sign-in state. */
   problem?: string;
+  /** The version the CLI reports with its status, when it has no version flag. */
+  version?: string;
 }
 
 export type CliProbeRun = (argv: string[]) => Promise<{ stdout: string; stderr?: string; code: number }>;
@@ -44,13 +48,47 @@ export interface CliCompletionArgvInput {
   systemPromptText?: string;
 }
 
+/** An action a protocol agent asks permission for. */
+export interface AgentAction {
+  agent: string;
+  /** The agent's own description of the action. */
+  title: string;
+  /** The agent's category for it, such as read, edit or execute. */
+  kind: string;
+  /** Paths, content and input in full. */
+  detail: string;
+}
+
+export interface CliProtocolOptions {
+  cwd: string;
+  model: string;
+  systemPrompt: string;
+  /** The chat's vault bridge. */
+  mcp?: { url: string; token: string };
+  resumeSessionId?: string;
+  /** Asks the user about one action; without it every request is declined. */
+  confirm?: (action: AgentAction) => Promise<boolean>;
+}
+
+/** A backend whose process holds a two-way conversation instead of printing events. */
+export interface CliProtocol {
+  /** The configured command line; empty until the user sets one. */
+  commandLine: () => string;
+  /** Device-local identity of the configuration that owns its sessions. */
+  sessionScope?: string;
+  probe: (spawn: () => CliChild) => Promise<CliAuthStatus>;
+  listModels: (spawn: () => CliChild, cwd: string) => Promise<CliModel[]>;
+  /** Wraps the process so user lines go in and `parseLine` lines come out. */
+  connect: (child: CliChild, options: CliProtocolOptions) => CliChild;
+}
+
 /**
  * `parseLine` returns an array, not the single `CliEvent | null` in the brief: Claude's
  * stream-json assistant message can carry several tool_use blocks in one line, and
  * truncating to one silently drops tool calls. Every backend returns 0-N events per line.
  */
 export interface CliBackend {
-  readonly id: "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
+  readonly id: "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
   readonly label: string;
   readonly binary: string;
   /** "persistent": one process per conversation, fed over stdin (claude). "per-turn": one process per run(), prompt on stdin or as an argv (codex, opencode, agy). */
@@ -65,6 +103,7 @@ export interface CliBackend {
   readonly requiredFlags?: readonly string[];
   /** Prints the help of the command buildArgv runs. */
   readonly helpArgv?: readonly string[];
+  readonly protocol?: CliProtocol;
   probe(run: CliProbeRun, version?: string): Promise<CliAuthStatus>;
   buildArgv(input: CliArgvInput): string[];
   /** One tool-less, MCP-less, single-turn argv for buffered completions. */

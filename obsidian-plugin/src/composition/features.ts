@@ -44,7 +44,7 @@ export function buildClipperSetup(host: ClipperSetupHost): ClipperFeature {
 
 export type OnboardingHost = Pick<
   ClaudeCompanionPlugin,
-  "app" | "connection" | "desktopIntegrations" | "modelCatalogs" | "ontology" | "refreshViews" | "router" | "saveSettings" | "secrets" | "semantic" | "settings" | "views"
+  "app" | "connection" | "desktopIntegrations" | "modelCatalogs" | "ontology" | "refreshViews" | "router" | "saveSettings" | "secrets" | "semantic" | "settings" | "testAcpCommand" | "views"
 >;
 
 export function buildOnboarding(host: OnboardingHost): Onboarding {
@@ -65,6 +65,7 @@ export function buildOnboarding(host: OnboardingHost): Onboarding {
         connection: () => host.connection(),
         secrets: () => host.secrets(),
         modelCatalogs: () => host.modelCatalogs(),
+        testAcpCommand: (command) => host.testAcpCommand(command),
         refreshViews: () => host.refreshViews(),
         openDesktopIntegrations: () => host.desktopIntegrations().open(),
         activateChat: () => { void host.views().activateView(); },
@@ -286,7 +287,7 @@ export function buildCliChat(host: CliChatHost, wiring: CliChatWiring): CliChatF
     promptTemplates: () => host.promptTemplates(),
     chatProjectFor: (id) => host.chatProjectFor(id),
     composeSystemPrompt: (opts) => host.composeSystemPrompt(opts),
-    setConversationCliSession: (id, sessionId) => host.setConversationCliSession(id, sessionId),
+    setConversationCliSession: (...binding) => host.setConversationCliSession(...binding),
     runtimeOverride: wiring.runtimeOverride,
   });
 }

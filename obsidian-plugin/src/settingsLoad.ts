@@ -12,6 +12,7 @@ export function resolveSettings(raw: { settings?: Partial<PluginSettings> } | nu
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    acpCommand: "",
     utilityBackend: hasUtilityBackend ? backend : DEFAULT_SETTINGS.utilityBackend,
     sourceCaptureConsent: !hasUtilityBackend && consent === "allow" ? "ask" : consent,
     context: { ...DEFAULT_SETTINGS.context, ...(stored.context ?? {}) },

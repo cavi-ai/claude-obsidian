@@ -11,7 +11,7 @@ export function chatBackendOptions(isMobile: boolean): Record<string, string> {
     claude: "Claude only",
     device: "On-device GPU · inside Obsidian",
     ...(!isMobile
-      ? Object.fromEntries(chatHosts().map((host) => [host.chat.id, `${host.label} — your subscription (desktop)`]))
+      ? Object.fromEntries(chatHosts().map((host) => [host.chat.id, `${host.label} — ${host.chat.protocol ? "a command you choose" : "your subscription"} (desktop)`]))
       : {}),
     auto: "Auto (Claude, fall back to local)",
     local: isMobile ? "Ollama endpoint" : "Local only — Ollama (offline)",

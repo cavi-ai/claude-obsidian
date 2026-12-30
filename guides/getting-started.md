@@ -19,7 +19,8 @@ repo; the store listing tracks it.
 
 On desktop, the first-run card offers **Use Claude Code sign-in**, **Use Codex
 sign-in**, **Use OpenCode sign-in**, or **Use Antigravity sign-in** for installed, signed-in commands. If a CLI is installed but signed out, the card offers **Copy command** and **Re-check** inline. Each CLI
-keeps its own credentials. These connections are desktop-only and cover chat;
+keeps its own credentials. Any other agent that speaks the Agent
+Client Protocol connects through **Guided setup** with the command that starts it. These connections are desktop-only and cover chat;
 utility work such as source enrichment uses its separately configured provider.
 
 The simple path on every device is an Anthropic API key:

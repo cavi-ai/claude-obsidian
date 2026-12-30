@@ -734,6 +734,40 @@ describe("Resume transport ownership", () => {
     expect(sessionDuringRequest).toBe(want);
     expect(view.resumeCliSessionId).toBeNull();
   });
+
+  it.each([
+    { receiptSession: "receipt-session", scope: "current", want: "receipt-session" },
+    { receiptSession: "receipt-session", scope: "previous", want: null },
+    { receiptSession: "receipt-session", scope: undefined, want: null },
+    { receiptSession: undefined, scope: "current", want: "conversation-session" },
+    { receiptSession: undefined, scope: "previous", want: null },
+  ])("resumes ACP session $want for scope $scope", async ({ receiptSession, scope, want }) => {
+    const protocol = { sessionScope: "current" };
+    const router = () => ({ chatCapabilities: () => ({ cli: true, cliBackend: "acp-cli" }), acpCli: { backend: { protocol } } });
+    const view = buildView(statePlugin({ router })) as Seam & {
+      resumeInterruptedTurn(conversation: Conversation): Promise<void>;
+      currentResumeCliSessionId(): string | null;
+      run: () => Promise<boolean>;
+    };
+    view.conversationId = "conversation";
+    const attempts: Array<string | null> = [];
+    view.run = async () => {
+      attempts.push(view.currentResumeCliSessionId());
+      protocol.sessionScope = "changed-during-turn";
+      attempts.push(view.currentResumeCliSessionId());
+      return true;
+    };
+    await view.resumeInterruptedTurn({
+      id: "conversation", title: "Chart discussion", createdAt: 1, updatedAt: 1,
+      cliSessionId: "conversation-session", messages: [{ role: "user", content: "Compare the chart" }],
+      ...(scope ? { cliSessionScope: scope } : {}),
+      activeTurn: {
+        id: "turn", state: "interrupted", backend: "acp-cli", model: "model", mode: "ask", userMessageIndex: 0, createdAt: 1, updatedAt: 1,
+        ...(receiptSession ? { cliSessionId: receiptSession, ...(scope ? { cliSessionScope: scope } : {}) } : {}),
+      },
+    });
+    expect(attempts).toEqual([want, null]);
+  });
 });
 
 

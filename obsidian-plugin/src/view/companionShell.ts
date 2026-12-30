@@ -93,6 +93,7 @@ export class CompanionShell {
       : activeBackend === "codex-cli" ? (this.settings.codexModel || "Codex default")
       : activeBackend === "opencode-cli" ? (this.settings.opencodeModel || "OpenCode default")
       : activeBackend === "agy-cli" ? (this.settings.agyModel || "Antigravity default")
+      : activeBackend === "acp-cli" ? (this.settings.acpModel || "ACP agent default")
       : activeBackend === "local" ? this.settings.ollamaModel || NO_MODEL_SELECTED
       : activeBackend === "custom" ? this.settings.openaiCompatModel || NO_MODEL_SELECTED
       : activeBackend === "device" ? this.settings.deviceChatModel
@@ -132,7 +133,7 @@ export class CompanionShell {
         if (typeof value === "string" && Object.hasOwn(chatBackendOptions(Platform.isMobile), value)) {
           this.settings.chatBackend = value as PluginSettings["chatBackend"];
           const r = this.deps.router();
-          const cli = value === "claude-cli" ? r.claudeCli : value === "codex-cli" ? r.codexCli : value === "opencode-cli" ? r.opencodeCli : value === "agy-cli" ? r.agyCli : null;
+          const cli = value === "claude-cli" ? r.claudeCli : value === "codex-cli" ? r.codexCli : value === "opencode-cli" ? r.opencodeCli : value === "agy-cli" ? r.agyCli : value === "acp-cli" ? r.acpCli : null;
           if (cli?.refresh) void cli.refresh();
         } else throw new Error("Choose a valid chat backend.");
         break;

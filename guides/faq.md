@@ -20,7 +20,7 @@ search — including building the index — all work on mobile.
 
 Four things need special handling because they rely on a desktop-local runtime:
 
-- **CLI chat** — Claude Code, Codex, OpenCode, and Antigravity run only on desktop; use a direct
+- **CLI chat** — Claude Code, Codex, OpenCode, Antigravity, and ACP agents run only on desktop; use a direct
   API credential on mobile.
 - **The MCP bridge** — it runs an HTTP server. Use cloud sessions on mobile instead.
 - **Ollama** — local chat and embedding models need a localhost server. Utility

@@ -7,7 +7,7 @@ On desktop, use the integration that matches the client:
 
 - **Claude Code, Codex, OpenCode, or Antigravity inside Companion chat:** choose the CLI backend in the model picker or guided setup. It runs
   the installed, signed-in command (`claude`, `codex`, `opencode`, or `agy`) and does not require the background
-  MCP bridge.
+  MCP bridge. An [ACP agent](auth.md#agent-client-protocol-agents) runs the same way from a command you enter.
 - **Claude Code and other terminal agents:** use the official Obsidian CLI and
   the portable `obsidian-agent` workflows by default.
 - **Claude Desktop:** use Companion's read-only loopback MCP bridge because
