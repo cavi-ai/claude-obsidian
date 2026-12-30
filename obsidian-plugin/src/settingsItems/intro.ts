@@ -53,6 +53,7 @@ export function introItems(ctx: IntroItemsContext): SettingGroupItem[] {
           hasCodexCli: router.codexCli.hasCredentials(),
           hasOpencodeCli: router.opencodeCli.hasCredentials(),
           hasAgyCli: router.agyCli?.hasCredentials() ?? false,
+          hasAcpCli: router.acpCli?.hasCredentials() ?? false,
         });
       },
       render: (setting) => {
@@ -63,9 +64,9 @@ export function introItems(ctx: IntroItemsContext): SettingGroupItem[] {
         if (cli) {
           const cliProvider = (): CliSignInProvider | undefined => {
             const r = plugin.router();
-            return backend === "claude-cli" ? r.claudeCli : backend === "codex-cli" ? r.codexCli : backend === "opencode-cli" ? r.opencodeCli : r.agyCli;
+            return backend === "claude-cli" ? r.claudeCli : backend === "codex-cli" ? r.codexCli : backend === "opencode-cli" ? r.opencodeCli : backend === "acp-cli" ? r.acpCli : r.agyCli;
           };
-          p.appendText(`${cliNotReadyText(cli, cliProvider()?.probe?.())} You can also add an Anthropic API key below. `);
+          p.appendText(`${cliNotReadyText(backend === "acp-cli" ? plugin.router().acpCli.backend : cli, cliProvider()?.probe?.())} You can also add an Anthropic API key below. `);
           setting.addButton((btn) =>
             btn.setButtonText("Re-check").onClick(async () => {
               await cliProvider()?.refresh?.();

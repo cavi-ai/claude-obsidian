@@ -6,7 +6,7 @@ import { MODELS_API_RESPONSE, catalogOver } from "./modelsApi";
 /** A model MODELS_API_RESPONSE reports, for tests whose user has already chosen one. */
 export const CHOSEN_MODEL = "claude-sonnet-5-5";
 
-const BACKENDS: CatalogBackend[] = ["claude", "claude-cli", "codex-cli", "opencode-cli", "agy-cli", "local", "custom", "device"];
+const BACKENDS: CatalogBackend[] = ["claude", "claude-cli", "codex-cli", "opencode-cli", "agy-cli", "acp-cli", "local", "custom", "device"];
 
 /** Catalogs that hold these picker lists, as after their first answer. */
 export async function catalogsListing(reported: Partial<Record<CatalogBackend, ListedModel[]>>): Promise<ModelCatalogs> {

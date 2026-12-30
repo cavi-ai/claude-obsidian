@@ -55,7 +55,9 @@ export class SetupCard {
         return probe !== null && probe !== undefined && !probe.loggedIn;
       });
       const lead = signedIn[0]?.backend;
-      subtitle.setText(lead
+      subtitle.setText(lead?.protocol
+        ? `${lead.label} is ready on this computer. Use it for chat, or add an Anthropic API key. ${storage}`
+        : lead
         ? `${lead.label} is signed in on this computer. Use it for chat on your subscription, or add an Anthropic API key. ${storage}`
         : `Add your Anthropic API key to start chatting. ${storage}`);
       const available = new Set(signedIn.map(entry => entry.backend.id));
@@ -66,7 +68,7 @@ export class SetupCard {
       }
       for (const { backend } of signedIn) {
         if (choices.has(backend.id)) continue;
-        const useCli = cli.createEl("button", { cls: "mod-cta cc-setup-cli-use", text: `Use ${backend.label} sign-in` });
+        const useCli = cli.createEl("button", { cls: "mod-cta cc-setup-cli-use", text: backend.protocol ? `Use ${backend.label}` : `Use ${backend.label} sign-in` });
         useCli.addEventListener("click", () => void this.submit(card, useCli, async () => this.deps.plugin.connection().connect({ backend: backend.id })));
         choices.set(backend.id, useCli);
       }
@@ -102,11 +104,11 @@ export class SetupCard {
             this.refreshConnections?.();
           });
         });
-        // Signing in does not fix a problem the check found, so its command is offered only without one.
+        // Signing in does not fix a problem the check found, and an ACP agent's sign-in command is unknown.
         const update = (): void => {
           const probe = provider.probe?.();
           textEl.setText(cliNotReadyText(backend, probe));
-          if (probe?.problem) copyBtn.remove();
+          if (probe?.problem || backend.protocol) copyBtn.remove();
           else if (!actions.contains(copyBtn)) actions.insertBefore(copyBtn, recheckBtn);
         };
         update();

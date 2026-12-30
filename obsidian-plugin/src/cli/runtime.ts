@@ -169,14 +169,30 @@ export function createNodeCliRuntime(): CliRuntime {
     return null;
   };
 
+  /** Starts a protocol agent outside the vault, for an exchange that takes no prompt. */
+  const protocolSpawn = (backend: CliBackend, executable: string) => (): CliChild =>
+    spawn(executable, backend.buildCompletionArgv({ model: "", cwd: os.tmpdir() }), { cwd: os.tmpdir(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv() }) as unknown as CliChild;
+
   return {
     async find(backend) {
+      if (backend.protocol) {
+        // An agent may have no version flag, so its executable is only located; the protocol check reports the version.
+        const { binary } = backend;
+        // Read for a full path too: the agent starts with this PATH.
+        const dirs = await readSearchDirs();
+        const candidates = binary === "" ? [] : /[\\/]/.test(binary) ? [binary] : inSearchDirs(binary, platform, dirs);
+        for (const executable of candidates) {
+          if (await fs.access(executable, fs.constants.X_OK).then(() => true, () => false)) return { executable, version: "" };
+        }
+        return null;
+      }
       return firstWorking(executableCandidates(backend, platform, os.homedir(), await readSearchDirs()));
     },
     async locate(binary) {
       return firstWorking([...new Set([binary, ...inSearchDirs(binary, platform, await readSearchDirs())])]);
     },
     async probe(backend, executable) {
+      if (backend.protocol) return backend.protocol.probe(protocolSpawn(backend, executable));
       try {
         const version = versions.get(executable) ?? "";
         const run: CliProbeRun = (argv) => (argv.at(-1) === "--help" ? runHelp(executable, version, argv) : runProbe(executable, argv));
@@ -187,6 +203,7 @@ export function createNodeCliRuntime(): CliRuntime {
       }
     },
     async listModels(backend, executable) {
+      if (backend.protocol) return backend.protocol.listModels(protocolSpawn(backend, executable), os.tmpdir());
       const exchange = (argv: readonly string[], cwd?: string) => () => spawn(executable, [...argv], { ...(cwd ? { cwd } : {}), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv() }) as unknown as CliChild;
       if (backend.id === "codex-cli") return listCodexModels(exchange(["app-server"]));
       if (backend.id === "claude-cli") return listClaudeCodeModels(exchange(CLAUDE_MODELS_ARGV, os.tmpdir()));

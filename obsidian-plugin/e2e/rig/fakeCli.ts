@@ -1,4 +1,4 @@
-// The rig's hermetic bin dir: fake claude/codex/opencode plus a login-shell
+// The rig's hermetic bin dir: fake claude/codex/opencode and an ACP agent, plus a login-shell
 // stub, so no test can ever reach a real agent CLI binary on this machine.
 
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -98,6 +98,38 @@ case "$*" in
 esac
 `;
 
+/** Speaks ACP v1 over stdio: one model, one permission request per turn that asks for it, two message chunks per reply. */
+const FAKE_ACP = `import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+const log = join(dirname(fileURLToPath(import.meta.url)), "acp-agent.log");
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+const update = (update) => send({ method: "session/update", params: { sessionId: "e2e-acp-session", update } });
+const configOptions = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "e2e-acp-model", options: [{ value: "e2e-acp-model", name: "E2E ACP model" }] }];
+let promptId = null;
+const reply = (text) => {
+  for (const part of ["pong from ", text]) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: part } });
+  send({ id: promptId, result: { stopReason: "end_turn" } });
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const message = JSON.parse(line);
+  appendFileSync(log, line + "\\n");
+  if (message.method === "initialize") send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { options: {} } }, agentInfo: { name: "e2e-agent", title: "E2E agent", version: "0.0.0" }, authMethods: [] } });
+  else if (message.method === "session/options") send({ id: message.id, result: { configOptions } });
+  else if (message.method === "session/new") send({ id: message.id, result: { sessionId: "e2e-acp-session", configOptions } });
+  else if (message.method === "session/prompt") {
+    promptId = message.id;
+    if (!message.params.prompt.some((block) => block.text?.includes("list the folder"))) { reply("the agent"); continue; }
+    send({ id: "permission", method: "session/request_permission", params: { sessionId: "e2e-acp-session", toolCall: { toolCallId: "t1", title: "List the folder", kind: "execute", rawInput: { command: "ls -la" } }, options: [{ optionId: "once", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Reject", kind: "reject_once" }] } });
+  } else if (message.id === "permission") {
+    const allowed = message.result.outcome.optionId === "once";
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: allowed ? "completed" : "failed" });
+    reply(allowed ? "an approved action" : "a declined action");
+  } else if (message.id !== undefined && message.method) send({ id: message.id, error: { code: -32601, message: "Method not found" } });
+}
+`;
+
 const LOGIN_SHELL = `#!/bin/sh
 # Fake $SHELL: Electron apps on macOS probe the user's real interactive PATH by
 # shelling out to $SHELL. Echo the rig's own hermetic PATH instead of running
@@ -121,6 +153,11 @@ export async function installFakeCli(root: string): Promise<{ bin: string; argvL
   const opencode = join(bin, "opencode");
   await writeFile(opencode, FAKE_OPENCODE);
   await chmod(opencode, 0o755);
+  const acp = join(bin, "acp-agent");
+  await writeFile(join(bin, "acp-agent.mjs"), FAKE_ACP);
+  await writeFile(join(bin, "acp-agent.log"), "");
+  await writeFile(acp, `#!/bin/sh\nexec ${nodeExecutable} "$(dirname "$0")/acp-agent.mjs" "$@"\n`);
+  await chmod(acp, 0o755);
   const loginShell = join(bin, "login-shell");
   await writeFile(loginShell, LOGIN_SHELL);
   await chmod(loginShell, 0o755);

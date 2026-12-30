@@ -7,7 +7,7 @@ import type { TokenUsage } from "../claude/sse";
 import type { ModelCapabilities } from "../models/catalog";
 import type { ChatMessage, RefusalDetails, StreamHandlers } from "../types";
 
-export type ProviderId = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
+export type ProviderId = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
 
 /** A role describes *what* a request is for, so the router can pick a backend. */
 export type TaskRole = "chat" | "utility";

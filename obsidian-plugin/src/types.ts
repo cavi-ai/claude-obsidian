@@ -132,8 +132,9 @@ export interface PluginSettings {
   classifierModel: string;
   /** Chat backend: always Claude, always local, auto (Claude with local
    *  fallback), custom (an OpenAI-compatible endpoint), or the user's
-   *  Claude Code / Codex / OpenCode / Antigravity CLI sign-in (desktop only). */
-  chatBackend: "claude" | "local" | "auto" | "custom" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
+   *  Claude Code / Codex / OpenCode / Antigravity CLI sign-in or an Agent
+   *  Client Protocol agent (desktop only). */
+  chatBackend: "claude" | "local" | "auto" | "custom" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
   /** Pinned on-device GPU model. Assets are cached separately on each device. */
   deviceChatModel: string;
   /** The chosen Claude Code model selector. */
@@ -144,6 +145,10 @@ export interface PluginSettings {
   opencodeModel: string;
   /** Antigravity CLI model id passed as `--model`; empty lets the CLI pick its own default. */
   agyModel: string;
+  /** Command line that starts the Agent Client Protocol agent; empty = none configured. */
+  acpCommand: string;
+  /** Model id the ACP agent reported; empty keeps the agent's own default. */
+  acpModel: string;
   /** Model behind every explicit research action. */
   researchModel: ResearchModel;
 
@@ -363,6 +368,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   codexModel: "",
   opencodeModel: "",
   agyModel: "",
+  acpCommand: "",
+  acpModel: "",
   researchModel: "chat",
 
   openaiCompatHost: "",

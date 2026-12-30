@@ -18,6 +18,20 @@ confirmation flow, including an explicit grant for the current chat session.
 Utility tasks such as summaries, tagging, and source enrichment use their own
 configured provider.
 
+### Agent Client Protocol agents
+
+Choose **ACP agent** to chat through any agent that speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) over stdio. Enter the command that
+starts it in **ACP agent command** or in guided setup, for example `gemini --acp` or
+`opencode acp`, then check it. Quote a path that contains spaces. The agent signs in with
+its own command, and the model picker lists the models it reports.
+
+The agent starts in your vault folder and uses its own tools and settings. Each permission
+it requests opens a dialog with the full action, and an approval covers that action only.
+Plan Mode, and chats with vault writes turned off, refuse requests to edit, move, delete or
+execute. What an agent does without asking follows its own configuration. Vault tools
+need an agent that accepts MCP servers over HTTP.
+
 ## Three direct API modes
 
 ### API key (default, recommended)

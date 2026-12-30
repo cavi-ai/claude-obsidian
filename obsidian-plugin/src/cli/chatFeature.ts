@@ -12,13 +12,14 @@ import type { CliProvider } from "../providers/cliProvider";
 import type { ProviderRouter } from "../providers/router";
 import type { PromptTemplate } from "../templates/promptTemplates";
 import type { PluginSettings } from "../types";
-import { mcpConfigJson } from "./argv";
+import { mcpConfigJson, parseMcpConfig } from "./argv";
+import { acpBackend } from "./backends/acp";
 import { agyBackend } from "./backends/agy";
 import { claudeBackend } from "./backends/claude";
 import { codexBackend } from "./backends/codex";
 import { opencodeBackend } from "./backends/opencode";
 import type { CliBackend } from "./backends/types";
-import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, type InteractiveToolDeps } from "./bridgeTools";
+import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, mayAskAgentAction, type InteractiveToolDeps } from "./bridgeTools";
 import { cliNotReadyText } from "./notReady";
 import { createNodeCliRuntime, type CliRuntime } from "./runtime";
 import { CliSession } from "./session";
@@ -75,8 +76,9 @@ export class CliChatFeature {
 
   async turnRunner(opts: CliTurnRunnerOptions): Promise<AgentTurnRunner> {
     const settings = this.deps.settings();
-    const backend = this.backendFor(settings.chatBackend);
-    const cli = this.deps.router().get(backend.id) as CliProvider;
+    const id = this.backendFor(settings.chatBackend).id;
+    const cli = this.deps.router().get(id) as CliProvider;
+    const backend = id === "acp-cli" ? cli.backend : this.backendFor(settings.chatBackend);
     const executable = cli.executable();
     if (!executable) {
       const probe = cli.probe();
@@ -91,7 +93,7 @@ export class CliChatFeature {
     if (!runtime || !cwd) throw new Error(`${backend.label} runs on desktop only.`);
     const vaultDefs = this.deps.agentTools().definitions();
     const allowedTools = cliAllowedTools(vaultDefs, toolAccess(opts.run, vaultDefs));
-    const signature = JSON.stringify({ run: opts.run, backend: backend.id, model: opts.model, allowedTools, writes: settings.agentAllowWrites });
+    const signature = JSON.stringify({ run: opts.run, backend: backend.id, command: backend.protocol?.commandLine(), model: opts.model, allowedTools, writes: settings.agentAllowWrites });
     const open = () => this.openSession(opts, { backend, executable, runtime, cwd, allowedTools });
     return this.pool.acquire(opts.conversationId, signature, open, { fresh: !!opts.resumeSessionId });
   }
@@ -117,6 +119,7 @@ export class CliChatFeature {
     if (chatBackend === "codex-cli") return codexBackend;
     if (chatBackend === "opencode-cli") return opencodeBackend;
     if (chatBackend === "agy-cli") return agyBackend;
+    if (chatBackend === "acp-cli") return acpBackend;
     return claudeBackend;
   }
 
@@ -160,7 +163,7 @@ export class CliChatFeature {
   ): Promise<PoolEntry<CliSession>> {
     const project = await this.deps.chatProjectFor(opts.conversationId);
     const systemPrompt = this.deps.composeSystemPrompt({ agent: backend.supportsMcp, plan: backend.supportsMcp && opts.run === "plan", project });
-    const promptFile = backend.processModel === "persistent" ? await runtime.writeSystemPromptFile(systemPrompt) : "";
+    const promptFile = backend.processModel === "persistent" && !backend.protocol ? await runtime.writeSystemPromptFile(systemPrompt) : "";
     let mcpConfigFile = "";
     let bridge: McpHttpServer | null = null;
     const release = async (): Promise<void> => {
@@ -175,7 +178,25 @@ export class CliChatFeature {
       const maxTurns = this.deps.settings().agentMaxIterations;
       let session: CliSession;
       let sessionIdToPersist: string | undefined;
-      if (backend.processModel === "persistent") {
+      if (backend.protocol) {
+        const { connect } = backend.protocol;
+        const { confirmAgentAction } = opts.deps;
+        const argv = backend.buildArgv({ model: opts.model, systemPromptFile: "", mcpConfigJson: "", allowedTools, maxTurns, cwd });
+        session = new CliSession({
+          backend,
+          spawn: () => connect(runtime.spawn(executable, argv, cwd), {
+            cwd,
+            model: opts.model,
+            systemPrompt,
+            ...(mcpConfig ? { mcp: parseMcpConfig(mcpConfig) } : {}),
+            ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+            confirm: async (action) =>
+              mayAskAgentAction(opts.run, this.deps.settings().agentAllowWrites, action.kind) && await confirmAgentAction?.(action) === true,
+          }),
+          onSessionId: (id) => void this.deps.setConversationCliSession(opts.conversationId, id),
+          ...(opts.transcript ? { transcript: opts.transcript } : {}),
+        });
+      } else if (backend.processModel === "persistent") {
         mcpConfigFile = runtime.writeMcpConfigFile
           ? await runtime.writeMcpConfigFile(mcpConfig)
           : await runtime.writeSystemPromptFile(mcpConfig);

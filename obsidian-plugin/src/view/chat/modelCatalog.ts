@@ -15,7 +15,7 @@ export type ReportedModels = Partial<Record<CatalogBackend, ListedModel[]>>;
 export const CHOOSE_MODEL = "Choose a model";
 
 export const MODEL_BACKEND_LABELS: Record<PluginSettings["chatBackend"], string> = {
-  auto: "Auto", claude: "Claude API", "claude-cli": "Claude Code", "codex-cli": "Codex", "opencode-cli": "OpenCode", "agy-cli": "Antigravity",
+  auto: "Auto", claude: "Claude API", "claude-cli": "Claude Code", "codex-cli": "Codex", "opencode-cli": "OpenCode", "agy-cli": "Antigravity", "acp-cli": "ACP agent",
   local: "Ollama", custom: "Endpoint", device: "On-device GPU",
 };
 
@@ -26,6 +26,7 @@ export function selectedModelValue(settings: PluginSettings, claudeModel: string
     case "codex-cli": return `codex-cli:${settings.codexModel.trim()}`;
     case "opencode-cli": return `opencode-cli:${settings.opencodeModel.trim()}`;
     case "agy-cli": return `agy-cli:${settings.agyModel.trim()}`;
+    case "acp-cli": return `acp-cli:${settings.acpModel.trim()}`;
     case "device": return `device:${settings.deviceChatModel}`;
     case "local": return `ollama:${settings.ollamaModel.trim()}`;
     case "custom": return `custom:${settings.openaiCompatModel.trim()}`;
@@ -67,9 +68,9 @@ export function modelCatalog(input: {
     },
   ];
   if (!isMobile) {
-    for (const backend of ["codex-cli", "opencode-cli", "agy-cli"] as const) {
+    for (const backend of ["codex-cli", "opencode-cli", "agy-cli", "acp-cli"] as const) {
       if (!available(backend)) continue;
-      const configuredFor = backend === "codex-cli" ? settings.codexModel : backend === "agy-cli" ? settings.agyModel : settings.opencodeModel;
+      const configuredFor = backend === "codex-cli" ? settings.codexModel : backend === "agy-cli" ? settings.agyModel : backend === "acp-cli" ? settings.acpModel : settings.opencodeModel;
       groups.push(group(backend, cliModelChoices(
         reported(backend),
         configuredFor,

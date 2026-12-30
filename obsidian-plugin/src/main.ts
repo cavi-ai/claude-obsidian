@@ -84,6 +84,7 @@ import type { CliChatFeature } from "./cli/chatFeature";
 import type { InteractiveToolDeps } from "./cli/bridgeTools";
 import type { CliRuntime } from "./cli/runtime";
 import { CliProvider } from "./providers/cliProvider";
+import { acpBackendFor } from "./cli/backends/acp";
 import { agyBackend } from "./cli/backends/agy";
 import { claudeBackend } from "./cli/backends/claude";
 import { codexBackend } from "./cli/backends/codex";
@@ -226,6 +227,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
   private _codexProvider: CliProvider | null = null;
   private _opencodeProvider: CliProvider | null = null;
   private _agyProvider: CliProvider | null = null;
+  private _acpProvider: CliProvider | null = null;
   private _cliRuntime: CliRuntime | null | undefined;
   private _cliChat?: CliChatFeature;
   private cliChat(): CliChatFeature {
@@ -300,6 +302,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
         if (backend === "codex-cli") return this.router().codexCli.test();
         if (backend === "opencode-cli") return this.router().opencodeCli.test();
         if (backend === "agy-cli") return this.router().agyCli.test();
+        if (backend === "acp-cli") return this.router().acpCli.test();
         return new ProviderRouter(candidate).resolve("chat").provider.test();
       },
     }));
@@ -574,7 +577,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this.disposables = [];
     this.settingsListeners?.clear();
     void this.closeCliSessions();
-    for (const cli of [this._cliProvider, this._codexProvider, this._opencodeProvider, this._agyProvider]) cli?.cancelAll();
+    for (const cli of [this._cliProvider, this._codexProvider, this._opencodeProvider, this._agyProvider, this._acpProvider]) cli?.cancelAll();
     this._activity?.dispose();
     this.utilityRouting().end();
     this._enrichment?.destroy();
@@ -782,6 +785,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
       case "codex-cli": return router.codexCli;
       case "opencode-cli": return router.opencodeCli;
       case "agy-cli": return router.agyCli;
+      case "acp-cli": return router.acpCli;
       default: return router.claudeCli;
     }
   }
@@ -793,6 +797,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     this._codexProvider ??= new CliProvider(codexBackend, runtime, () => this.vaultBasePath());
     this._opencodeProvider ??= new CliProvider(opencodeBackend, runtime, () => this.vaultBasePath());
     this._agyProvider ??= new CliProvider(agyBackend, runtime, () => this.vaultBasePath());
+    this._acpProvider ??= new CliProvider(acpBackendFor(() => this.settings.acpCommand), runtime, () => this.vaultBasePath());
     if (!this._router) {
       const router: ProviderRouter = new ProviderRouter(this.settings, () => this.utilityRouting().resolveSession(), {
         cliRuntime: runtime,
@@ -801,6 +806,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
         codexProvider: this._codexProvider,
         opencodeProvider: this._opencodeProvider,
         agyProvider: this._agyProvider,
+        acpProvider: this._acpProvider,
         deviceProvider: new DeviceProvider(this.settings.chatBackend === "device" ? this.deviceChat() : null),
         modelCapabilities: (modelId) => this.modelCatalogs().claude.capabilities(modelId),
         refreshModelCatalog: () => router === this.router() ? this.modelCatalogs().claude.refresh(true) : undefined,

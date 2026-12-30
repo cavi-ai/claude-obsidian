@@ -6,7 +6,7 @@ import type { CliRuntime } from "../cli/runtime";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliChild } from "../cli/session";
 import { runCliCompletion } from "../cli/completion";
-import { cliNotReadyText } from "../cli/notReady";
+import { cliNotReadyText, cliReadyText } from "../cli/notReady";
 import type { CliModel } from "../cli/modelDiscovery";
 import { systemWithSchema } from "./schemaPrompt";
 import { distinctModels } from "./localModels";
@@ -20,7 +20,7 @@ export interface CliProbe {
 }
 
 export class CliProvider implements Provider {
-  readonly id: "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
+  readonly id: "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
   readonly label: string;
   readonly supportsTools = true;
   private cached: CliProbe | null = null;
@@ -30,7 +30,10 @@ export class CliProvider implements Provider {
 
   private readonly active = new Set<CliChild>();
 
-  constructor(private readonly backend: CliBackend, private readonly runtime: CliRuntime | null, private readonly cwd?: () => string | null) {
+  /** The command line the cached results came from; a changed command drops them. */
+  private checkedCommand: string | undefined;
+
+  constructor(readonly backend: CliBackend, private readonly runtime: CliRuntime | null, private readonly cwd?: () => string | null) {
     this.id = backend.id;
     this.label = backend.label;
   }
@@ -39,19 +42,31 @@ export class CliProvider implements Provider {
     return this.runtime !== null;
   }
 
+  private dropStaleResults(): void {
+    const command = this.backend.protocol?.commandLine();
+    if (command === this.checkedCommand) return;
+    this.checkedCommand = command;
+    this.cached = null;
+    this.modelCache = null;
+  }
+
   hasCredentials(): boolean {
+    this.dropStaleResults();
     return this.cached?.loggedIn === true;
   }
 
   executable(): string | null {
+    this.dropStaleResults();
     return this.cached?.loggedIn ? this.cached.executable : null;
   }
 
   probe(): CliProbe | null {
+    this.dropStaleResults();
     return this.cached;
   }
 
   private notFoundMessage(): string {
+    if (this.backend.protocol && !this.backend.binary) return cliNotReadyText(this.backend, null);
     return `${this.label} not found. Install it, then ${this.backend.signInHint}.`;
   }
 
@@ -70,15 +85,18 @@ export class CliProvider implements Provider {
 
   private async refreshStatus(): Promise<ProviderStatus> {
     if (!this.runtime) return { ok: false, detail: this.desktopOnlyMessage() };
+    this.dropStaleResults();
+    const command = this.checkedCommand;
     const found = await this.runtime.find(this.backend);
     if (!found) {
       this.cached = null;
       return { ok: false, detail: this.notFoundMessage() };
     }
     const auth = await this.runtime.probe(this.backend, found.executable);
+    if (this.backend.protocol?.commandLine() !== command) return { ok: false, detail: `The ${this.label} command changed while it was checked. Check it again.` };
     this.cached = { ...found, ...auth };
     if (!auth.loggedIn) return { ok: false, detail: this.notReadyMessage() };
-    return { ok: true, detail: `${this.label} ${found.version} · signed in via ${auth.method || "unknown"} · ${found.executable}` };
+    return { ok: true, detail: cliReadyText(this.backend, this.cached) };
   }
 
   test(): Promise<ProviderStatus> {
@@ -88,6 +106,8 @@ export class CliProvider implements Provider {
   /** Shared by settings and chat pickers; concurrent renders share one discovery process. */
   listModels(refresh = false): Promise<CliModel[]> {
     if (!this.runtime?.listModels) return Promise.resolve([]);
+    this.dropStaleResults();
+    const command = this.checkedCommand;
     if (this.modelDiscovery) return this.modelDiscovery;
     if (!refresh && this.modelCache && Date.now() - this.modelCache.at < 60_000) return Promise.resolve(this.modelCache.models);
     const runtime = this.runtime;
@@ -95,7 +115,7 @@ export class CliProvider implements Provider {
       const found = await runtime.find(this.backend);
       if (!found) throw new Error(this.notFoundMessage());
       const models = distinctModels(await runtime.listModels!(this.backend, found.executable));
-      this.modelCache = { models, at: Date.now() };
+      if (this.backend.protocol?.commandLine() === command) this.modelCache = { models, at: Date.now() };
       return models;
     })().finally(() => { this.modelDiscovery = null; });
     return this.modelDiscovery;

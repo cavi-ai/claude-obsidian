@@ -64,6 +64,15 @@ export function buildModelCatalogs(host: ModelsHost): ModelCatalogs {
     "codex-cli": buildCliModels("codex-cli", () => router().codexCli),
     "opencode-cli": buildCliModels("opencode-cli", () => router().opencodeCli),
     "agy-cli": buildCliModels("agy-cli", () => router().agyCli),
+    "acp-cli": new ModelCatalog({
+      source: {
+        live: true,
+        identity: () => (router().acpCli?.available() && host.settings.acpCommand.trim() ? `acp-cli|${host.settings.acpCommand}` : null),
+        canDiscover: () => !Platform.isMobile,
+        scope: () => `acp-cli|${host.settings.acpCommand}`,
+        list: () => router().acpCli.listModels(),
+      },
+    }),
     local: new ModelCatalog({
       source: ollamaModelSource(() => host.settings.ollamaHost, () => router().ollama.listModels()),
       store: deviceStore(host.app, `${STORE_KEY}-local`),

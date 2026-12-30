@@ -2,6 +2,7 @@
 // turns, register the vault bridge, show a connection snippet, install the plugin,
 // list the sessions it recorded.
 
+import { acpBackend } from "../cli/backends/acp";
 import { agyBackend } from "../cli/backends/agy";
 import { claudeBackend } from "../cli/backends/claude";
 import { codexBackend } from "../cli/backends/codex";
@@ -56,9 +57,11 @@ export interface HostSessions {
 }
 
 export interface HostRecord {
-  id: "claude-code" | "claude-desktop" | "codex" | "opencode" | "antigravity" | "gemini-cli";
+  id: "claude-code" | "claude-desktop" | "codex" | "opencode" | "antigravity" | "gemini-cli" | "acp";
   label: string;
   chat?: CliBackend;
+  /** Command line that starts the host as an Agent Client Protocol agent, from its own documentation. */
+  acpCommand?: string;
   bridge?: HostBridge;
   snippet?: HostSnippet;
   install?: HostInstall;
@@ -113,6 +116,8 @@ export const AGENT_HOSTS: readonly HostRecord[] = [
     id: "opencode",
     label: opencodeBackend.label,
     chat: opencodeBackend,
+    // https://opencode.ai/docs/acp/
+    acpCommand: "opencode acp",
     snippet: {
       position: 5,
       build: opencodeConfig,
@@ -139,11 +144,18 @@ export const AGENT_HOSTS: readonly HostRecord[] = [
   {
     id: "gemini-cli",
     label: "Gemini CLI",
+    // https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/acp-mode.md
+    acpCommand: "gemini --acp",
     snippet: {
       position: 6,
       build: geminiConfig,
       instructions: "Merge into ~/.gemini/settings.json. Replace any existing obsidian-vault entry.",
     },
+  },
+  {
+    id: "acp",
+    label: acpBackend.label,
+    chat: acpBackend,
   },
 ];
 
@@ -156,6 +168,7 @@ function hostsWith<K extends keyof HostRecord>(adapter: K): HostWith<K>[] {
 export const chatHosts = (): HostWith<"chat">[] => hostsWith("chat");
 export const bridgeHosts = (): HostWith<"bridge">[] => hostsWith("bridge");
 export const sessionHosts = (): HostWith<"sessions">[] => hostsWith("sessions");
+export const acpHosts = (): HostWith<"acpCommand">[] => hostsWith("acpCommand");
 export const snippetHosts = (): HostWith<"snippet">[] =>
   hostsWith("snippet").sort((a, b) => a.snippet.position - b.snippet.position);
 

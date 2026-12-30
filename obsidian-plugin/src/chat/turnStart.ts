@@ -32,7 +32,7 @@ export type Preflight<P> =
   | { ok: true; provider: P; model: string; caps: { cli: boolean; local: boolean }; reprobed: boolean }
   | { ok: false; notice: string; needsModel?: true };
 
-const CLI_BACKENDS = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"];
+const CLI_BACKENDS = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli", "acp-cli"];
 
 /** Decides whether a send may start: the CLI sign-in gate (re-probing a stale cache once), the provider credential gate, and the chosen-model gate. */
 export async function preflightTurn<P extends ProviderLike>(deps: PreflightDeps<P>): Promise<Preflight<P>> {

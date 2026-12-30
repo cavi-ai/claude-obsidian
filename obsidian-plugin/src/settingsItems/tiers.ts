@@ -44,6 +44,8 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   codexModel: "advanced",
   opencodeModel: "advanced",
   agyModel: "advanced",
+  acpCommand: "advanced",
+  acpModel: "advanced",
   researchModel: "basic",
   openaiCompatHost: "advanced",
   openaiCompatModel: "advanced",
@@ -127,6 +129,8 @@ const BASIC_ACTION_NAMES: ReadonlySet<string> = new Set([
   "Codex model",
   "OpenCode model",
   "Antigravity model",
+  "ACP agent command",
+  "ACP agent model",
   "On-device model download",
   "Desktop integrations", // "vault tools connect"
   "Embedding model", // "semantic on/off + download"

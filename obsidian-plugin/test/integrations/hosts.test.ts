@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_HOSTS, bridgeHosts, hostForChatBackend, snippetHosts } from "../../src/integrations/hosts";
+import { acpHosts, AGENT_HOSTS, bridgeHosts, hostForChatBackend, snippetHosts } from "../../src/integrations/hosts";
 import { CLI_HOSTS, CLI_HOST_LABELS } from "../../src/integrations/cliHosts";
 import { chatBackendOptions } from "../../src/providers/runtimeBackend";
 
 describe("agent host registry", () => {
   it("resolves every CLI chat backend the picker offers to the host that runs it", () => {
     const ids = Object.keys(chatBackendOptions(false)).filter((id) => id.endsWith("-cli"));
-    expect(ids).toEqual(["claude-cli", "codex-cli", "opencode-cli", "agy-cli"]);
+    expect(ids).toEqual(["claude-cli", "codex-cli", "opencode-cli", "agy-cli", "acp-cli"]);
     for (const id of ids) expect(hostForChatBackend(id)?.chat?.id).toBe(id);
+  });
+
+  it("offers an ACP command only for hosts that document one", () => {
+    expect(acpHosts().map((host) => [host.id, host.acpCommand])).toEqual([["opencode", "opencode acp"], ["gemini-cli", "gemini --acp"]]);
   });
 
   it("resolves no host for a backend that is not a CLI", () => {

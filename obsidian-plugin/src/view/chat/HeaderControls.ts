@@ -14,6 +14,7 @@ import { credentialSetupInputs, needsCredentialSetup } from "../../providers/set
 import type { ChatControls } from "../../claude/chatControls";
 import type { ChatSession } from "./chatSession";
 import { contextGauge, estimateTokens, estimateTokensForChars, formatCost, formatTokens, sessionCost, type RequestRef, type SessionUsage } from "../../usage/tokens";
+import { cliModelSettingKey } from "../../onboarding/providerSetupController";
 import { FACTS_CATALOG } from "../../models/catalog";
 import type { ModelPrice } from "../../models/prices";
 import { ActionModal, type ActionModalItem } from "../ActionModal";
@@ -235,12 +236,13 @@ export class HeaderControls {
     const backend = chatBackendForRuntime(this.plugin.settings.chatBackend, Platform.isMobile);
     const router = this.plugin.router();
     const resolved = router.chatProvider();
-    const servingBackend = ({ anthropic: "claude", "claude-cli": "claude-cli", "codex-cli": "codex-cli", "opencode-cli": "opencode-cli", "agy-cli": "agy-cli", ollama: "local", "openai-compat": "custom", device: "device" } as const)[resolved.provider.id];
+    const servingBackend = ({ anthropic: "claude", "claude-cli": "claude-cli", "codex-cli": "codex-cli", "opencode-cli": "opencode-cli", "agy-cli": "agy-cli", "acp-cli": "acp-cli", ollama: "local", "openai-compat": "custom", device: "device" } as const)[resolved.provider.id];
     const catalogs = this.plugin.modelCatalogs();
     const model = servingBackend === "claude" ? this.controls?.model || resolved.model : resolved.model;
     const label = servingBackend === "codex-cli" ? router.codexCli.modelLabel(model)
       : servingBackend === "opencode-cli" ? router.opencodeCli.modelLabel(model)
       : servingBackend === "agy-cli" ? router.agyCli.modelLabel(model)
+      : servingBackend === "acp-cli" ? router.acpCli.modelLabel(model)
       : !model ? CHOOSE_MODEL
       : servingBackend === "local" || servingBackend === "custom" ? modelLabel(model)
       : catalogs[servingBackend].label(model) ?? modelLabel(model);
@@ -405,8 +407,8 @@ export class HeaderControls {
         const reported = id === settings.model || this.plugin.modelCatalogs().claude.models().some(model => model.id === id);
         Object.assign(settings, modelSelection(id, reported));
       }
-    } else if (route === "codex-cli" || route === "opencode-cli" || route === "agy-cli") {
-      settings[route === "codex-cli" ? "codexModel" : route === "agy-cli" ? "agyModel" : "opencodeModel"] = id;
+    } else if (route === "codex-cli" || route === "opencode-cli" || route === "agy-cli" || route === "acp-cli") {
+      settings[cliModelSettingKey(route)] = id;
       settings.chatBackend = route;
     } else if (route === "device") {
       if (!this.plugin.modelCatalogs().device.models().some(model => model.id === id)) return;

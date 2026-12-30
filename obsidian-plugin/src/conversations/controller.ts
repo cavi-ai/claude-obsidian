@@ -165,6 +165,7 @@ export class ConversationsController {
       "codex-cli": "Codex is working",
       "opencode-cli": "OpenCode is working",
       "agy-cli": "Antigravity is working",
+      "acp-cli": "ACP agent is working",
     };
     activity.update(activityId, {
       currentItem: cliWorking[input.backend] ?? "Response is running",

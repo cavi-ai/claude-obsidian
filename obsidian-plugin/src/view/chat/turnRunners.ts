@@ -9,6 +9,7 @@ import { parseExternalToolName } from "../../mcp/external";
 import { WriteConfirmModal } from "../WriteConfirmModal";
 import { planEdits, parseProposedEdits } from "../../edit/diff";
 import { reviewAndApply } from "../../edit/reviewAndApply";
+import type { AgentAction } from "../../cli/backends/types";
 import type { ApiMessage, CompletionRequest, Provider, ToolResultBlock, ToolUseBlock } from "../../providers/types";
 import { transcriptText, type Conversation } from "../../conversations/store";
 import { shapeRequest } from "../../claude/chatControls";
@@ -190,7 +191,11 @@ export class TurnRunners {
       conversationId,
       run: this.chat.mode.run,
       model: request.model,
-      deps: { confirmWrite: async (b) => (await this.confirmAgentWrite(b)) && !signal?.aborted, proposeEdit: (b) => this.proposeAgentEdit(b, conversationId, signal) },
+      deps: {
+        confirmWrite: async (b) => (await this.confirmAgentWrite(b)) && !signal?.aborted,
+        proposeEdit: (b) => this.proposeAgentEdit(b, conversationId, signal),
+        confirmAgentAction: async (action) => (await this.confirmAgentAction(action)) && !signal?.aborted,
+      },
       transcript: resumeSessionId ? "" : transcriptText(this.chat.messages.slice(0, -1)),
       ...(resumeSessionId ? { resumeSessionId } : {}),
     });
@@ -280,6 +285,13 @@ export class TurnRunners {
     } catch (err) {
       return result(err instanceof Error ? err.message : String(err), true);
     }
+  }
+
+  /** Ask about an action a CLI agent runs outside the vault tools; a session grant for vault writes does not cover it. */
+  private confirmAgentAction(action: AgentAction): Promise<boolean> {
+    return new Promise((resolve) => {
+      new WriteConfirmModal(this.app, { type: "tool_use", id: "agent-action", name: action.kind, input: {} }, (choice) => resolve(choice !== "deny"), action).open();
+    });
   }
 
   /** Ask the user before an agent write tool runs; honors "allow for this session". */

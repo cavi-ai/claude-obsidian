@@ -9,13 +9,15 @@ import { clearDeviceModel, deviceModelCached } from "../device/models";
 import { MODELS_DEV_URL } from "../models/modelsDev";
 import type { ProviderStatus } from "../providers/types";
 import { readAnthropicEnv, hasAnthropicEnvCredential } from "../providers/env";
+import { acpBackend } from "../cli/backends/acp";
 import { agyBackend } from "../cli/backends/agy";
 import { claudeBackend } from "../cli/backends/claude";
 import { codexBackend } from "../cli/backends/codex";
 import { opencodeBackend } from "../cli/backends/opencode";
 import type { CliBackend } from "../cli/backends/types";
-import { cliNotReadyText } from "../cli/notReady";
+import { cliNotReadyText, cliReadyText } from "../cli/notReady";
 import type { CliProvider } from "../providers/cliProvider";
+import { acpCommandItem } from "./acpAgent";
 import { canDeleteDeviceModel, setCredential } from "./actions";
 import { claudeModelItem, cliModelItem } from "./cliModels";
 
@@ -37,7 +39,7 @@ function cliStatusItems(ctx: ConnectionItemsContext, backend: CliBackend, cliOf:
           ?? setting.settingEl.createDiv({ cls: "cc-setting-detail cc-conn-status", attr: { role: "status" } });
         const cli = cliOf(plugin.router()) as CliProvider | undefined;
         const probe = cli?.probe?.() ?? null;
-        if (probe) ctx.renderStatus(status, { ok: probe.loggedIn, detail: probe.loggedIn ? `${backend.label} ${probe.version} · signed in via ${probe.method} · ${probe.executable}` : cliNotReadyText(backend, probe) });
+        if (probe) ctx.renderStatus(status, { ok: probe.loggedIn, detail: probe.loggedIn ? cliReadyText(backend, probe) : cliNotReadyText(backend, probe) });
         setting.addButton((btn) =>
           btn
             .setButtonText(`Check ${backend.label}`)
@@ -249,6 +251,8 @@ export function connectionItems(ctx: ConnectionItemsContext): SettingGroupItem[]
     cliModelItem(ctx, opencodeBackend, "opencodeModel"),
     ...(Platform.isMobile ? [] : cliStatusItems(ctx, agyBackend, (r) => r.agyCli)),
     cliModelItem(ctx, agyBackend, "agyModel"),
+    acpCommandItem(ctx),
+    cliModelItem(ctx, acpBackend, "acpModel"),
     {
       name: "Max response tokens",
       desc: "Upper bound on a single reply (cap 64000). Higher values leave less context-window room.",

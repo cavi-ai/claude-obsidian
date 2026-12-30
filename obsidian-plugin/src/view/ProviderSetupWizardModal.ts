@@ -1,7 +1,7 @@
 // Guided 3-step Provider Setup Wizard: choose provider, verify/configure with rollback safety, and finish.
 
 import { App, Modal } from "obsidian";
-import { cliNotReadyText } from "../cli/notReady";
+import { cliNotReadyText, cliReadyText } from "../cli/notReady";
 import { deviceModelCached } from "../device/models";
 import { distinctModels, mergeDetectedModels, ollamaKey } from "../providers/localModels";
 import {
@@ -28,6 +28,8 @@ import type { ProviderStatus } from "../providers/types";
 import { sanitizeEndpointForDisplay } from "../providers/endpointPolicy";
 import { OllamaProvider } from "../providers/ollama";
 import { ollamaModelSource } from "../providers/ollamaModels";
+import { acpHosts } from "../integrations/hosts";
+import { setAcpCommand } from "../settingsItems/actions";
 import type { SecretStore } from "../secrets/store";
 import type { PluginSettings } from "../types";
 import { modelSelection, resolveModelId } from "../claude/models";
@@ -66,6 +68,7 @@ interface WizardDrafts {
   epKey: string;
   deviceModel: string;
   cliModelDraft: Record<string, string>;
+  acpCommand: string;
   claudeModels: Record<"claude" | "claude-cli", string>;
   summary: string;
 }
@@ -130,7 +133,9 @@ export class ProviderSetupWizardModal extends Modal {
         "codex-cli": s.codexModel,
         "agy-cli": s.agyModel,
         "opencode-cli": s.opencodeModel,
+        "acp-cli": s.acpModel,
       },
+      acpCommand: s.acpCommand,
       claudeModels: { claude: resolveModelId(s.model, s.customModel), "claude-cli": s.claudeCodeModel },
       summary: "",
     };
@@ -343,15 +348,16 @@ export class ProviderSetupWizardModal extends Modal {
   private renderStepConfigureCli(ctx: Step2Context, id: CliBackendId): void {
     const { st, contentEl, deps } = this;
     const { body, footer, canCommit, runAction, done } = ctx;
-    const b = CLI_WIZARD_BACKENDS[id];
     const p = cliProviderOf(deps.router(), id);
+    const b = p?.backend ?? CLI_WIZARD_BACKENDS[id];
     const ok = p?.hasCredentials?.() === true;
     const probe = p?.probe?.() ?? null;
     const cmd = cliSignInCommand(b);
     body.createEl("h3", { text: b.label });
+    if (b.protocol) this.renderAgentCommand(body);
     const statusEl = div(body, `cc-wizard-status ${ok ? "is-ok" : "is-err"}`, { role: "status" });
     if (ok) {
-      statusEl.setText(probe?.version ? `✓ ${b.label} ${probe.version} is signed in and ready (${probe.executable}).` : `✓ ${b.label} is signed in and ready.`);
+      statusEl.setText(b.protocol && probe ? `✓ ${cliReadyText(b, probe)}` : probe?.version ? `✓ ${b.label} ${probe.version} is signed in and ready (${probe.executable}).` : `✓ ${b.label} is signed in and ready.`);
       if (id !== "claude-cli") {
         const key = cliModelSettingKey(id);
         const currentVal = st.cliModelDraft[id] ?? deps.settings()[key];
@@ -366,6 +372,8 @@ export class ProviderSetupWizardModal extends Modal {
       }
     } else if (probe?.problem) {
       statusEl.setText(cliNotReadyText(b, probe));
+    } else if (b.protocol) {
+      statusEl.setText(probe ? cliNotReadyText(b, probe) : CLI_INSTALL_HINTS[id]);
     } else {
       statusEl.setText(probe ? `${cliNotReadyText(b, probe)} Then click Re-check. Found at ${probe.executable}.` : `${b.label} (${b.binary}) was not found. ${CLI_INSTALL_HINTS[id]}`);
       const box = div(body, "cc-wizard-cmd-box");
@@ -377,7 +385,16 @@ export class ProviderSetupWizardModal extends Modal {
       }, `Copy ${b.label} command`);
     }
 
+    // The check and the turn run the saved command, so the typed one is saved first.
+    const saveCommand = async (): Promise<void> => {
+      if (!b.protocol || st.acpCommand.trim() === deps.settings().acpCommand) return;
+      setAcpCommand(deps.settings(), st.acpCommand);
+      st.cliModelDraft[id] = "";
+      await deps.saveSettings();
+    };
+
     const connectCli = async (): Promise<void> => {
+      await saveCommand();
       const res = await connectCliProvider(this.controllerDeps(), {
         id,
         ...(id !== "claude-cli" ? { draftModel: st.cliModelDraft[id] } : {}),
@@ -392,6 +409,7 @@ export class ProviderSetupWizardModal extends Modal {
     makeBtn(footer, ok ? "cc-wizard-recheck" : "mod-cta cc-wizard-recheck", "Re-check", () => {
       if (!p) return;
       runAction(statusEl, `Checking ${b.label}…`, async () => {
+        await saveCommand();
         const check: ProviderStatus = await p.refresh();
         if (st.closed) return;
         if (p.hasCredentials()) await connectCli();
@@ -408,6 +426,16 @@ export class ProviderSetupWizardModal extends Modal {
       makeBtn(footer, "mod-cta cc-wizard-connect", `Use ${b.label}`, () => {
         runAction(statusEl, "Connecting…", connectCli);
       });
+    }
+  }
+
+  private renderAgentCommand(body: HTMLElement): void {
+    const { st } = this;
+    body.createEl("p", { text: "The agent runs in your vault folder with its own tools and settings. Companion asks you about each action it requests permission for." });
+    const input = makeInp(body, "Agent command", "cc-wizard-agent-command", "text", "agent --acp", st.acpCommand, (value) => { st.acpCommand = value; });
+    const presets = div(body, "cc-wizard-cmd-box");
+    for (const host of acpHosts()) {
+      makeBtn(presets, "cc-wizard-agent-preset", host.label, () => { st.acpCommand = host.acpCommand; input.value = host.acpCommand; }, `Use the ${host.label} command`);
     }
   }
 

@@ -2,6 +2,7 @@ import { App, FakeElement, getLastOpenedModal } from "obsidian";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnDeps, AgentTurnHandlers } from "../../src/agent/loop";
 import { defaultChatControls } from "../../src/claude/chatControls";
+import type { AgentAction } from "../../src/cli/backends/types";
 import type { Conversation } from "../../src/conversations/store";
 import { DEFAULT_SETTINGS } from "../../src/types";
 import type { CompletionRequest, ToolUseBlock } from "../../src/providers/types";
@@ -49,7 +50,7 @@ interface Rig {
   conversations: { activeId: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn>; saveEditProposal: ReturnType<typeof vi.fn>; clearEditProposal: ReturnType<typeof vi.fn> };
   deps: { [K in keyof TurnRunnersDeps]: ReturnType<typeof vi.fn> };
   runners: TurnRunners;
-  seam: { agentTurn: TurnRunners["agentTurn"]; confirmAgentWrite(b: ToolUseBlock): Promise<boolean> };
+  seam: { agentTurn: TurnRunners["agentTurn"]; confirmAgentWrite(b: ToolUseBlock): Promise<boolean>; confirmAgentAction(action: AgentAction): Promise<boolean> };
 }
 
 function rig(): Rig {
@@ -379,6 +380,31 @@ describe("TurnRunners write confirmation", () => {
     await expect(pending).resolves.toBe(false);
     expect(chat.writeGrant).toBe(false);
     expect(deps.onWriteGrant).not.toHaveBeenCalled();
+  });
+});
+
+describe("TurnRunners agent action confirmation", () => {
+  const detail = `npm run build ${"x".repeat(900)} && ls`;
+  const action: AgentAction = { agent: "Scripted agent", title: "Build", kind: "execute", detail };
+
+  it("asks even when the session granted vault writes, shows the whole action, and offers no standing approval", async () => {
+    const { seam, chat } = rig();
+    chat.writeGrant = true;
+    const pending = seam.confirmAgentAction(action);
+    const { contentEl, titleEl } = getLastOpenedModal()!;
+    expect(titleEl.textContent).toBe("Scripted agent asks to run an action");
+    expect(contentEl.querySelector(".cc-write-tool")!.textContent).toBe("execute — Build");
+    expect(contentEl.querySelector(".cc-write-preview")!.textContent).toBe(detail);
+    expect(buttons().map((button) => button.textContent)).toEqual(["Allow", "Deny"]);
+    click(buttons()[0]!);
+    await expect(pending).resolves.toBe(true);
+  });
+
+  it("declines when the dialog is closed without a choice", async () => {
+    const { seam } = rig();
+    const pending = seam.confirmAgentAction(action);
+    getLastOpenedModal()!.close();
+    await expect(pending).resolves.toBe(false);
   });
 });
 

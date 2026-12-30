@@ -5,6 +5,7 @@ import { McpHttpServer } from "../src/mcp/server";
 import { claudeBackend } from "../src/cli/backends/claude";
 import { CliSession } from "../src/cli/session";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { answering, initialized, messageChunk, ScriptedAcpAgent } from "./fakes/acpAgent";
 import { buildPlugin } from "./fakes/plugin";
 
 afterEach(() => vi.restoreAllMocks());
@@ -286,5 +287,55 @@ describe("plugin Claude CLI lifecycle", () => {
     const replacement = runtime();
     (p as unknown as { _cliRuntime: typeof rt | null })._cliRuntime = replacement;
     expect(p.cliRuntime()).toBe(replacement);
+  });
+});
+
+describe("plugin ACP agent lifecycle", () => {
+  function acpPlugin(kind: string) {
+    vi.spyOn(McpHttpServer.prototype, "start").mockResolvedValue(undefined);
+    vi.spyOn(McpHttpServer.prototype, "isRunning").mockReturnValue(true);
+    vi.spyOn(McpHttpServer.prototype, "address").mockReturnValue({ port: 4321 });
+    vi.spyOn(McpHttpServer.prototype, "stop").mockResolvedValue(undefined);
+    const agent: ScriptedAcpAgent = new ScriptedAcpAgent({
+      ...answering(),
+      initialize: () => initialized({ mcpCapabilities: { http: true } }),
+      "session/prompt": async () => {
+        agent.send({ id: "ask", method: "session/request_permission", params: { sessionId: "sess-1", toolCall: { toolCallId: "t1", title: "Act", kind }, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] } });
+        await vi.waitFor(() => expect(agent.answer("ask")).toBeDefined());
+        agent.update(messageChunk("done"));
+        return { result: { stopReason: "end_turn" } };
+      },
+    });
+    const spawned: unknown[][] = [];
+    const rt = { ...runtime(), spawn: vi.fn((...args: unknown[]) => { spawned.push(args); return agent; }) };
+    const p = plugin(rt as never);
+    Object.assign(p.settings, { chatBackend: "acp-cli", acpCommand: "scripted-agent --acp", agentAllowWrites: true });
+    const confirmAgentAction = vi.fn(async () => true);
+    const turn = async (run: "chat" | "plan") => {
+      await p.router().acpCli.refresh();
+      const runner = await p.cliTurnRunner({ conversationId: "c1", run, model: "", deps: { confirmWrite: async () => true, proposeEdit: async () => "", confirmAgentAction }, transcript: "" });
+      return runner.run({ system: "", messages: [{ role: "user", content: "hi" }], model: "", maxTokens: 10 }, { onText: () => undefined });
+    };
+    return { agent, rt, spawned, confirmAgentAction, turn };
+  }
+
+  it("runs a turn in the vault with the chat's tool bridge and the user's answer to a permission request", async () => {
+    const { agent, rt, spawned, confirmAgentAction, turn } = acpPlugin("execute");
+    expect((await turn("chat")).text).toBe("done");
+    expect(spawned[0]!.slice(1, 3)).toEqual([["--acp"], "/vault"]);
+    const { cwd, mcpServers } = agent.sent("session/new")[0]!.params;
+    expect(cwd).toBe("/vault");
+    expect(mcpServers[0].url).toBe("http://127.0.0.1:4321/mcp");
+    expect(mcpServers[0].headers[0].value).toMatch(/^Bearer .+/);
+    expect(confirmAgentAction).toHaveBeenCalledOnce();
+    expect(agent.answer("ask")!.result.outcome.optionId).toBe("yes");
+    expect(rt.writeMcpConfigFile).not.toHaveBeenCalled();
+  });
+
+  it("refuses a changing action in Plan Mode without asking", async () => {
+    const { agent, confirmAgentAction, turn } = acpPlugin("edit");
+    await turn("plan");
+    expect(confirmAgentAction).not.toHaveBeenCalled();
+    expect(agent.answer("ask")!.result.outcome.optionId).toBe("no");
   });
 });
