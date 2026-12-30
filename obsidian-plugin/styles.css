@@ -2174,6 +2174,7 @@ pre.cc-has-copy:hover .cc-code-copy { opacity: 1; }
    ============================================================ */
 .is-mobile .workspace-leaf-content .view-content.cc-chat-root {
   box-sizing: border-box;
+  max-inline-size: 100vw;
   height: 100%;
   overflow: hidden;
   padding: 0 0 max(0px, var(--view-bottom-spacing, var(--safe-area-inset-bottom, 0px)));
