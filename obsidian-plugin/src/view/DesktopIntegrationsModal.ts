@@ -1,6 +1,6 @@
 import { App, Modal } from "obsidian";
 import type { CliHost } from "../integrations/cliHosts";
-import { NODE_MISSING, type AgentInstallPreview, type InstallerHost } from "../integrations/agentInstaller";
+import { NODE_MISSING, type AgentInstallPreview, type ConfirmAgentInstall, type InstallerHost } from "../integrations/agentInstaller";
 import { bridgeHosts, installerHosts, type InstallerHostRecord } from "../integrations/hosts";
 import type { DesktopIntegrationViewState } from "../integrations/desktopCoordinator";
 import { OBSIDIAN_CLI_UNREACHABLE, obsidianCliInstallHint, type DesktopPlatform, type ProbeResult } from "../integrations/desktop";
@@ -13,11 +13,13 @@ export interface DesktopIntegrationsController {
   setupClaudeCode(confirm: () => Promise<boolean>): Promise<void>;
   connectClaudeDesktop(confirm: () => Promise<boolean>): Promise<void>;
   connectCliHost(host: CliHost, confirm: () => Promise<boolean>): Promise<void>;
-  installAgent?(host: InstallerHost, confirm: (preview: AgentInstallPreview) => Promise<boolean>): Promise<void>;
+  installAgent?(host: InstallerHost, confirm: ConfirmAgentInstall): Promise<void>;
   installVaultSkill?(hostIds?: readonly GlobalSkillHostId[]): Promise<void>;
   openTerminal(): Promise<void>;
   dispose(): void;
 }
+
+export type DesktopIntegrationConfirmationTarget = "claude-code" | "claude-desktop" | CliHost | `preview-${InstallerHost}` | `install-${InstallerHost}`;
 
 export interface DesktopIntegrationsModalDependencies {
   controller: DesktopIntegrationsController;
@@ -26,7 +28,7 @@ export interface DesktopIntegrationsModalDependencies {
   openBridgeSettings(): void;
   /** Opens Obsidian's own General settings, where the CLI switch lives. */
   openObsidianCliSettings(): void;
-  confirm(target: "claude-code" | "claude-desktop" | CliHost | `install-${InstallerHost}`, message: string): Promise<boolean>;
+  confirm(target: DesktopIntegrationConfirmationTarget, message: string): Promise<boolean>;
   claudeDesktopConfigPath?: string;
   platform: DesktopPlatform;
   closed?(): void;
@@ -44,10 +46,10 @@ type BridgeHost = ReturnType<typeof bridgeHosts>[number];
 const cliHostDisclosure = ({ label, bridge }: BridgeHost): string =>
   `Enables Companion's read-only loopback bridge, saves its address and token to a file only your user account can read, writes a small connector beside it, and registers that connector as obsidian-vault in this vault's ${bridge.configFile.join("/")}, never ${label}'s user config.${bridge.note ? ` ${bridge.note}` : ""} Runs with Node.js; calling a vault tool opens Obsidian when it is closed.`;
 
-const AGENT_INSTALL_DISCLOSURE = "Downloads the newest obsidian-agent release from GitHub into Companion's data folder and runs its installer, which first lists every file it would write. Nothing is written for the agent until you confirm that list.";
+const AGENT_INSTALL_DISCLOSURE = "Companion downloads obsidian-agent from GitHub. You approve running the installer preview, then review the files before applying the installation.";
 const installVerb = ({ install }: InstallerHostRecord): string => (install.note ? "Stage" : "Install");
 const installPreviewText = ({ label, install }: InstallerHostRecord, preview: AgentInstallPreview): string =>
-  `The obsidian-agent ${preview.release} installer writes ${preview.files.length} files for ${label} under ${preview.destination}: ${preview.files.join(", ")}.${install.note ? ` ${install.note}` : ""}`;
+  `The obsidian-agent ${preview.release.tag} installer writes ${preview.files.length} files for ${label} under ${preview.destination}: ${preview.files.join(", ")}.${install.note ? ` ${install.note}` : ""}`;
 
 export class DesktopIntegrationsModal extends Modal {
   private unsubscribe: (() => void) | null = null;
@@ -268,7 +270,13 @@ export class DesktopIntegrationsModal extends Modal {
 
   private installAgent(record: InstallerHostRecord): void {
     const { host } = record.install;
-    void this.deps.controller.installAgent?.(host, (preview) => this.deps.confirm(`install-${host}`, installPreviewText(record, preview)));
+    void this.deps.controller.installAgent?.(host, (step) => {
+      if (step.phase === "preview") {
+        const { tag, commit } = step.release;
+        return this.deps.confirm(`preview-${host}`, `The cavi-ai/obsidian-agent ${tag} installer (${commit.slice(0, 12)}) will run with your user permissions to list the files it would write for ${record.label}.`);
+      }
+      return this.deps.confirm(`install-${host}`, installPreviewText(record, step.preview));
+    });
   }
 
   private action(parent: HTMLElement, label: string, disabled: boolean, action: () => void): HTMLButtonElement {

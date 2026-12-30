@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -56,6 +56,22 @@ describe("Codex session reader", () => {
 
   it("lists nothing when Codex has recorded no session", async () => {
     expect(await codexSessionReader(nodeRolloutFiles, join(tmpdir(), "cc-no-codex-sessions")).list("/v/vault")).toEqual([]);
+  });
+
+  it("keeps readable sessions when a rollout disappears during the scan", async () => {
+    const missing = day("removed");
+    const root = await codexHome({ [day(THREAD)]: ROLLOUT, [missing]: ROLLOUT });
+    const files = {
+      ...nodeRolloutFiles,
+      list: async (path: string) => {
+        const paths = await nodeRolloutFiles.list(path);
+        await unlink(join(path, missing));
+        return paths;
+      },
+    };
+    await expect(codexSessionReader(files, root).list("/v/vault")).resolves.toEqual([
+      expect.objectContaining({ id: THREAD, path: join(root, day(THREAD)) }),
+    ]);
   });
 });
 

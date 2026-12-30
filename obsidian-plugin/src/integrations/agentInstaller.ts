@@ -1,5 +1,4 @@
-// Installs obsidian-agent into a host by running that project's own installer
-// from its newest published release: preview, confirm, apply. Pure: IO injected.
+// Resolves a verified obsidian-agent release and plans its installer commands.
 
 import { unzipSync } from "fflate";
 import { isRecord } from "../records";
@@ -16,19 +15,28 @@ export interface InstallerInput {
   confirm?: string;
 }
 
-export interface AgentRelease {
+export interface AgentReleaseRevision {
   tag: string;
+  commit: string;
+}
+
+export interface AgentRelease extends AgentReleaseRevision {
   /** Contents by path inside the repository. */
   files: Record<string, Uint8Array>;
 }
 
 export interface AgentInstallPreview {
   host: InstallerHost;
-  release: string;
+  release: AgentReleaseRevision;
   destination: string;
   files: string[];
   hash: string;
 }
+
+export type ConfirmAgentInstall = (step:
+  | { phase: "preview"; release: AgentReleaseRevision }
+  | { phase: "apply"; preview: AgentInstallPreview }
+) => Promise<boolean>;
 
 export interface AgentInstallInspection {
   /** The installer needs Node.js. */
@@ -85,10 +93,16 @@ export async function fetchAgentRelease(request: ReleaseRequest): Promise<AgentR
   const tag = isRecord(latest) && typeof latest.tag_name === "string" ? latest.tag_name : "";
   // The tag names a folder on disk.
   if (!/^\w[\w.-]*$/.test(tag)) throw new DesktopIntegrationError(DOWNLOAD, "GitHub reported no usable release of obsidian-agent.");
-  return { tag, files: releaseFiles((await get(`${RELEASE_API}/zipball/${tag}`)).arrayBuffer) };
+  const revision = (await get(`${RELEASE_API}/commits/tags/${tag}`)).json;
+  const commit = isRecord(revision) && typeof revision.sha === "string" ? revision.sha : "";
+  if (!/^[0-9a-f]{40}$/.test(commit) || !isRecord(revision) || !isRecord(revision.commit)
+    || !isRecord(revision.commit.verification) || revision.commit.verification.verified !== true) {
+    throw new DesktopIntegrationError(DOWNLOAD, `GitHub could not verify the obsidian-agent ${tag} release commit.`);
+  }
+  return { tag, commit, files: releaseFiles((await get(`${RELEASE_API}/zipball/${commit}`)).arrayBuffer) };
 }
 
 /** Where a release's file is unpacked, in Companion's own data folder. */
-export function releaseFilePath(platform: DesktopPlatform, homeDir: string, env: Record<string, string | undefined>, tag: string, path = INSTALLER): string {
-  return [companionDataDir(platform, homeDir, env), "obsidian-agent", tag, ...path.split("/")].join(platform === "win32" ? "\\" : "/");
+export function releaseFilePath(platform: DesktopPlatform, homeDir: string, env: Record<string, string | undefined>, release: AgentReleaseRevision, path = INSTALLER): string {
+  return [companionDataDir(platform, homeDir, env), "obsidian-agent", release.tag, release.commit, ...path.split("/")].join(platform === "win32" ? "\\" : "/");
 }

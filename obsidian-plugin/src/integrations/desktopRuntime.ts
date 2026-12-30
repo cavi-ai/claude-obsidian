@@ -15,7 +15,7 @@ import {
   type DesktopPlatform,
   type ProbeResult,
 } from "./desktop";
-import { NODE_MISSING, parseInstallPreview, releaseFilePath, type AgentInstallInspection, type AgentInstallPreview, type AgentRelease, type InstallerHost } from "./agentInstaller";
+import { NODE_MISSING, parseInstallPreview, releaseFilePath, type AgentInstallInspection, type AgentInstallPreview, type AgentRelease, type AgentReleaseRevision, type InstallerHost } from "./agentInstaller";
 import { hostInstall, installerHost, installerHosts } from "./hosts";
 import type { ManagedProcessPort } from "../build/desktopExecutor";
 import { createNodeCliRuntime, type CliRuntime } from "../cli/runtime";
@@ -441,22 +441,32 @@ export class DesktopRuntime {
     return { node: node !== null, hosts };
   }
 
-  /** Unpacks the newest obsidian-agent release into Companion's data folder and runs its installer without a confirmation hash, which writes nothing. */
-  async previewAgentInstall(host: InstallerHost): Promise<AgentInstallPreview> {
+  async previewAgentInstall(host: InstallerHost, approve: (release: AgentReleaseRevision) => Promise<boolean>, signal: AbortSignal): Promise<AgentInstallPreview | null> {
+    signal.throwIfAborted();
     const node = await this.installerNode();
+    signal.throwIfAborted();
     if (!this.options.agentRelease) throw new DesktopIntegrationError("Download obsidian-agent", "This device cannot download obsidian-agent.");
-    const { tag, files } = await this.options.agentRelease();
-    for (const [path, data] of Object.entries(files)) await this.options.fs.writeBinary(this.releasePath(tag, path), data);
-    return { host, release: tag, ...parseInstallPreview(await this.runInstaller(host, node, tag)) };
+    const { files, ...release } = await this.options.agentRelease();
+    signal.throwIfAborted();
+    if (!(await approve(release))) return null;
+    for (const [path, data] of Object.entries(files)) {
+      signal.throwIfAborted();
+      await this.options.fs.writeBinary(this.releasePath(release, path), data);
+    }
+    signal.throwIfAborted();
+    return { host, release, ...parseInstallPreview(await this.runInstaller(host, node, release)) };
   }
 
   /** Runs the previewed release's installer with the hash the user confirmed; it writes only if the plan still matches. */
-  async applyAgentInstall(preview: AgentInstallPreview): Promise<void> {
-    await this.runInstaller(preview.host, await this.installerNode(), preview.release, preview.hash);
+  async applyAgentInstall(preview: AgentInstallPreview, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const node = await this.installerNode();
+    signal.throwIfAborted();
+    await this.runInstaller(preview.host, node, preview.release, preview.hash);
   }
 
-  private releasePath(tag: string, path?: string): string {
-    return releaseFilePath(this.options.platform, this.options.homeDir, this.options.env ?? {}, tag, path);
+  private releasePath(release: AgentReleaseRevision, path?: string): string {
+    return releaseFilePath(this.options.platform, this.options.homeDir, this.options.env ?? {}, release, path);
   }
 
   private async installerNode(): Promise<string> {
@@ -465,9 +475,9 @@ export class DesktopRuntime {
     return node.executable;
   }
 
-  private async runInstaller(host: InstallerHost, node: string, tag: string, confirm?: string): Promise<string> {
+  private async runInstaller(host: InstallerHost, node: string, release: AgentReleaseRevision, confirm?: string): Promise<string> {
     let stdout = "";
-    for (const command of installerHost(host).install.plan({ node, script: this.releasePath(tag), ...(confirm ? { confirm } : {}) })) {
+    for (const command of installerHost(host).install.plan({ node, script: this.releasePath(release), ...(confirm ? { confirm } : {}) })) {
       try {
         ({ stdout } = await this.options.exec.run(command.executable, command.args, { ...COMMAND_OPTIONS, timeoutMs: 30_000 }));
       } catch (cause) {

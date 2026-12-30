@@ -1,6 +1,6 @@
 import { App, FakeElement } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentInstallPreview } from "../../src/integrations/agentInstaller";
+import type { ConfirmAgentInstall, InstallerHost } from "../../src/integrations/agentInstaller";
 import type { CliHost } from "../../src/integrations/cliHosts";
 import type { DesktopIntegrationViewState } from "../../src/integrations/desktopCoordinator";
 import type { DesktopPlatform, ProbeResult } from "../../src/integrations/desktop";
@@ -221,8 +221,10 @@ describe("DesktopIntegrationsModal", () => {
     const hosts = [{ host: "codex" as const, version: "0.162.1" }, { host: "opencode" as const, version: null }, { host: "agy" as const, version: null }];
     const confirm = vi.fn(async () => true);
     const controller = Object.assign(new Controller({ status: "ready", providerReady: true, agentInstalls: { node: false, hosts } }), {
-      installAgent: async (host: "codex" | "opencode" | "agy", accept: (preview: AgentInstallPreview) => Promise<boolean>) => {
-        await accept({ host, release: "v9.1.0", destination: "/Users/me/plugins/obsidian-agent", files: ["skills/source-digest/SKILL.md"], hash: "h" });
+      installAgent: async (host: InstallerHost, accept: ConfirmAgentInstall) => {
+        const release = { tag: "v9.1.0", commit: "b".repeat(40) };
+        if (!await accept({ phase: "preview", release })) return;
+        await accept({ phase: "apply", preview: { host, release, destination: "/Users/me/plugins/obsidian-agent", files: ["skills/source-digest/SKILL.md"], hash: "h" } });
       },
     });
     const modal = new DesktopIntegrationsModal(new App(), {
@@ -241,7 +243,9 @@ describe("DesktopIntegrationsModal", () => {
     controller.emit({ status: "ready", providerReady: true, agentInstalls: { node: true, hosts } });
     expect(button(modal, "Install for OpenCode")).toBeUndefined();
     button(modal, "Stage for Codex")?.dispatchEvent({ type: "click" });
-    expect(confirm).toHaveBeenCalledWith("install-codex", expect.stringMatching(/v9\.1\.0 .*\/Users\/me\/plugins\/obsidian-agent: skills\/source-digest\/SKILL\.md\. Staging does not activate/));
+    expect(confirm).toHaveBeenNthCalledWith(1, "preview-codex", expect.stringMatching(/cavi-ai\/obsidian-agent v9\.1\.0 .*user permissions/));
+    await Promise.resolve();
+    expect(confirm).toHaveBeenNthCalledWith(2, "install-codex", expect.stringMatching(/v9\.1\.0 .*\/Users\/me\/plugins\/obsidian-agent: skills\/source-digest\/SKILL\.md\. Staging does not activate/));
   });
 
   it("disposes controller work when the modal closes", () => {

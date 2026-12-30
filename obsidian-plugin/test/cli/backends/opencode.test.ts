@@ -137,6 +137,27 @@ describe("opencodeBackend metadata", () => {
 });
 
 describe("an OpenCode completion", () => {
+  it("includes text and structured errors received after exit", async () => {
+    const start = (child: Child) => runCliCompletion(
+      { backend: opencodeBackend, spawn: () => child as unknown as CliChild },
+      { model: "p/m", system: "sys", maxTokens: 1, messages: [{ role: "user", content: "hi" }] },
+      "/v",
+    );
+    const success = new Child();
+    const reply = start(success);
+    success.stdout.emit("data", Buffer.from('{"type":"text","part":{"text":"first"}}\n'));
+    success.emit("exit", 0);
+    success.stdout.emit("data", Buffer.from('{"type":"text","part":{"text":" last"}}'));
+    success.emit("close", 0);
+
+    const failed = new Child();
+    const error = expect(start(failed)).rejects.toThrow("provider failed");
+    failed.emit("exit", 1);
+    failed.stdout.emit("data", Buffer.from('{"type":"error","error":{"message":"provider failed"}}\n'));
+    failed.emit("close", 1);
+    await Promise.all([expect(reply).resolves.toBe("first last"), error]);
+  });
+
   it("runs an archived session without the vault server and sends the prompt on stdin", async () => {
     const child = new Child();
     const calls: { argv: string[]; env?: Record<string, string> }[] = [];

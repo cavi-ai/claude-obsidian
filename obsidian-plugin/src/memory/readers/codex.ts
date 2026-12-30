@@ -114,7 +114,8 @@ export function codexSessionReader(files: RolloutFiles, root: string): SessionRe
       const paths = await files.list(root);
       const newest = new Map<string, SessionMeta>();
       for (let i = 0; i < paths.length; i += SCAN_BATCH) {
-        await Promise.all(paths.slice(i, i + SCAN_BATCH).map(async (path) => {
+        // Rollouts can disappear or become unreadable after enumeration.
+        await Promise.allSettled(paths.slice(i, i + SCAN_BATCH).map(async (path) => {
           if (!vaultThread(await files.firstLine(path), vaultPath)) return;
           const [text, mtimeMs] = await Promise.all([files.read(path), files.mtimeMs(path)]);
           const { sessionId: id = path, model, gitBranch, cwd, startedAt, prose } = digestCodexRollout(text);

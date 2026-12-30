@@ -1,4 +1,4 @@
-import type { AgentInstallInspection, AgentInstallPreview, InstallerHost } from "./agentInstaller";
+import type { AgentInstallInspection, AgentInstallPreview, AgentReleaseRevision, ConfirmAgentInstall, InstallerHost } from "./agentInstaller";
 import { installerHost } from "./hosts";
 import { CLI_HOST_LABELS, type CliHost, type CliHostInspection } from "./cliHosts";
 import { sanitizeDesktopError, type ClaudeCodeInspection } from "./desktop";
@@ -20,8 +20,8 @@ export interface DesktopIntegrationRuntime {
   inspectCliHosts?(): Promise<CliHostInspection[]>;
   connectCliHost?(host: CliHost, input: BridgeConnectionInput): Promise<CliHostInspection>;
   inspectAgentInstalls?(): Promise<AgentInstallInspection>;
-  previewAgentInstall?(host: InstallerHost): Promise<AgentInstallPreview>;
-  applyAgentInstall?(preview: AgentInstallPreview): Promise<void>;
+  previewAgentInstall?(host: InstallerHost, approve: (release: AgentReleaseRevision) => Promise<boolean>, signal: AbortSignal): Promise<AgentInstallPreview | null>;
+  applyAgentInstall?(preview: AgentInstallPreview, signal: AbortSignal): Promise<void>;
   inspectVaultSkill?(): Promise<VaultSkillInspection>;
   installVaultSkill?(hostIds?: readonly GlobalSkillHostId[]): Promise<VaultSkillInstallResult>;
   openTerminalAtVault(path: string): Promise<TerminalLaunchResult>;
@@ -64,6 +64,7 @@ type Listener = (state: DesktopIntegrationViewState) => void;
 export class DesktopIntegrationCoordinator {
   private state: DesktopIntegrationViewState;
   private readonly listeners = new Set<Listener>();
+  private readonly installerLifetime = new AbortController();
   private generation = 0;
   private disposed = false;
   private refreshInFlight: Promise<void> | null = null;
@@ -201,21 +202,21 @@ export class DesktopIntegrationCoordinator {
     });
   }
 
-  /** Previews obsidian-agent's installer for the host, then applies exactly the plan `confirm` accepted. */
-  installAgent(host: InstallerHost, confirm: (preview: AgentInstallPreview) => Promise<boolean>): Promise<void> {
+  installAgent(host: InstallerHost, confirm: ConfirmAgentInstall): Promise<void> {
     const { label, install } = installerHost(host);
     return this.runMutation(`install-${host}`, `Preparing obsidian-agent for ${label}…`, `retry-install-${host}`, async (generation) => {
       const runtime = this.options.runtime;
       if (!runtime.previewAgentInstall || !runtime.applyAgentInstall) throw new Error("obsidian-agent cannot be installed on this device.");
-      const preview = await runtime.previewAgentInstall(host);
-      if (!this.isCurrent(generation) || !(await confirm(preview)) || !this.isCurrent(generation)) return;
-      await runtime.applyAgentInstall(preview);
+      const { signal } = this.installerLifetime;
+      const preview = await runtime.previewAgentInstall(host, (release) => confirm({ phase: "preview", release }), signal);
+      if (!preview || !this.isCurrent(generation) || !(await confirm({ phase: "apply", preview })) || !this.isCurrent(generation)) return;
+      await runtime.applyAgentInstall(preview, signal);
       if (!this.isCurrent(generation)) return;
       this.setState({
         status: "ready",
         providerReady: this.options.providerReady(),
-        agentInstalled: { ...this.state.agentInstalled, [host]: preview.release },
-        message: `obsidian-agent ${preview.release} is ${install.note ? "staged" : "installed"} for ${label} in ${preview.destination}.${install.note ? ` ${install.note}` : ""}`,
+        agentInstalled: { ...this.state.agentInstalled, [host]: preview.release.tag },
+        message: `obsidian-agent ${preview.release.tag} is ${install.note ? "staged" : "installed"} for ${label} in ${preview.destination}.${install.note ? ` ${install.note}` : ""}`,
       });
     });
   }
@@ -255,6 +256,7 @@ export class DesktopIntegrationCoordinator {
     if (this.disposed) return;
     this.disposed = true;
     this.generation += 1;
+    this.installerLifetime.abort();
     this.listeners.clear();
   }
 
@@ -301,8 +303,9 @@ export class DesktopIntegrationCoordinator {
   private setState(state: DesktopIntegrationViewState): void {
     if (this.disposed) return;
     // Preserve what was inspected or installed through unrelated actions until refreshed or updated.
-    const { hosts, agentInstalls, agentInstalled, vaultSkill } = this.state;
+    const { inspection, hosts, agentInstalls, agentInstalled, vaultSkill } = this.state;
     this.state = {
+      ...(inspection ? { inspection } : {}),
       ...(hosts ? { hosts } : {}),
       ...(agentInstalls ? { agentInstalls } : {}),
       ...(agentInstalled ? { agentInstalled } : {}),

@@ -8,9 +8,9 @@ import { generateToken, resolveMcpToken } from "../mcp/clientConfig";
 import type { ProviderRouter } from "../providers/router";
 import type { PluginSettings } from "../types";
 import { ChoiceModal } from "../view/ChoiceModal";
-import { DesktopIntegrationsModal, type DesktopIntegrationsController } from "../view/DesktopIntegrationsModal";
+import { DesktopIntegrationsModal, type DesktopIntegrationConfirmationTarget, type DesktopIntegrationsController } from "../view/DesktopIntegrationsModal";
 import type { ManagedProcessPort } from "../build/desktopExecutor";
-import { fetchAgentRelease, type AgentRelease, type InstallerHost } from "./agentInstaller";
+import { fetchAgentRelease, type AgentRelease } from "./agentInstaller";
 import { CLI_HOST_LABELS, type CliHost } from "./cliHosts";
 import { installerHosts } from "./hosts";
 import { claudeDesktopConfigPath, type DesktopPlatform } from "./desktop";
@@ -172,9 +172,9 @@ export class DesktopFeature {
     };
   }
 
-  private confirmDesktopIntegration(target: "claude-code" | "claude-desktop" | CliHost | `install-${InstallerHost}`, message: string): Promise<boolean> {
-    const installing = installerHosts().find((host) => target === `install-${host.install.host}`);
-    const verb = installing?.install.note ? "Stage" : "Install";
+  private confirmDesktopIntegration(target: DesktopIntegrationConfirmationTarget, message: string): Promise<boolean> {
+    const installing = installerHosts().find((host) => target === `preview-${host.install.host}` || target === `install-${host.install.host}`);
+    const verb = target.startsWith("preview-") ? "Preview" : installing?.install.note ? "Stage" : "Install";
     const title = installing
       ? `${verb} obsidian-agent for ${installing.label}?`
       : target === "claude-code"
