@@ -2,7 +2,7 @@ import type { ChatMessage } from "../types";
 import type { ChatTurnMode, ChatTurnReceipt } from "../conversations/store";
 import type { AgentTurnResult } from "../agent/loop";
 import type { StartTurnInput } from "./turnService";
-
+import { modelMissing } from "../claude/models";
 export interface CliSignIn {
   label: string;
   /** Why the CLI cannot take a turn, from its latest check. */
@@ -20,6 +20,8 @@ export interface PreflightDeps<P extends ProviderLike> {
   backend: string;
   /** Selected images/PDFs must survive the chosen transport. */
   hasMedia?: boolean;
+  /** The model this turn names itself, in place of the chosen one. */
+  modelOverride?: string | null;
   chatProvider(): { provider: P; model: string };
   chatCapabilities(): { cli: boolean; local: boolean };
   anthropicHasCredentials(): boolean;
@@ -28,11 +30,11 @@ export interface PreflightDeps<P extends ProviderLike> {
 
 export type Preflight<P> =
   | { ok: true; provider: P; model: string; caps: { cli: boolean; local: boolean }; reprobed: boolean }
-  | { ok: false; notice: string };
+  | { ok: false; notice: string; needsModel?: true };
 
 const CLI_BACKENDS = ["claude-cli", "codex-cli", "opencode-cli", "agy-cli"];
 
-/** Decides whether a send may start: the CLI sign-in gate (re-probing a stale cache once) and the provider credential gate. */
+/** Decides whether a send may start: the CLI sign-in gate (re-probing a stale cache once), the provider credential gate, and the chosen-model gate. */
 export async function preflightTurn<P extends ProviderLike>(deps: PreflightDeps<P>): Promise<Preflight<P>> {
   const { backend } = deps;
   let { provider, model } = deps.chatProvider();
@@ -61,6 +63,10 @@ export async function preflightTurn<P extends ProviderLike>(deps: PreflightDeps<
           ? "Set the endpoint host and model in Companion settings → Local models."
           : "Add your Anthropic credential in Claude Companion settings first.";
     return { ok: false, notice };
+  }
+  // Local streams and agent capability checks use the configured chat model.
+  if (provider.hasCredentials() && modelMissing(provider.id, caps.local ? model : deps.modelOverride ?? model)) {
+    return { ok: false, notice: "Choose a model for this chat, then send again.", needsModel: true };
   }
   // These two transports preserve media blocks; the others cannot transmit them.
   if (deps.hasMedia && provider.id !== "anthropic" && provider.id !== "claude-cli") return { ok: false, notice: "Request not sent. The selected connection currently sends text only. Choose Claude (Anthropic API) or Claude Code to include attachments, or remove them from Message context." };

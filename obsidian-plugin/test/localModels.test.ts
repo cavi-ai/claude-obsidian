@@ -1,17 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { detectedOllamaChoice, distinctModels, mergeDetectedModels, ollamaKey } from "../src/providers/localModels";
-import { DEFAULT_SETTINGS } from "../src/types";
+import { distinctModels, mergeDetectedModels, ollamaKey } from "../src/providers/localModels";
 
 describe("Ollama detection", () => {
-  it("replaces only an unavailable initial choice on Detect", () => {
-    const initial = DEFAULT_SETTINGS.ollamaModel;
-    const models = new Map([["qwen:4b", ["completion"]]]);
-    expect(detectedOllamaChoice(models, initial, initial)).toBe("qwen:4b");
-    expect(detectedOllamaChoice(new Map([...models, [initial + ":latest", ["completion"]]]), initial, initial)).toBe(initial);
-    expect(detectedOllamaChoice(models, "saved:tag", initial)).toBe("saved:tag");
-    expect(detectedOllamaChoice(new Map(), initial, initial)).toBe(initial);
-    expect(detectedOllamaChoice(new Map([["embed:latest", ["embedding"]], ["unknown:latest", []]]), initial, initial)).toBe(initial);
-  });
   it("preserves tagged variants and ports and uses the saved spelling once", () => {
     const name = "example.test:8080/org/model";
     expect(mergeDetectedModels([name, name + ":latest", name + ":4b"], name + ":latest", ollamaKey))

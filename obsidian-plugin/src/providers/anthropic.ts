@@ -100,12 +100,14 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
   return JSON.stringify(payload);
 }
 
+const NO_MODEL = "No Claude model selected. Choose one in the chat model picker or in Companion settings.";
+
 export interface AnthropicProviderOptions {
   /** The optional request fields a model accepts, as the model catalog holds them. */
   capabilities?: (modelId: string) => ModelCapabilities;
   /** Discover the request fields before sending a completion. */
   refreshModelCatalog?: () => Promise<unknown> | undefined;
-  /** The model the connection test sends its ping to. */
+  /** The model the connection test sends its ping to; without one the test lists the models. */
   testModel?: () => string;
   /** Streams OAuth turns; defaults to the Node transport on desktop. */
   streamTransport?: StreamTransport;
@@ -195,6 +197,10 @@ export class AnthropicProvider implements Provider {
     const auth = this.auth();
     if (!auth) {
       handlers.onError?.(new ProviderError("No Anthropic credential set. Add an API key or OAuth token in Companion for Claude settings."));
+      return;
+    }
+    if (!req.model.trim()) {
+      handlers.onError?.(new ProviderError(NO_MODEL));
       return;
     }
     let emitted = false;
@@ -305,6 +311,7 @@ export class AnthropicProvider implements Provider {
   async complete(req: CompletionRequest): Promise<string> {
     const auth = this.auth();
     if (!auth) throw new ProviderError("No Anthropic credential set.");
+    if (!req.model.trim()) throw new ProviderError(NO_MODEL);
     req.signal?.throwIfAborted();
     await this.options.refreshModelCatalog?.();
     req.signal?.throwIfAborted();
@@ -343,8 +350,20 @@ export class AnthropicProvider implements Provider {
   async test(): Promise<ProviderStatus> {
     const auth = this.auth();
     if (!auth) return { ok: false, detail: "No credential set — add an API key or OAuth token." };
+    const how = auth.isOAuth ? "OAuth token" : "API key";
+    const billing = auth.isOAuth ? " (usage bills to your subscription)" : "";
     const model = this.options.testModel?.().trim();
-    if (!model) return { ok: false, detail: "No model selected — pick a model, then test again." };
+    if (!model) {
+      // Without a chosen model, the model list proves the credential.
+      try {
+        await this.listModels();
+        return { ok: true, detail: `Connected — ${how} works${billing}. Choose a model to start chatting.` };
+      } catch (err) {
+        const noList = err instanceof ProviderError && (err.status === 404 || err.status === 405);
+        const detail = err instanceof Error ? err.message : String(err);
+        return { ok: false, detail: noList ? `This endpoint does not list its models. Enter a custom model id, then test again. (${detail})` : detail };
+      }
+    }
     try {
       // Minimal 1-token ping to the selected model.
       const res = await requestUrl({
@@ -366,8 +385,7 @@ export class AnthropicProvider implements Provider {
         ),
         throw: false,
       });
-      const how = auth.isOAuth ? "OAuth token" : "API key";
-      if (res.status >= 200 && res.status < 300) return { ok: true, detail: `Connected — ${how} works${auth.isOAuth ? " (usage bills to your subscription)" : ""}.` };
+      if (res.status >= 200 && res.status < 300) return { ok: true, detail: `Connected — ${how} works${billing}.` };
       return { ok: false, detail: extractApiError(res.text, res.status) };
     } catch (err) {
       return { ok: false, detail: err instanceof Error ? err.message : String(err) };

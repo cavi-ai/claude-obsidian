@@ -1,5 +1,4 @@
-import { CLAUDE_MODELS } from "../../src/claude/models";
-import { mergeModelLists, parseModelList, undatedModelId } from "../../src/claude/modelList";
+import { newestFirst, parseModelList, undatedModelId } from "../../src/claude/modelList";
 import { ModelCatalog, type ModelCapabilities } from "../../src/models/catalog";
 
 type ThinkingType = "adaptive" | "between_tools" | "disabled" | "enabled";
@@ -64,8 +63,6 @@ const ENDPOINT = "https://api.anthropic.com";
 export function reportedCatalog(): ModelCatalog {
   return new ModelCatalog({
     source: { identity: () => null, scope: () => ENDPOINT, list: async () => [], canonicalId: undatedModelId },
-    baseline: CLAUDE_MODELS,
-    merge: mergeModelLists,
     store: { load: () => ({ scope: ENDPOINT, models: parseModelList(MODELS_API_RESPONSE) }), save: () => {} },
   });
 }
@@ -73,9 +70,7 @@ export function reportedCatalog(): ModelCatalog {
 /** A catalog over one Models API fetch, keyed by `identity`. */
 export function catalogOver(identity: () => string | null, fetch: () => Promise<unknown>): ModelCatalog {
   return new ModelCatalog({
-    source: { identity, scope: identity, list: async () => parseModelList(await fetch()), canonicalId: undatedModelId },
-    baseline: CLAUDE_MODELS,
-    merge: mergeModelLists,
+    source: { identity, scope: identity, list: async () => newestFirst(parseModelList(await fetch())), canonicalId: undatedModelId },
   });
 }
 

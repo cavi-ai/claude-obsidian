@@ -26,6 +26,8 @@ import type { CompanionChromeDependencies } from "./companionChrome";
 import type { QuickOptionAction, QuickOptionChange, QuickOptionsState } from "./quickOptions";
 import type { WorkspaceViews } from "./workspaceViews";
 
+const NO_MODEL_SELECTED = "No model selected";
+
 export interface CompanionShellDeps {
   app: App;
   settings: () => PluginSettings;
@@ -75,8 +77,8 @@ export class CompanionShell {
     const embeddingModel = this.settings.embeddingEngine === "builtin"
       ? builtinModelById(this.settings.builtinEmbeddingModel).hfRepo.split("/").at(-1) ?? "Built-in model"
       : this.settings.embeddingEngine === "ollama"
-        ? this.settings.embeddingModel
-        : this.settings.openaiCompatEmbeddingModel;
+        ? this.settings.embeddingModel || NO_MODEL_SELECTED
+        : this.settings.openaiCompatEmbeddingModel || NO_MODEL_SELECTED;
     const utilityEndpoint = this.settings.utilityBackend === "ollama"
       ? sanitizeEndpointForDisplay(this.settings.ollamaHost)
       : this.settings.utilityBackend === "custom"
@@ -85,13 +87,14 @@ export class CompanionShell {
     const router = this.deps.router();
     const activeBackend = router.chatBackend;
     const claudeModel = resolveModelId(this.settings.model, this.settings.customModel);
-    const chatModel = activeBackend === "codex-cli" ? (this.settings.codexModel || "Codex default")
+    const chatModel = activeBackend === "claude-cli" ? (this.settings.claudeCodeModel.trim() || NO_MODEL_SELECTED)
+      : activeBackend === "codex-cli" ? (this.settings.codexModel || "Codex default")
       : activeBackend === "opencode-cli" ? (this.settings.opencodeModel || "OpenCode default")
       : activeBackend === "agy-cli" ? (this.settings.agyModel || "Antigravity default")
-      : activeBackend === "local" ? this.settings.ollamaModel
-      : activeBackend === "custom" ? this.settings.openaiCompatModel
+      : activeBackend === "local" ? this.settings.ollamaModel || NO_MODEL_SELECTED
+      : activeBackend === "custom" ? this.settings.openaiCompatModel || NO_MODEL_SELECTED
       : activeBackend === "device" ? this.settings.deviceChatModel
-      : claudeModel;
+      : claudeModel || NO_MODEL_SELECTED;
     const needsConnection = needsCredentialSetup(credentialSetupInputs(router));
     return {
       isMobile: Platform.isMobile,

@@ -12,13 +12,16 @@ import { reviewAndApply } from "../../edit/reviewAndApply";
 import type { ApiMessage, CompletionRequest, Provider, ToolResultBlock, ToolUseBlock } from "../../providers/types";
 import { transcriptText, type Conversation } from "../../conversations/store";
 import { shapeRequest } from "../../claude/chatControls";
-import { UNREPORTED } from "../../models/catalog";
+import { resolveModelId } from "../../claude/models";
+import { mergeUsage, type TokenUsage } from "../../claude/sse";
+import { FACTS_CATALOG, UNREPORTED, type UsageRecorder } from "../../models/catalog";
+import { requestChars, type RequestRef } from "../../usage/tokens";
 import { streamAttempt } from "../../providers/chatTurn";
 
 export type TurnRunnersHost = Pick<
   ChatViewHost,
-  | "agentTools" | "callExternalMcp" | "claudeModels" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
-  | "externalMcpTools" | "interruptCliTurn" | "router" | "settings"
+  | "agentTools" | "callExternalMcp" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
+  | "externalMcpTools" | "interruptCliTurn" | "modelCatalogs" | "router" | "settings"
 >;
 
 export interface TurnRunnersDeps {
@@ -63,10 +66,11 @@ export class TurnRunners {
     // fallback attempt, whichever local backend the router found reachable.
     const local = onClaude ? undefined : localOverride ?? router.chatProvider();
     const provider = onClaude ? router.anthropic : local!.provider;
+    const recordUsage = this.usageRecorder(provider.id);
     const model = onClaude
-      ? (overrides.model ?? controls.model)
+      ? (overrides.model ?? (controls.model || resolveModelId(this.plugin.settings.model, this.plugin.settings.customModel)))
       : local!.model;
-    const reported = onClaude ? await awaitOrAbort(this.plugin.claudeModels().capabilitiesForRequest(model), signal) : undefined;
+    const reported = onClaude ? await awaitOrAbort(this.plugin.modelCatalogs().claude.capabilitiesForRequest(model), signal) : undefined;
     if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
     const caps = reported?.value ?? UNREPORTED;
     const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps);
@@ -79,7 +83,27 @@ export class TurnRunners {
       ...shape,
       signal,
     };
-    return streamAttempt(provider, request, handlers, signal);
+    return streamAttempt(provider, request, this.measured(provider.id, request, handlers, recordUsage), signal);
+  }
+
+  private usageRecorder(providerId: Provider["id"]): UsageRecorder | undefined {
+    const backend = FACTS_CATALOG[providerId];
+    return backend ? this.plugin.modelCatalogs()[backend].usageRecorder() : undefined;
+  }
+
+  /** Handlers for one request: its usage reports name it, and teach the model's catalog its characters per token. */
+  private measured<H extends Pick<AgentTurnHandlers, "onUsage">>(providerId: Provider["id"], request: CompletionRequest, handlers: H, recordUsage: UsageRecorder | undefined): H {
+    const chars = recordUsage ? requestChars(request) : null;
+    const ref: RequestRef = { provider: providerId, model: request.model };
+    let usage: TokenUsage | undefined;
+    return {
+      ...handlers,
+      onUsage: (part: TokenUsage) => {
+        usage = mergeUsage(usage, part);
+        if (chars !== null) recordUsage?.(request.model, chars, usage);
+        handlers.onUsage?.({ ...part, request: ref });
+      },
+    };
   }
 
   /**
@@ -96,15 +120,16 @@ export class TurnRunners {
   ): Promise<AgentTurnResult> {
     if (signal.aborted) return { text: "", trace: [], aborted: true };
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
+    const recordUsage = this.usageRecorder(provider.id);
     const overrides = this.deps.turnOverrides();
     const model = overrides.model ?? providerModel;
     const onAnthropic = provider.id === "anthropic";
     const controls = this.chat.controls;
     const run = this.chat.mode.run;
-    const catalog = this.plugin.claudeModels();
+    const catalog = this.plugin.modelCatalogs().claude;
     const reported = onAnthropic ? await awaitOrAbort(catalog.capabilitiesForRequest(model), signal) : undefined;
     if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
-    const caps = reported?.value ?? catalog.capabilities(controls.model);
+    const caps = reported?.value ?? catalog.capabilities(provider.id === "claude-cli" ? model : controls.model);
     const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps, {
       progressNotes: onAnthropic && this.plugin.settings.agentProgressNotes,
     });
@@ -125,7 +150,7 @@ export class TurnRunners {
     };
 
     const deps: AgentTurnDeps = {
-      stream: (req, h) => provider.stream(req, h),
+      stream: (req, h) => provider.stream(req, this.measured(provider.id, req, h, recordUsage)),
       execute: (block, sig) =>
         parseExternalToolName(block.name) && access.decide(block.name) === "run"
           ? this.executeExternalMcp(block, sig)

@@ -13,8 +13,9 @@ import { InboxView, INBOX_VIEW_TYPE } from "./view/InboxView";
 import { SystemView, SYSTEM_VIEW_TYPE } from "./view/SystemView";
 import { buildChat, type ChatCluster } from "./composition/chat";
 import { buildCommandActions } from "./composition/commands";
-import { buildClaudeModels } from "./composition/models";
-import type { ModelCatalog } from "./models/catalog";
+import { buildModelCatalogs, buildModelPrices } from "./composition/models";
+import type { ModelCatalogs } from "./models/catalog";
+import type { PriceCatalog } from "./models/prices";
 import {
   buildCliChat,
   buildClipperSetup,
@@ -277,10 +278,15 @@ export default class ClaudeCompanionPlugin extends Plugin {
   clipperSetup(): ClipperFeature {
     return (this._clipperSetup ??= buildClipperSetup(this));
   }
-  private _claudeModels?: ModelCatalog;
-  /** The model catalog: picker choices, and the limits and request fields the provider reported for each model. */
-  claudeModels(): ModelCatalog {
-    return (this._claudeModels ??= buildClaudeModels(this));
+  private _modelCatalogs?: ModelCatalogs;
+  /** The model catalog of each backend: picker choices, and the limits and request fields the provider reported for each model. */
+  modelCatalogs(): ModelCatalogs {
+    return (this._modelCatalogs ??= buildModelCatalogs(this));
+  }
+  private _modelPrices?: PriceCatalog;
+  /** Prices behind the session cost estimate. */
+  modelPrices(): PriceCatalog {
+    return (this._modelPrices ??= buildModelPrices(this));
   }
   private _connection?: ConnectionController;
   connection(): ConnectionController {
@@ -685,7 +691,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     await this.persist();
     // Rebuild providers if any credentials/hosts changed.
     this._router = null;
-    void this._claudeModels?.refresh();
+    void this._modelCatalogs?.claude.refresh();
     // External MCP server list changed → drop stale sessions so they reconnect fresh.
     const serversJson = JSON.stringify(this.settings.mcpClientServers);
     if (this._mcpServersSnapshot !== serversJson) {
@@ -796,8 +802,8 @@ export default class ClaudeCompanionPlugin extends Plugin {
         opencodeProvider: this._opencodeProvider,
         agyProvider: this._agyProvider,
         deviceProvider: new DeviceProvider(this.settings.chatBackend === "device" ? this.deviceChat() : null),
-        modelCapabilities: (modelId) => this.claudeModels().capabilities(modelId),
-        refreshModelCatalog: () => router === this.router() ? this.claudeModels().refresh(true) : undefined,
+        modelCapabilities: (modelId) => this.modelCatalogs().claude.capabilities(modelId),
+        refreshModelCatalog: () => router === this.router() ? this.modelCatalogs().claude.refresh(true) : undefined,
       });
       this._router = router;
     }

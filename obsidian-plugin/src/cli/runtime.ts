@@ -4,7 +4,8 @@ import type { CliChild } from "./session";
 import type { CliAuthStatus, CliBackend, CliProbeRun } from "./backends/types";
 import { AGY_PRINT_PREFIX, checkAgyWindowsCommandLine } from "./backends/agy";
 import { claudeExecutableCandidates, type DesktopPlatform } from "../integrations/desktop";
-import { listCodexModels, parseAgyModels, parseOpenCodeModels, type CliModel } from "./modelDiscovery";
+import { listClaudeCodeModels, listCodexModels, parseAgyModels, parseOpenCodeModels, type CliModel } from "./modelDiscovery";
+import { CLAUDE_MODELS_ARGV } from "./argv";
 
 export interface CliRuntime {
   /** Locates the backend's binary (Claude's install locations, then the login-shell PATH and common install dirs) and its version. */
@@ -186,7 +187,9 @@ export function createNodeCliRuntime(): CliRuntime {
       }
     },
     async listModels(backend, executable) {
-      if (backend.id === "codex-cli") return listCodexModels(() => spawn(executable, ["app-server"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv() }) as unknown as CliChild);
+      const exchange = (argv: readonly string[], cwd?: string) => () => spawn(executable, [...argv], { ...(cwd ? { cwd } : {}), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: childEnv() }) as unknown as CliChild;
+      if (backend.id === "codex-cli") return listCodexModels(exchange(["app-server"]));
+      if (backend.id === "claude-cli") return listClaudeCodeModels(exchange(CLAUDE_MODELS_ARGV, os.tmpdir()));
       if (backend.id === "agy-cli") {
         const first = await runProbe(executable, ["--output-format", "json", "models"]);
         const res = first.code !== 0 && /flags provided but not defined|unknown flag/i.test(`${first.stderr}\n${first.stdout}`)
@@ -195,7 +198,6 @@ export function createNodeCliRuntime(): CliRuntime {
         if (res.code !== 0) throw new Error(res.stderr.trim() || res.stdout.trim() || "Antigravity model discovery failed.");
         return parseAgyModels(res.stdout);
       }
-      if (backend.id !== "opencode-cli") return [];
       const stdout = await new Promise<string>((resolve, reject) => {
         execFile(executable, ["models", "--standalone"], { timeout: 15_000, maxBuffer: 1_000_000, windowsHide: true, env: childEnv() }, (error, output) => {
           if (error) reject(new Error(error.message, { cause: error }));

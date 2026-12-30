@@ -595,7 +595,7 @@ test.describe("README captures", () => {
       });
 
       test("agent-tool-chips.png", async () => {
-        await resetScene(theme, { chatBackend: "claude-cli", agentModeEnabled: true, model: "claude-sonnet-5-5" });
+        await resetScene(theme, { chatBackend: "claude-cli", agentModeEnabled: true, claudeCodeModel: "claude-sonnet-5-5" });
         const root = await openChat(harness);
         await widen(harness.page, 520);
         const input = root.locator("textarea").first();

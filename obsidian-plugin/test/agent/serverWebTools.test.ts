@@ -83,7 +83,6 @@ describe("server web tools in a request", () => {
     let stored: unknown;
     const catalog = (load: () => unknown) => new ModelCatalog({
       source: { identity: () => "key", scope: () => "https://api.example.com", list: async () => parseModelList(recorded(false)) },
-      baseline: [], merge: (models) => models,
       store: { load, save: (snapshot) => { stored = JSON.parse(JSON.stringify(snapshot)); } },
     });
     return catalog(() => null).refresh().then(() => {

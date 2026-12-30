@@ -1,6 +1,4 @@
-import type { ClaudeModel } from "../types";
 import type { ModelCapabilities, ModelInfo, ThinkingMode } from "../models/catalog";
-import { distinctModels } from "../providers/localModels";
 
 /** Effort level fields of the Models API, in increasing order. */
 const EFFORT_FIELDS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -68,9 +66,10 @@ function createdMs(model: ModelInfo): number {
   return Number.isNaN(ms) ? -Infinity : ms;
 }
 
-/** Curated entries first (keeping label and hint), then fetched-only models newest first. */
-export function mergeModelLists(fetched: ModelInfo[], curated: ClaudeModel[]): ClaudeModel[] {
-  const extra = [...fetched];
-  extra.sort((a, b) => createdMs(b) - createdMs(a));
-  return distinctModels([...curated, ...extra.map(({ id, label }) => ({ id, label }))]);
+/** Newest release first; models without a release time keep their order at the end. */
+export function newestFirst(models: ModelInfo[]): ModelInfo[] {
+  return [...models].sort((a, b) => {
+    const [first, second] = [createdMs(a), createdMs(b)];
+    return first === second ? 0 : second - first;
+  });
 }

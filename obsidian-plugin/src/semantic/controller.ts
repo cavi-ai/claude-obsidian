@@ -6,7 +6,7 @@ import { builtinModelById } from "./transformers/model";
 import { clearCachedModel, hasCachedModel } from "./transformers/cache";
 import { TransformersEmbedder, type WorkerLike } from "./transformers/embedder";
 import { createEmbedWorker } from "./transformers/workerSource";
-import { classifyEmbeddingFailure, type EmbeddingRecovery } from "./recovery";
+import { classifyEmbeddingFailure, NO_EMBEDDING_MODEL, type EmbeddingRecovery } from "./recovery";
 import type { PluginSettings } from "../types";
 import type { ProviderRouter } from "../providers/router";
 import type { ActivityStore } from "../activity/store";
@@ -126,9 +126,15 @@ export class SemanticController {
     return null;
   }
 
+  /** The Ollama engine has no model of its own: nothing is embedded until one is chosen. */
+  private awaitsEmbeddingModel(): boolean {
+    const s = this.deps.settings();
+    return s.embeddingEngine === "ollama" && !s.embeddingModel.trim();
+  }
+
   indexer(): SemanticIndexer | null {
     const s = this.deps.settings();
-    if (!s.semanticEnabled || this.destroyed) return null;
+    if (!s.semanticEnabled || this.destroyed || this.awaitsEmbeddingModel()) return null;
     const model = embedderId(s.embeddingEngine, s.embeddingModel, s.builtinEmbeddingModel, s.openaiCompatEmbeddingModel);
     if (this._indexer && this.indexerModel === model) return this._indexer;
 
@@ -395,8 +401,9 @@ export class SemanticController {
       return;
     }
     if (s.embeddingEngine === "ollama") {
-      if (!this.deps.router().ollama.hasCredentials()) {
-        const recovery = this.embeddingRecovery(new Error("Ollama connection unavailable"));
+      const connected = this.deps.router().ollama.hasCredentials();
+      if (!connected || this.awaitsEmbeddingModel()) {
+        const recovery = this.embeddingRecovery(new Error(connected ? NO_EMBEDDING_MODEL : "Ollama connection unavailable"));
         activity.fail(activityId, {
           failed: 1,
           technicalDetails: recovery.technicalDetails,
@@ -689,7 +696,7 @@ export class SemanticController {
   indexerHealth(): { embeddingHealth: string; indexHealth: string } {
     const s = this.deps.settings();
     return {
-      embeddingHealth: this.inferencePaused ? "Paused after failure — rebuild index" : !s.semanticEnabled ? "Disabled" : this.deps.isMobile && !this.mobileInferenceEnabled ? "Paused — start in embedding settings" : s.embeddingEngine === "builtin" ? this._builtinEmbedder?.backend() ?? "Model not loaded" : "Endpoint configured",
+      embeddingHealth: this.inferencePaused ? "Paused after failure — rebuild index" : !s.semanticEnabled ? "Disabled" : this.awaitsEmbeddingModel() ? "Choose an embedding model" : this.deps.isMobile && !this.mobileInferenceEnabled ? "Paused — start in embedding settings" : s.embeddingEngine === "builtin" ? this._builtinEmbedder?.backend() ?? "Model not loaded" : "Endpoint configured",
       indexHealth: this._indexer ? "Check index status for counts" : "Not loaded yet",
     };
   }

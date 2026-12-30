@@ -13,7 +13,7 @@ import { defaultChatControls } from "../../src/claude/chatControls";
 import type { ModelCatalog } from "../../src/models/catalog";
 import { catalogOver } from "../fakes/modelsApi";
 import { conversationFakes } from "../fakes/conversations";
-import { curatedModels } from "../fakes/curatedModels";
+import { CHOSEN_MODEL, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
 
 const CLI: ChatCapabilities = { agentActions: true, claudeControls: false, metered: false, local: false, cli: true };
 const API: ChatCapabilities = { agentActions: true, claudeControls: true, metered: true, local: false, cli: false };
@@ -22,18 +22,19 @@ const NOT_CLI: ChatCapabilities = { agentActions: false, claudeControls: false, 
 /** Plugin stub for the blocked-send re-probe gate in ChatView.run(): a mutable sign-in state that `refresh()` can flip. */
 function gatePluginStub(initiallySignedIn: boolean, refreshSignsIn: boolean): { plugin: ClaudeCompanionPlugin; refresh: ReturnType<typeof vi.fn> } {
   const state = { signedIn: initiallySignedIn };
+  const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli", claudeCodeModel: CHOSEN_MODEL };
   const refresh = vi.fn(async () => {
     state.signedIn = refreshSignsIn;
     return { ok: state.signedIn };
   });
   const plugin = {
-    settings: { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli" },
-    claudeModels: curatedModels, router: () => ({
+    settings,
+    modelCatalogs: reportedCatalogs, modelPrices: noPrices, router: () => ({
       chatBackend: "claude-cli",
       chatProvider: () =>
         state.signedIn
-          ? { provider: { id: "claude-cli", hasCredentials: () => true }, model: DEFAULT_SETTINGS.model }
-          : { provider: { id: "anthropic", hasCredentials: () => false }, model: DEFAULT_SETTINGS.model },
+          ? { provider: { id: "claude-cli", hasCredentials: () => true }, model: settings.claudeCodeModel }
+          : { provider: { id: "anthropic", hasCredentials: () => false }, model: CHOSEN_MODEL },
       chatCapabilities: () => (state.signedIn ? CLI : NOT_CLI),
       claudeCli: { hasCredentials: () => state.signedIn, available: () => true, refresh },
       anthropic: { hasCredentials: () => false },
@@ -48,8 +49,8 @@ function pluginStub(settings: Partial<PluginSettings>, caps: ChatCapabilities, c
   const resolved = { ...structuredClone(DEFAULT_SETTINGS), ...settings };
   return {
     settings: resolved,
-    claudeModels: curatedModels, router: () => ({
-      chatProvider: () => ({ provider: { id: caps.cli ? "claude-cli" : "anthropic", hasCredentials: () => true }, model: DEFAULT_SETTINGS.model }),
+    modelCatalogs: reportedCatalogs, modelPrices: noPrices, router: () => ({
+      chatProvider: () => ({ provider: { id: caps.cli ? "claude-cli" : "anthropic", hasCredentials: () => true }, model: CHOSEN_MODEL }),
       chatCapabilities: () => caps,
       chatToolCapable: async () => true,
       chatReasoningActive: async () => false,
@@ -72,10 +73,10 @@ function pluginStub(settings: Partial<PluginSettings>, caps: ChatCapabilities, c
 /** Render the composer controls row (model switcher, mode control, tune button) via the real renderControls(). */
 function renderedControls(settings: Partial<PluginSettings>, registry?: ModelCatalog) {
   const plugin = pluginStub(settings, API, false);
-  if (registry) plugin.claudeModels = () => registry;
+  if (registry) plugin.modelCatalogs = () => ({ claude: registry, "claude-cli": registry });
   const view = new ChatView(new WorkspaceLeaf(new App()), plugin);
   const seam = view as unknown as { controls: unknown; controlsEl: HTMLElement; renderControls(): void };
-  seam.controls = defaultChatControls(DEFAULT_SETTINGS.model);
+  seam.controls = defaultChatControls(CHOSEN_MODEL);
   seam.controlsEl = new FakeElement() as unknown as HTMLElement;
   seam.renderControls();
   return { view, plugin, controlsEl: seam.controlsEl as unknown as FakeElement };
@@ -94,7 +95,7 @@ describe("ChatView on the claude-cli backend", () => {
       controls: ReturnType<typeof defaultChatControls>; inputEl: HTMLTextAreaElement; messagesEl: HTMLElement;
       submission: { pending: boolean }; onSend(): Promise<void>;
     };
-    seam.controls = defaultChatControls(DEFAULT_SETTINGS.model);
+    seam.controls = defaultChatControls(CHOSEN_MODEL);
     seam.inputEl = new FakeElement("textarea") as unknown as HTMLTextAreaElement;
     seam.inputEl.value = "Send using the selected CLI";
     seam.messagesEl = new FakeElement() as unknown as HTMLElement;
@@ -103,7 +104,7 @@ describe("ChatView on the claude-cli backend", () => {
       expect(seam.submission.pending).toBe(true);
       expect(refresh).toHaveBeenCalledTimes(1);
       if (change === "backend") plugin.settings.chatBackend = "claude";
-      else seam.controls.model = "claude-opus-4-6";
+      else plugin.settings.claudeCodeModel = "claude-opus-4-6";
     } finally { finish(); await sending; }
     expect(seam.submission.pending).toBe(false);
     expect(seam.inputEl.value).toBe("Send using the selected CLI");
@@ -186,7 +187,7 @@ describe("ChatView on the claude-cli backend", () => {
       opencodeCli: { hasCredentials: () => false, available: () => true, refresh: async () => ({ ok: false }) },
       anthropic: { hasCredentials: () => false },
       chatCapabilities: () => NOT_CLI,
-      chatProvider: () => ({ provider: { id: "anthropic", hasCredentials: () => false }, model: DEFAULT_SETTINGS.model }),
+      chatProvider: () => ({ provider: { id: "anthropic", hasCredentials: () => false }, model: CHOSEN_MODEL }),
     }) as unknown as ClaudeCompanionPlugin["router"];
     const connection = new ConnectionController({ settings: () => plugin.settings, test: async () => ({ ok: true, detail: "Connected" }), save: () => plugin.saveSettings(), store: unavailableStore() });
     plugin.connection = () => connection;
@@ -287,7 +288,7 @@ describe("ChatView on the claude-cli backend", () => {
     );
     const plugin = {
       settings: { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude", apiKey: "" },
-      claudeModels: curatedModels, router: () => ({
+      modelCatalogs: reportedCatalogs, modelPrices: noPrices, router: () => ({
         chatBackend: "claude",
         claudeCli: { hasCredentials: () => state.signedIn, available: () => true, refresh },
         anthropic: { hasCredentials: () => false },
@@ -327,7 +328,7 @@ describe("ChatView composer control order", () => {
 describe("ChatView composer model discovery", () => {
   it("adds supported controls to the mounted composer after initial discovery", async () => {
     const fetch = vi.fn(async () => ({ data: [{
-      type: "model", id: DEFAULT_SETTINGS.model, max_input_tokens: 350_000,
+      type: "model", id: CHOSEN_MODEL, max_input_tokens: 350_000,
       capabilities: { thinking: { supported: true, types: { enabled: { supported: true } } } },
     }] }));
     const registry = catalogOver(() => "test-credential", fetch);

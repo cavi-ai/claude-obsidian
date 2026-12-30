@@ -34,16 +34,6 @@ export function supportsOllamaChat(capabilities: readonly string[]): boolean {
   return capabilities.includes("completion") || !capabilities.includes("embedding");
 }
 
-export function detectedOllamaChoice(models: ReadonlyMap<string, readonly string[]>, configured: string, initial: string): string {
-  const current = configured.trim();
-  const installed = [...models].find(([id]) => ollamaKey(id) === ollamaKey(current));
-  if (current && (installed ? supportsOllamaChat(installed[1]) : current !== initial)) return current;
-  for (const [id, capabilities] of models) {
-    if (capabilities.includes("completion")) return id;
-  }
-  return current;
-}
-
 /**
  * The models a local backend can offer: what the server reported, plus the
  * configured one. A configured model the server didn't report leads the list so

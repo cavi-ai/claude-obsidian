@@ -6,7 +6,7 @@ import { ClaudeCompanionSettingTab } from "../src/settings";
 import { unavailableStore } from "../src/secrets/store";
 import type ClaudeCompanionPlugin from "../src/main";
 import { fakeSemantic } from "./fakes/semantic";
-import { curatedModels } from "./fakes/curatedModels";
+import { noPrices, reportedCatalogs } from "./fakes/modelCatalogs";
 
 // The initial-release flat shape: data.json *was* the settings object, with
 // keys that have since been renamed (localUtilityEnabled) or removed.
@@ -55,9 +55,8 @@ describe("resolveSettings research model migration", () => {
 });
 
 describe("resolveSettings with legacy configs", () => {
-  it("defaults to Sonnet 5.5 and moves a stored Sonnet 5 selection to it", () => {
-    expect(DEFAULT_SETTINGS.model).toBe("claude-sonnet-5-5");
-    expect(resolveSettings({ settings: { model: "claude-sonnet-5" } } as never).model).toBe("claude-sonnet-5-5");
+  it("starts with no model chosen and keeps a stored choice", () => {
+    expect(resolveSettings(null).model).toBe("");
     expect(resolveSettings({ settings: { model: "claude-opus-4-8" } } as never).model).toBe("claude-opus-4-8");
   });
 
@@ -121,7 +120,7 @@ describe("resolveSettings with legacy configs", () => {
       saveSettings: async () => {},
       onSettingsChanged: () => () => {},
       secrets: () => unavailableStore(),
-      claudeModels: curatedModels,
+      modelCatalogs: reportedCatalogs, modelPrices: noPrices,
       router: () => ({
       chatProvider: () => ({ provider: { id: "anthropic", label: "Claude (Anthropic API)" }, model: "claude-test" }), providerLabel: () => "Claude API", 
         anthropic: { hasCredentials: () => true },

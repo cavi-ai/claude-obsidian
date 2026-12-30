@@ -3,6 +3,7 @@
 import type { HostRecord } from "./integrations/hosts";
 import type { ResearchModel } from "./research/researchModel";
 import { DEFAULT_DEVICE_MODEL } from "./device/models";
+import { MODELS_DEV_URL } from "./models/modelsDev";
 import type { TurnMediaReference, TurnContextAttachments } from "./chat/turnSources";
 import type { CitationTarget } from "./chat/provenance";
 
@@ -55,12 +56,6 @@ export interface ContextToggles {
   searchVault: boolean;
 }
 
-export interface ClaudeModel {
-  id: string;
-  label: string;
-  hint?: string;
-}
-
 export type AuthMode = "apiKey" | "oauthToken" | "environment";
 
 /** Where the "Open" button on an artifact sends it. "obsidian" = in-app fullscreen. */
@@ -97,8 +92,11 @@ export interface PluginSettings {
   oauthToken: string;
   /** Override base URL for the Anthropic API (e.g. a gateway). Empty = api.anthropic.com. */
   baseUrl: string;
+  /** The chosen Claude API model id; empty until the user picks one. */
   model: string;
   customModel: string;
+  /** Price catalog behind the session cost; empty turns price lookups off. */
+  priceCatalogUrl: string;
   maxTokens: number;
   systemPrompt: string;
   /** Where the artifact "Open" button sends a rendered artifact. */
@@ -138,9 +136,11 @@ export interface PluginSettings {
   chatBackend: "claude" | "local" | "auto" | "custom" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
   /** Pinned on-device GPU model. Assets are cached separately on each device. */
   deviceChatModel: string;
+  /** The chosen Claude Code model selector. */
+  claudeCodeModel: string;
   /** Codex CLI model id passed as `-m`; empty lets the CLI pick its own default. */
   codexModel: string;
-  /** OpenCode CLI model id passed as `-m` (e.g. "anthropic/claude-sonnet-5"); empty lets the CLI pick its own default. */
+  /** OpenCode CLI model id passed as `-m` (`provider/model`); empty lets the CLI pick its own default. */
   opencodeModel: string;
   /** Antigravity CLI model id passed as `--model`; empty lets the CLI pick its own default. */
   agyModel: string;
@@ -170,7 +170,7 @@ export interface PluginSettings {
   // ----- semantic search (local embeddings) -----
   /** Build a local vector index so the vault is searchable by meaning. */
   semanticEnabled: boolean;
-  /** Ollama embedding model (e.g. nomic-embed-text). Local + private. */
+  /** Ollama embedding model; empty until one is chosen. Local + private. */
   embeddingModel: string;
   /** Which engine computes embeddings: the bundled in-webview model, Ollama,
    *  or the custom OpenAI-compatible endpoint. */
@@ -326,8 +326,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   authMode: "apiKey",
   oauthToken: "",
   baseUrl: "",
-  model: "claude-sonnet-5-5",
+  model: "",
   customModel: "",
+  priceCatalogUrl: MODELS_DEV_URL,
   maxTokens: 20000,
   systemPrompt:
     "You are Claude, working inside the user's Obsidian vault. Be concise and precise. " +
@@ -352,12 +353,13 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 
   deviceChatModel: DEFAULT_DEVICE_MODEL,
   ollamaHost: "http://localhost:11434",
-  ollamaModel: "llama3.1",
+  ollamaModel: "",
   ollamaUtilityModel: "",
   utilityBackend: "claude",
   classifierBackend: "utility",
   classifierModel: "",
   chatBackend: "claude",
+  claudeCodeModel: "",
   codexModel: "",
   opencodeModel: "",
   agyModel: "",
@@ -374,7 +376,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   zoteroApiKey: "",
 
   semanticEnabled: true,
-  embeddingModel: "nomic-embed-text",
+  embeddingModel: "",
   embeddingEngine: "builtin",
   builtinEmbeddingModel: "builtin:snowflake-arctic-embed-xs",
   /** Set once the built-in embedding-model download prompt has been shown. */
@@ -482,7 +484,7 @@ export interface StreamHandlers {
   onDone?: (full: string) => void;
   onError?: (err: Error) => void;
   /** Token usage reported by the provider (Anthropic only). */
-  onUsage?: (usage: import("./claude/sse").TokenUsage) => void;
+  onUsage?: (usage: import("./usage/tokens").ReportedUsage) => void;
   /** Incremental extended-thinking text (Anthropic, when thinking is on). */
   onThinking?: (delta: string) => void;
   /** A short note on what an agent turn is doing, written between tool calls (requested with `thinkingDisplay: "updates"`). */

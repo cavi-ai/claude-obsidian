@@ -1,6 +1,12 @@
 // Provider-neutral model catalog. A provider adapter reports its models and the optional request
 // fields each one accepts; pickers, request shaping and the context gauge read them from here.
 
+import { distinctModels } from "../providers/localModels";
+import type { TokenUsage } from "../claude/sse";
+import type { ProviderId } from "../providers/types";
+import type { PluginSettings } from "../types";
+import { observedCharsPerToken } from "../usage/tokens";
+
 export type ThinkingMode = "adaptive" | "always" | "budget" | "none";
 
 /** The optional request fields a model accepts, as its provider reported them. */
@@ -42,6 +48,8 @@ export function effortWithThinkingOff(caps: ModelCapabilities, effort: string): 
 export interface ModelInfo {
   id: string;
   label: string;
+  /** The label where the model is set up, such as one with its download size. */
+  setupLabel?: string;
   /** ISO release time. */
   created?: string;
   /** Input context window in tokens. */
@@ -54,7 +62,6 @@ export interface ModelInfo {
 export interface ListedModel {
   id: string;
   label: string;
-  hint?: string;
 }
 
 /** One provider's side of the catalog. */
@@ -65,49 +72,73 @@ export interface ModelSource {
   canDiscover?(): boolean;
   /** Names the endpoint without its credential; null when there is none. */
   scope(): string | null;
+  /** The models a picker offers, in display order. */
   list(): Promise<ModelInfo[]>;
+  /** Models known without asking; listed from the start. */
+  known?(): ModelInfo[];
   /** Maps the ids a provider accepts for one model, such as a dated snapshot, to a single id. */
   canonicalId?(modelId: string): string;
+  /** A source on this machine or network: every refresh asks it, and an empty answer is its list. */
+  readonly live?: true;
 }
 
 export interface CatalogSnapshot {
   scope: string;
   models: ModelInfo[];
+  /** Characters per input token by canonical model id, from the usage the provider last reported. */
+  charsPerToken?: Record<string, number>;
 }
 
-/** Keeps the last reported models on this device, so they are known before the provider answers. */
+/** Keeps the last reported models and token ratios on this device, so they are known before the provider answers. */
 export interface CatalogStore {
   load(): unknown;
   save(snapshot: CatalogSnapshot): void;
 }
 
+export type UsageRecorder = (modelId: string, chars: number, usage: TokenUsage) => void;
+
+/** Chat backends whose models a source reports. */
+export type CatalogBackend = Exclude<PluginSettings["chatBackend"], "auto">;
+
+export type ModelCatalogs = Record<CatalogBackend, ModelCatalog>;
+
+/** The catalog that holds the facts about a chat provider's models; Claude Code runs the Claude API's models. */
+export const FACTS_CATALOG: Partial<Record<ProviderId, CatalogBackend>> = {
+  anthropic: "claude", "claude-cli": "claude", ollama: "local", "openai-compat": "custom",
+};
+
 export interface ModelCatalogDeps {
   source: ModelSource;
-  /** Choices offered until the source has answered for the current identity. */
-  baseline: ListedModel[];
-  /** Orders the picker list from what the source reported and the baseline. */
-  merge(reported: ModelInfo[], baseline: ListedModel[]): ListedModel[];
   store?: CatalogStore;
 }
 
-/** A reported list older than this is fetched again on the next refresh, so models released mid-session appear. */
+/** A reported list or a failed attempt older than this is fetched again on the next refresh, so models released mid-session appear. */
 const STALE_AFTER_MS = 10 * 60_000;
 
 export class ModelCatalog {
-  private listed: ListedModel[];
+  private listed: ListedModel[] = [];
   private loadedFor: string | null = null;
   private loadedAt = 0;
+  /** The last attempt that reported no models, for the current identity. */
+  private failed: { identity: string; at: number } | null = null;
   private inflight: { identity: string; promise: Promise<boolean> } | null = null;
   private reported: CatalogSnapshot | null;
 
   constructor(private deps: ModelCatalogDeps) {
-    this.listed = deps.baseline;
     this.reported = readSnapshot(deps.store?.load());
+    const known = deps.source.known?.();
+    const identity = known ? deps.source.identity() : null;
+    if (known && identity !== null) this.publish(identity, known);
   }
 
-  /** Picker choices: the reported list for the current identity, else the baseline. */
+  /** Picker choices: what the source reported for the current identity, empty until it has answered. */
   models(): ListedModel[] {
-    return this.loadedFor && this.deps.source.canDiscover?.() !== false && this.loadedFor === this.deps.source.identity() ? this.listed : this.deps.baseline;
+    return this.loadedFor && this.deps.source.canDiscover?.() !== false && this.loadedFor === this.deps.source.identity() ? this.listed : [];
+  }
+
+  /** The last attempt for the current identity brought no models. */
+  unavailable(): boolean {
+    return this.failed !== null && this.failed.identity === this.deps.source.identity();
   }
 
   /** What the provider at the current endpoint reported about a model. */
@@ -115,8 +146,21 @@ export class ModelCatalog {
     const reported = this.reported;
     if (!reported || reported.scope !== this.deps.source.scope()) return undefined;
     const id = modelId.trim();
-    const canonical = (value: string): string => this.deps.source.canonicalId?.(value) ?? value;
-    return reported.models.find((model) => model.id === id) ?? reported.models.find((model) => canonical(model.id) === canonical(id));
+    return reported.models.find((model) => model.id === id) ?? reported.models.find((model) => this.canonical(model.id) === this.canonical(id));
+  }
+
+  private canonical(modelId: string): string {
+    return this.deps.source.canonicalId?.(modelId.trim()) ?? modelId.trim();
+  }
+
+  /** The reported label of a model; undefined when the provider did not report it. */
+  label(modelId: string): string | undefined {
+    return this.models().find((model) => model.id === modelId)?.label ?? this.info(modelId)?.label;
+  }
+
+  /** The choices of a setup screen: the listed models under their setup labels. */
+  setupChoices(): ListedModel[] {
+    return this.models().map(({ id, label }) => ({ id, label: this.info(id)?.setupLabel ?? label }));
   }
 
   capabilities(modelId: string): ModelCapabilities {
@@ -133,17 +177,45 @@ export class ModelCatalog {
     return this.info(modelId)?.contextWindow;
   }
 
+  /** Characters per token observed for a model at the current endpoint; undefined before its first reported usage. */
+  charsPerToken(modelId: string): number | undefined {
+    const { reported } = this;
+    const id = this.canonical(modelId);
+    return reported && reported.scope === this.deps.source.scope() && Object.hasOwn(reported.charsPerToken ?? {}, id) ? reported.charsPerToken![id] : undefined;
+  }
+
+  /** Learns characters per input token for requests sent to the current endpoint. */
+  usageRecorder(): UsageRecorder {
+    const scope = this.deps.source.scope();
+    return (modelId, chars, usage) => {
+      if (scope === null || scope !== this.deps.source.scope()) return;
+      const ratio = observedCharsPerToken(chars, usage);
+      if (ratio === null || ratio === this.charsPerToken(modelId)) return;
+      const known = this.reported?.scope === scope ? this.reported : { scope, models: [] };
+      this.reported = { ...known, charsPerToken: { ...known.charsPerToken, [this.canonical(modelId)]: ratio } };
+      try {
+        this.deps.store?.save(this.reported);
+      } catch {
+        // A device cache write must not interrupt the response.
+      }
+    };
+  }
+
   /** Resolves true when the picker list or the reported facts changed. Only reuses a list for the same credential and endpoint. */
   refresh(forRequest = false): Promise<boolean> {
     if (!forRequest && this.deps.source.canDiscover?.() === false) return Promise.resolve(false);
     const identity = this.deps.source.identity();
     const invalidated = this.loadedFor !== null && identity !== this.loadedFor;
     if (invalidated) {
-      this.listed = this.deps.baseline;
+      this.listed = [];
       this.loadedFor = null;
     }
+    if (this.failed && this.failed.identity !== identity) this.failed = null;
     if (identity === null) return Promise.resolve(invalidated);
-    if (identity === this.loadedFor && Date.now() - this.loadedAt < STALE_AFTER_MS) return Promise.resolve(false);
+    if (!this.deps.source.live) {
+      if (identity === this.loadedFor && Date.now() - this.loadedAt < STALE_AFTER_MS) return Promise.resolve(false);
+      if (this.failed && Date.now() - this.failed.at < STALE_AFTER_MS) return Promise.resolve(false);
+    }
     if (this.inflight?.identity === identity) return this.inflight.promise;
     const promise = this.load(identity).then((changed) => changed || invalidated);
     this.inflight = { identity, promise };
@@ -153,27 +225,42 @@ export class ModelCatalog {
   private async load(identity: string): Promise<boolean> {
     try {
       const reported = await this.deps.source.list();
-      if (this.deps.source.identity() !== identity || reported.length === 0) return false;
-      const next = this.deps.merge(reported, this.deps.baseline);
-      let changed = identity !== this.loadedFor || !sameList(this.listed, next);
-      this.listed = next;
-      this.loadedFor = identity;
-      this.loadedAt = Date.now();
-      const scope = this.deps.source.scope();
-      if (scope !== null) {
-        const snapshot: CatalogSnapshot = { scope, models: reported };
-        if (JSON.stringify(snapshot) !== JSON.stringify(this.reported)) {
-          this.reported = snapshot;
-          this.deps.store?.save(snapshot);
-          changed = true;
-        }
+      if (this.deps.source.identity() !== identity) return false;
+      if (reported.length === 0 && !this.deps.source.live) {
+        this.recordFailure(identity);
+        return false;
       }
-      return changed;
+      return this.publish(identity, reported);
     } catch {
+      this.recordFailure(identity);
       return false;
     } finally {
       if (this.inflight?.identity === identity) this.inflight = null;
     }
+  }
+
+  private publish(identity: string, reported: ModelInfo[]): boolean {
+    const next = distinctModels(reported.map(({ id, label }) => ({ id, label })));
+    let changed = identity !== this.loadedFor || !sameList(this.listed, next);
+    this.listed = next;
+    this.loadedFor = identity;
+    this.loadedAt = Date.now();
+    this.failed = null;
+    const scope = this.deps.source.scope();
+    if (scope !== null) {
+      const observed = this.reported?.scope === scope ? this.reported.charsPerToken : undefined;
+      const snapshot: CatalogSnapshot = { scope, models: reported, ...(observed ? { charsPerToken: observed } : {}) };
+      if (JSON.stringify(snapshot) !== JSON.stringify(this.reported)) {
+        this.reported = snapshot;
+        this.deps.store?.save(snapshot);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private recordFailure(identity: string): void {
+    if (this.deps.source.identity() === identity) this.failed = { identity, at: Date.now() };
   }
 }
 
@@ -217,7 +304,13 @@ function readModel(raw: unknown): ModelInfo | null {
 
 function readSnapshot(raw: unknown): CatalogSnapshot | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { scope, models } = raw as Record<string, unknown>;
+  const { scope, models, charsPerToken } = raw as Record<string, unknown>;
   if (typeof scope !== "string" || !Array.isArray(models)) return null;
-  return { scope, models: models.map(readModel).filter((model): model is ModelInfo => model !== null) };
+  const ratios = Object.entries(typeof charsPerToken === "object" && charsPerToken !== null ? charsPerToken : {})
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number" && entry[1] > 0);
+  return {
+    scope,
+    models: models.map(readModel).filter((model): model is ModelInfo => model !== null),
+    ...(ratios.length ? { charsPerToken: Object.fromEntries(ratios) } : {}),
+  };
 }

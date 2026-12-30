@@ -19,6 +19,7 @@ import { OrganizeReviewModal } from "../../src/view/OrganizeReviewModal";
 import { SourceEnrichmentController } from "../../src/sources/controller";
 import * as youtube from "../../src/living/youtube";
 import { optimizeFeature } from "../fakes/view";
+import { CHOSEN_MODEL } from "../fakes/modelCatalogs";
 
 interface PrivateEnrich {
   triageClippings(): Promise<void>;
@@ -280,7 +281,7 @@ describe("source enrichment wiring", () => {
   it("uses one approved Claude selection for both completion and enrichedBy without changing settings", async () => {
     Platform.isMobile = true;
     Platform.isDesktop = false;
-    const { plugin, router } = mobilePlugin();
+    const { plugin, router } = mobilePlugin({ model: CHOSEN_MODEL });
     const complete = vi.spyOn(router, "completeResolved").mockResolvedValue({ text: "{}", provider: router.anthropic });
     const opened = vi.spyOn(ChoiceModal.prototype, "open");
 
@@ -292,7 +293,7 @@ describe("source enrichment wiring", () => {
 
     expect(deps.enrichedBy).toBe("claude");
     expect(complete).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: router.anthropic, model: DEFAULT_SETTINGS.model }),
+      expect.objectContaining({ provider: router.anthropic, model: CHOSEN_MODEL }),
       { system: "sys", user: "private note" },
     );
     expect(plugin.settings.utilityBackend).toBe("ollama");

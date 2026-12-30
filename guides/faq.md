@@ -43,6 +43,7 @@ contact their own configured providers and services.
 | Host | When |
 |---|---|
 | `api.anthropic.com` (or your gateway) | Chat, utility, and cloud-session requests |
+| `models.dev` (or your **Price catalog URL**) | Public model prices when a session cost is about to be shown: once a day, or again after ten minutes when a lookup brought no prices; off when the URL is empty |
 | `localhost:11434` | Your own Ollama server, if enabled |
 | The OpenAI-compatible endpoint you configure | Chat, utility, and embedding requests routed to that endpoint |
 | `huggingface.co` + `cdn.jsdelivr.net` | One-time embedding-model download, only after you click **Download** |
@@ -104,12 +105,13 @@ the current Claude connection. Use the shortcuts below the list to switch the
 same model between Auto, Claude API and Claude Code when available. Wide panes
 offer the same choices in the composer.
 
-Search by name, model ID or provider. A direct API credential adds models from
-the Models API. Desktop CLIs, local endpoints and on-device models have separate
+Search by name, model ID or provider. With a direct API credential the Claude
+list comes from the Models API; on Claude Code it comes from the installed
+command. Other desktop CLIs, local endpoints and on-device models have separate
 lists. Detect keeps your saved model even if the server omits it.
 
 Use **Custom model id** in provider settings for a Claude or gateway model outside
-the built-in list. See [models and authentication](auth.md#models).
+the reported list. See [models and authentication](auth.md#models).
 
 ## Will it change my notes without asking?
 

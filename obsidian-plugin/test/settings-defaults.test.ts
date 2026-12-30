@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/types";
+import { CODECS } from "../src/settingsItems/codecs";
 import { DISCOVERY_CACHE_HOURS, DISCOVERY_EXPANSION_LIMIT, DISCOVERY_MAX_RESULTS } from "../src/discovery/limits";
 import { ARTIFACT_HEIGHT } from "../src/artifacts/renderInline";
 import { CLOUD_ROUTINE_BETA_HEADER } from "../src/cloud/routines";
@@ -77,12 +78,24 @@ describe("ontology defaults", () => {
   });
 });
 
+describe("model defaults", () => {
+  it("chooses no model on any backend that reports its own", () => {
+    const { model, customModel, ollamaModel, ollamaUtilityModel, embeddingModel, openaiCompatModel, openaiCompatEmbeddingModel } = DEFAULT_SETTINGS;
+    expect([model, customModel, ollamaModel, ollamaUtilityModel, embeddingModel, openaiCompatModel, openaiCompatEmbeddingModel].filter(Boolean)).toEqual([]);
+  });
+
+  it.each(["ollamaModel", "embeddingModel"])("stores an emptied %s as empty", (key) => {
+    const settings = { ...DEFAULT_SETTINGS, [key]: "saved" };
+    CODECS[key]!.write(settings, "  ");
+    expect(CODECS[key]!.read(settings)).toBe("");
+  });
+});
+
 describe("embedding engine defaults", () => {
   it("built-in engine, semantic search on with a one-time download prompt", () => {
     expect(DEFAULT_SETTINGS.embeddingEngine).toBe("builtin");
     expect(DEFAULT_SETTINGS.semanticEnabled).toBe(true);
     expect(DEFAULT_SETTINGS.semanticModelPrompted).toBe(false);
-    expect(DEFAULT_SETTINGS.embeddingModel).toBe("nomic-embed-text"); // still the Ollama model
   });
 });
 

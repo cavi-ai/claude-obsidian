@@ -62,7 +62,7 @@ async function turn(over: Partial<PluginSettings>, streams: string[] = [], after
   chat.mode.setCapable(true);
   const host = {
     settings,
-    claudeModels: () => catalog,
+    modelCatalogs: () => ({ claude: catalog }),
     router: () => ({ anthropic: provider, chatProvider: () => ({ provider, model: MODEL }), chatCapabilities: () => ({ cli: false }) }),
     composeSystemPrompt: () => "system",
     externalMcpTools: async () => [],

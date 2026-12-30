@@ -14,7 +14,7 @@ import { opencodeBackend } from "../cli/backends/opencode";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliRuntime } from "../cli/runtime";
 import { readAnthropicEnv, type AnthropicEnv } from "./env";
-import { resolveModelId } from "../claude/models";
+import { modelMissing, resolveModelId } from "../claude/models";
 import type { ModelCapabilities } from "../models/catalog";
 import {
   resolveUtilityForRuntime as applyUtilityRuntimePolicy,
@@ -174,9 +174,9 @@ export class ProviderRouter {
 
   private static readonly cliBackends: Record<CliBackendId, CliBackend> = { "claude-cli": claudeBackend, "codex-cli": codexBackend, "opencode-cli": opencodeBackend, "agy-cli": agyBackend };
 
-  /** The chat-model id configured for a CLI backend (claude uses the shared model picker; codex/opencode/agy have their own fields, "" meaning let the CLI default). */
+  /** The chat model configured for the selected CLI backend. */
   private cliModel(id: CliBackendId): string {
-    if (id === "claude-cli") return resolveModelId(this.settings.model, this.settings.customModel);
+    if (id === "claude-cli") return this.settings.claudeCodeModel.trim();
     if (id === "codex-cli") return this.settings.codexModel;
     if (id === "agy-cli") return this.settings.agyModel;
     return this.settings.opencodeModel;
@@ -272,7 +272,7 @@ export class ProviderRouter {
     const selection = this.researchSelection();
     if (!selection) return { model: "off", providerLabel: "Off", modelId: "", available: true };
     const { provider, model } = selection;
-    return { model: this.settings.researchModel, providerLabel: this.providerLabel(provider), modelId: model, available: provider.hasCredentials() };
+    return { model: this.settings.researchModel, providerLabel: this.providerLabel(provider), modelId: model, available: provider.hasCredentials(), ...(modelMissing(provider.id, model) ? { needsModel: true } : {}) };
   }
 
   /** Resolve the configured utility backend against mobile endpoint reachability and session consent. */

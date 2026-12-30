@@ -43,7 +43,7 @@ describe("a declined request outside chat", () => {
 
   it.each(["buffered", "cancellable"])("fails a %s utility completion with the category and explanation", async (kind) => {
     streamed(async () => declinedStream());
-    const router = new ProviderRouter({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-test" });
+    const router = new ProviderRouter({ ...DEFAULT_SETTINGS, apiKey: "sk-ant-api-test", model: request.model });
     const signal = kind === "cancellable" ? { signal: new AbortController().signal } : {};
     await expect(router.completeResolved(router.resolve("utility"), { system: "s", user: "u", maxTokens: 10, ...signal })).rejects.toThrow(DECLINED);
   });

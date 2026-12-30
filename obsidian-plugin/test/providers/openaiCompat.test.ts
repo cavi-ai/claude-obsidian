@@ -61,6 +61,20 @@ describe("OpenAICompatProvider — complete", () => {
   });
 });
 
+describe("OpenAICompatProvider — no chosen model", () => {
+  it("asks for a model instead of sending a request without one", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const provider = new OpenAICompatProvider("http://x", " ", "");
+    const errors: string[] = [];
+    await provider.stream(req, { onText: () => {}, onError: (e) => errors.push(e.message) });
+    expect(errors).toEqual([expect.stringMatching(/^No endpoint model selected/)]);
+    await expect(provider.complete(req)).rejects.toThrow(/^No endpoint model selected/);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("OpenAICompatProvider — stream", () => {
   function sseResponse(chunks: string[]): Response {
     const encoded = chunks.map((c) => new TextEncoder().encode(c));

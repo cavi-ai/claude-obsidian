@@ -21,8 +21,7 @@ import { type MediaAttachment } from "../context/attachments";
 import { type AtItem } from "../context/atMention";
 import { type ChatProject } from "../projects/model";
 import { credentialSetupInputs, needsCredentialSetup } from "../providers/setupState";
-import { EMPTY_SESSION, type SessionUsage } from "../usage/tokens";
-import { type TokenUsage } from "../claude/sse";
+import { EMPTY_SESSION, type ReportedUsage, type SessionUsage } from "../usage/tokens";
 import type { CompanionWorkspaceCard } from "./companionWorkspace";
 import { quickNotice, CompanionNotice as Notice } from "../notice";
 import { ComposerContextManager } from "./ComposerContextManager";
@@ -95,8 +94,8 @@ export class ChatView extends ItemView {
   private get session(): SessionUsage { return this.turn.session; }
   private set session(v: SessionUsage) { this.turn.session = v; }
   /** Usage for the in-flight turn; folded into the session once on completion. */
-  private get _turnUsage(): TokenUsage | null { return this.turn.turnUsage; }
-  private set _turnUsage(v: TokenUsage | null) { this.turn.turnUsage = v; }
+  private get _turnUsage(): ReportedUsage[] { return this.turn.turnUsage; }
+  private set _turnUsage(v: ReportedUsage[]) { this.turn.turnUsage = v; }
   /** Per-session chat controls (model, thinking, effort, temp, max). */
   private get controls(): ChatControls { return this.chat.controls; }
   private set controls(v: ChatControls) { this.chat.controls = v; }
@@ -160,6 +159,7 @@ export class ChatView extends ItemView {
       hasMessages: () => this.messages.length > 0,
       renderEmptyState: () => this.renderEmptyState(),
       refreshModelLabel: () => this.refreshModelLabel(),
+      chooseModel: () => this.openModelMenu(),
       openSettings: () => this.openSettings(),
       openWizard: () => {
         const onboarding = (plugin as { onboarding?: () => { openSetupWizard?: () => void } }).onboarding?.();
@@ -272,6 +272,7 @@ export class ChatView extends ItemView {
       agentTurn: (...args) => this.runners.agentTurn(...args),
       streamTurn: (...args) => this.runners.streamTurn(...args),
       refreshBackendPill: () => { void this.refreshBackendPill(); },
+      chooseModel: () => this.openModelMenu(),
       refreshTabTitle: () => this.refreshTabTitle(),
       setSending: (sending) => this.setSending(sending),
       clearInterruptedTurnRow: () => this.transcript.clearInterruptedTurnRow(),
@@ -454,7 +455,7 @@ export class ChatView extends ItemView {
   private attachLiveTurn(conversationId: string, turnId: string): void {
     this.currentTurn = { conversationId, turnId };
     this.setSending(true);
-    this._turnUsage = null;
+    this._turnUsage = [];
     const { bubble, body } = this.transcript.createAssistantBubble();
     const wantThinking = !!(this.controls?.thinking && this.controls?.showThinking);
     this.turnRenderUnsubscribe = this.transcript.startTurnRendering(conversationId, bubble, body, wantThinking, this.plugin.turnService());

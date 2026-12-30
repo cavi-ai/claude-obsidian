@@ -29,6 +29,7 @@ The simple path on every device is an Anthropic API key:
    to the [Anthropic Console](https://console.anthropic.com/settings/keys) if you need one.
 3. Click **Connect** or press **Enter**, then read the connection result. A failed
    check leaves the card visible with its error.
+4. Choose a model from the list that opens. Chat asks for one until you do.
 
 Use **Guided setup…** to walk through provider selection and live verification, or **Other connections…** for advanced connection settings.
 
