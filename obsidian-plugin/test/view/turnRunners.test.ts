@@ -8,6 +8,7 @@ import type { CompletionRequest, ToolUseBlock } from "../../src/providers/types"
 import { ChatSession } from "../../src/view/chat/chatSession";
 import { TurnRunners, type TurnRunnersDeps, type TurnRunnersHost } from "../../src/view/chat/turnRunners";
 import { foldUsage, type ReportedUsage } from "../../src/usage/tokens";
+import { ModelCatalog } from "../../src/models/catalog";
 import { catalogsListing, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
 
 vi.mock("../../src/providers/chatTurn", async (importOriginal) => ({
@@ -245,6 +246,43 @@ describe("TurnRunners token ratios", () => {
     expect(catalogs.local.charsPerToken("local-model")).toBe(4);
     expect(catalogs.claude.charsPerToken("local-model")).toBeUndefined();
     expect(onUsage).toHaveBeenCalledWith({ input_tokens: 10, request: { provider: "ollama", model: "local-model" } });
+  });
+
+  it("still completes a stream and reports usage when usage storage throws", async () => {
+    const r = rig();
+    const catalogs = await listed(r);
+    const save = vi.fn(() => { throw new Error("Storage quota exceeded"); });
+    catalogs.claude = new ModelCatalog({
+      source: { identity: () => "api", scope: () => "api", list: async () => [] },
+      store: { load: () => null, save },
+    });
+    const onUsage = vi.fn();
+    vi.mocked(streamAttempt).mockImplementationOnce(async (_provider, _request, h) => {
+      h.onUsage?.({ input_tokens: 10 });
+      return { text: "answer", trace: [] };
+    });
+    await expect(r.runners.streamTurn("claude", [{ role: "user", content: "x".repeat(34) }], { ...handlers, onUsage }, new AbortController().signal))
+      .resolves.toEqual({ text: "answer", trace: [] });
+    expect(save).toHaveBeenCalledOnce();
+    expect(catalogs.claude.charsPerToken(THINKING_MODEL)).toBe(4);
+    expect(onUsage).toHaveBeenCalledWith({ input_tokens: 10, request: { provider: "anthropic", model: THINKING_MODEL } });
+  });
+
+  it("discards a token sample if its endpoint changed while the stream was pending", async () => {
+    const r = rig();
+    const catalogs = await listed(r);
+    let endpoint = "first";
+    catalogs.claude = new ModelCatalog({ source: { identity: () => endpoint, scope: () => endpoint, list: async () => [] } });
+    const onUsage = vi.fn();
+    vi.mocked(streamAttempt).mockImplementationOnce(async (_provider, _request, h) => {
+      endpoint = "second";
+      h.onUsage?.({ input_tokens: 10 });
+      return { text: "answer", trace: [] };
+    });
+    await expect(r.runners.streamTurn("claude", [{ role: "user", content: "x".repeat(34) }], { ...handlers, onUsage }, new AbortController().signal))
+      .resolves.toEqual({ text: "answer", trace: [] });
+    expect(catalogs.claude.charsPerToken(THINKING_MODEL)).toBeUndefined();
+    expect(onUsage).toHaveBeenCalledWith({ input_tokens: 10, request: { provider: "anthropic", model: THINKING_MODEL } });
   });
 
   it("pairs each agent request's own characters with its own usage", async () => {

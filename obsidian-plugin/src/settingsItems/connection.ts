@@ -211,7 +211,14 @@ export function connectionItems(ctx: ConnectionItemsContext): SettingGroupItem[]
     {
       name: "Custom model id",
       desc: "Optional. Overrides the dropdown — useful for a gateway name or a model the list leaves out.",
+      visible: () => Platform.isMobile || plugin.settings.chatBackend !== "claude-cli",
       control: { type: "text", key: "customModel", placeholder: "Model id" },
+    },
+    {
+      name: "Custom model id",
+      desc: "Enter a Claude Code model selector.",
+      visible: () => !Platform.isMobile && plugin.settings.chatBackend === "claude-cli",
+      control: { type: "text", key: "claudeCodeModel", placeholder: "Model id" },
     },
     {
       name: "Price catalog URL",

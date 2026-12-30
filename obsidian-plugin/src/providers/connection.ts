@@ -114,8 +114,9 @@ export class ConnectionController {
       catch { throw new Error("Could not save or restore the connection settings. Check storage and retry."); }
       throw error;
     }
-    const usesClaudeModel = settings.chatBackend === "claude" || settings.chatBackend === "claude-cli" || settings.chatBackend === "auto";
-    const ready = !usesClaudeModel || resolveModelId(settings.model, settings.customModel) !== "";
+    const ready = settings.chatBackend === "claude-cli" ? settings.claudeCodeModel.trim() !== ""
+      : settings.chatBackend === "claude" || settings.chatBackend === "auto" ? resolveModelId(settings.model, settings.customModel) !== ""
+      : true;
     return { ok: true, detail: ready ? "Connected. Ready to chat." : "Connected. Choose a model to start chatting." };
   }
 }

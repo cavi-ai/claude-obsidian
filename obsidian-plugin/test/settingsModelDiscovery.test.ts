@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingGroupItem } from "obsidian";
 import { ButtonComponent, FakeElement, Setting } from "./fakes/obsidian";
 import { catalogOver } from "./fakes/modelsApi";
-import { catalogsOver, reportedCatalogs } from "./fakes/modelCatalogs";
+import { catalogsListing, catalogsOver, reportedCatalogs } from "./fakes/modelCatalogs";
 import { OllamaProvider } from "../src/providers/ollama";
 import { OpenAICompatProvider } from "../src/providers/openaiCompat";
 import { claudeModelItem } from "../src/settingsItems/cliModels";
@@ -189,5 +189,23 @@ describe("settings model discovery", () => {
     expect(options(row)).not.toContain("claude-gateway-a");
     expect(options(row)).toContain("claude-saved");
     expect(row.settingEl.querySelector("select")?.value).toBe("claude-saved");
+  });
+
+  it("saves a Claude Code model separately from the API model in the connection settings", async () => {
+    const host = settingsHost();
+    Object.assign(host.settings, { chatBackend: "claude-cli", model: "api-model" });
+    const catalogs = await catalogsListing({ "claude-cli": [{ id: "opus[1m]", label: "Opus (1M context)" }] });
+    const plugin = { ...host, modelCatalogs: () => catalogs };
+    const row = render(claudeModelItem({ plugin } as unknown as ConnectionItemsContext));
+    const select = row.settingEl.querySelector("select")!;
+    expect(options(row)).toEqual(["", "opus[1m]"]);
+    select.value = "opus[1m]";
+    select.dispatchEvent({ type: "change" });
+    expect(host.settings).toMatchObject({ model: "api-model", claudeCodeModel: "opus[1m]" });
+
+    host.settings.chatBackend = "claude";
+    await host.saveSettings();
+    expect(select.value).toBe("api-model");
+    expect(options(row)).not.toContain("opus[1m]");
   });
 });

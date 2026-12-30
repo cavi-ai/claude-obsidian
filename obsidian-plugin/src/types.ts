@@ -89,7 +89,7 @@ export interface PluginSettings {
   oauthToken: string;
   /** Override base URL for the Anthropic API (e.g. a gateway). Empty = api.anthropic.com. */
   baseUrl: string;
-  /** The chosen Claude model id; empty until the user picks one. */
+  /** The chosen Claude API model id; empty until the user picks one. */
   model: string;
   customModel: string;
   /** Price catalog behind the session cost; empty turns price lookups off. */
@@ -133,6 +133,8 @@ export interface PluginSettings {
   chatBackend: "claude" | "local" | "auto" | "custom" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
   /** Pinned on-device GPU model. Assets are cached separately on each device. */
   deviceChatModel: string;
+  /** The chosen Claude Code model selector. */
+  claudeCodeModel: string;
   /** Codex CLI model id passed as `-m`; empty lets the CLI pick its own default. */
   codexModel: string;
   /** OpenCode CLI model id passed as `-m` (`provider/model`); empty lets the CLI pick its own default. */
@@ -348,6 +350,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   classifierBackend: "utility",
   classifierModel: "",
   chatBackend: "claude",
+  claudeCodeModel: "",
   codexModel: "",
   opencodeModel: "",
   agyModel: "",

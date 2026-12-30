@@ -61,7 +61,7 @@ describe("shared backend and model catalog", () => {
   });
 
   it.each(["auto", "claude", "claude-cli", "codex-cli", "opencode-cli", "agy-cli", "local", "custom", "device"] as const)("keeps all configured routes reachable from %s", (chatBackend) => {
-    const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend, openaiCompatHost: "http://model.example/v1", openaiCompatModel: "my/endpoint", codexModel: "my-codex", opencodeModel: "provider/custom", ollamaModel: "my-ollama" };
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend, openaiCompatHost: "http://model.example/v1", openaiCompatModel: "my/endpoint", claudeCodeModel: "code-model", codexModel: "my-codex", opencodeModel: "provider/custom", ollamaModel: "my-ollama" };
     const groups = modelCatalog({ settings, claudeModel: "custom-claude", isMobile: false, availableCli: [...cli], reported: { device: reportedCatalogs().device.models() } });
     expect(groups.map(group => group.backend)).toEqual(["auto", "claude", ...cli, "local", "custom", "device"]);
     const values = groups.flatMap(group => group.choices.map(choice => choice.value));
@@ -69,7 +69,7 @@ describe("shared backend and model catalog", () => {
     expect(values).toContain("codex-cli:my-codex");
     expect(values).toContain("opencode-cli:provider/custom");
     expect(values).toContain("custom:my/endpoint");
-    expect(values).toContain("claude-cli:custom-claude");
+    expect(values).toContain("claude-cli:code-model");
   });
 
   it("merges detected values with configured models without duplicates", () => {
@@ -99,6 +99,15 @@ describe("shared backend and model catalog", () => {
     expect(prompts().map(option => option.getAttribute("value"))).toEqual(["claude-cli:"]);
     reconcileModelOptions(select as unknown as HTMLSelectElement, picker, "claude-cli:code-model");
     expect(prompts()).toHaveLength(0);
+  });
+
+  it("links back to the configured API model from a Claude Code variant", () => {
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli" as const, model: "api-model", claudeCodeModel: "opus[1m]" };
+    const groups = modelCatalog({ settings, claudeModel: "api-model", isMobile: false }, "picker");
+    expect(selectedModelValue(settings, "api-model", false)).toBe("claude-cli:opus[1m]");
+    expect(groups[0]?.choices.map(c => c.value)).toEqual(["claude-cli:opus[1m]"]);
+    expect(groups[1]?.choices.map(c => c.value)).toEqual(["auto:api-model", "claude:api-model"]);
+    expect(selectedModelValue(settings, "api-model", true)).toBe("claude:api-model");
   });
 
   it("prompts for a model on Ollama until one is chosen", () => {

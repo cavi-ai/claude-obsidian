@@ -87,7 +87,8 @@ export class CompanionShell {
     const router = this.deps.router();
     const activeBackend = router.chatBackend;
     const claudeModel = resolveModelId(this.settings.model, this.settings.customModel);
-    const chatModel = activeBackend === "codex-cli" ? (this.settings.codexModel || "Codex default")
+    const chatModel = activeBackend === "claude-cli" ? (this.settings.claudeCodeModel.trim() || NO_MODEL_SELECTED)
+      : activeBackend === "codex-cli" ? (this.settings.codexModel || "Codex default")
       : activeBackend === "opencode-cli" ? (this.settings.opencodeModel || "OpenCode default")
       : activeBackend === "agy-cli" ? (this.settings.agyModel || "Antigravity default")
       : activeBackend === "local" ? this.settings.ollamaModel || NO_MODEL_SELECTED

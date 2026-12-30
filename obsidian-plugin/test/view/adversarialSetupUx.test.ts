@@ -229,10 +229,10 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
   });
 
   it.each([
-    { how: "picks a reported model", field: ".cc-wizard-model-select", event: "change", id: CHOSEN_MODEL, saved: { model: CHOSEN_MODEL, customModel: "" } },
-    { how: "types a model id", field: ".cc-wizard-model-input", event: "input", id: "gateway/model", saved: { model: "", customModel: "gateway/model" } },
-  ])("asks for a model after connecting Claude Code and starts chat once the user $how", async ({ field, event, id, saved }) => {
-    const env = createWizardEnv({ claudeSignedIn: true });
+    { how: "picks a reported model", field: ".cc-wizard-model-select", event: "change", id: CHOSEN_MODEL },
+    { how: "types a model id", field: ".cc-wizard-model-input", event: "input", id: "gateway/model" },
+  ])("asks for a model after connecting Claude Code and starts chat once the user $how", async ({ field, event, id }) => {
+    const env = createWizardEnv({ claudeSignedIn: true, settings: { model: "api-model" } });
     const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
     modal.open();
     const content = modal.contentEl as unknown as FakeElement;
@@ -251,7 +251,7 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     expect(finish.disabled).toBe(false);
     finish.dispatchEvent({ type: "click" });
     await vi.waitFor(() => expect(env.activateChat).toHaveBeenCalledTimes(1));
-    expect(env.settings).toMatchObject(saved);
+    expect(env.settings).toMatchObject({ claudeCodeModel: id, model: "api-model", customModel: "" });
     expect(env.saveSettings).toHaveBeenCalledTimes(2);
   });
 

@@ -93,6 +93,8 @@ export interface CatalogStore {
   save(snapshot: CatalogSnapshot): void;
 }
 
+export type UsageRecorder = (modelId: string, chars: number, usage: TokenUsage) => void;
+
 /** Chat backends whose models a source reports. */
 export type CatalogBackend = Exclude<PluginSettings["chatBackend"], "auto">;
 
@@ -174,14 +176,21 @@ export class ModelCatalog {
     return reported && reported.scope === this.deps.source.scope() && Object.hasOwn(reported.charsPerToken ?? {}, id) ? reported.charsPerToken![id] : undefined;
   }
 
-  /** Learns a model's characters per token from the input tokens its provider reported for a request of `chars` characters. */
-  recordUsage(modelId: string, chars: number, usage: TokenUsage): void {
+  /** Learns characters per input token for requests sent to the current endpoint. */
+  usageRecorder(): UsageRecorder {
     const scope = this.deps.source.scope();
-    const ratio = observedCharsPerToken(chars, usage);
-    if (scope === null || ratio === null || ratio === this.charsPerToken(modelId)) return;
-    const known = this.reported?.scope === scope ? this.reported : { scope, models: [] };
-    this.reported = { ...known, charsPerToken: { ...known.charsPerToken, [this.canonical(modelId)]: ratio } };
-    this.deps.store?.save(this.reported);
+    return (modelId, chars, usage) => {
+      if (scope === null || scope !== this.deps.source.scope()) return;
+      const ratio = observedCharsPerToken(chars, usage);
+      if (ratio === null || ratio === this.charsPerToken(modelId)) return;
+      const known = this.reported?.scope === scope ? this.reported : { scope, models: [] };
+      this.reported = { ...known, charsPerToken: { ...known.charsPerToken, [this.canonical(modelId)]: ratio } };
+      try {
+        this.deps.store?.save(this.reported);
+      } catch {
+        // A device cache write must not interrupt the response.
+      }
+    };
   }
 
   /** Resolves true when the picker list or the reported facts changed. Only reuses a list for the same credential and endpoint. */

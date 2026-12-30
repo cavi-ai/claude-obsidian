@@ -161,7 +161,7 @@ describe("Desktop chat header polish", () => {
       return (view.contentEl as unknown as FakeElement).querySelector(".cc-usage-text")?.textContent;
     };
     expect(estimate()).toMatch(/^~1\.4M \/ 1\.0M ctx/);
-    catalogs.claude.recordUsage(CHOSEN_MODEL, 8000, { input_tokens: 1000 });
+    catalogs.claude.usageRecorder()(CHOSEN_MODEL, 8000, { input_tokens: 1000 });
     expect(estimate()).toMatch(/^~50\dk \/ 1\.0M ctx/);
   });
 

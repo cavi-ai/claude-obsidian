@@ -40,6 +40,7 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   classifierModel: "advanced",
   chatBackend: "basic",
   deviceChatModel: "basic",
+  claudeCodeModel: "advanced",
   codexModel: "advanced",
   opencodeModel: "advanced",
   agyModel: "advanced",

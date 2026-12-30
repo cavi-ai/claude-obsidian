@@ -61,7 +61,7 @@ export async function seedVault(vault: string, ports: StubPorts, options: Scenar
   // An endpoint host with no model id is the reported bug's starting state.
   const endpoint = options.endpointModels === undefined ? {} : { openaiCompatHost: `http://127.0.0.1:${ports.endpointPort}`, openaiCompatModel: "" };
   // The live binary 404s on a placeholder model id; a live spec picks one from the reported list.
-  const modelFields = live ? {} : { model: "e2e-model", customModel: "" };
+  const modelFields = live ? {} : { model: "e2e-model", customModel: "", ...(claudeCli ? { claudeCodeModel: "e2e-model" } : {}) };
   // The embed stub answers /api/embed with a deterministic vector so the built-in
   // engine can be pointed at "ollama" without a real Ollama install.
   const embed = !options.embedStub ? {} : { embeddingEngine: "ollama", ollamaHost: `http://127.0.0.1:${ports.embedPort}`, embeddingModel: "stub-embed", semanticEnabled: true };

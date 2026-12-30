@@ -65,7 +65,7 @@ interface WizardDrafts {
   epKey: string;
   deviceModel: string;
   cliModelDraft: Record<string, string>;
-  claudeModel: string;
+  claudeModels: Record<"claude" | "claude-cli", string>;
   summary: string;
 }
 
@@ -130,7 +130,7 @@ export class ProviderSetupWizardModal extends Modal {
         "agy-cli": s.agyModel,
         "opencode-cli": s.opencodeModel,
       },
-      claudeModel: resolveModelId(s.model, s.customModel),
+      claudeModels: { claude: resolveModelId(s.model, s.customModel), "claude-cli": s.claudeCodeModel },
       summary: "",
     };
   }
@@ -289,8 +289,9 @@ export class ProviderSetupWizardModal extends Modal {
     const { st, contentEl, deps } = this;
     const body = div(contentEl, "cc-wizard-body");
     const summary = div(body, "cc-wizard-summary", { role: "status" });
-    const picksModel = st.selected === "claude" || st.selected === "claude-cli";
-    summary.createEl("h3", { text: picksModel && !st.claudeModel ? "✓ Connected" : "✓ Connected and ready" });
+    const backend = st.selected;
+    const picksModel = backend === "claude" || backend === "claude-cli";
+    summary.createEl("h3", { text: picksModel && !st.claudeModels[backend] ? "✓ Connected" : "✓ Connected and ready" });
     summary.createEl("p", { text: st.summary || "Your chat provider is verified and active." });
     const footer = div(contentEl, "cc-wizard-footer");
     if (!(deps.isMobile?.() ?? false) && deps.openDesktopIntegrations) {
@@ -303,29 +304,33 @@ export class ProviderSetupWizardModal extends Modal {
     }
     const finish = makeBtn(footer, "mod-cta cc-wizard-finish", "Start chatting", () => {
       this.runStepAction(body, footer, status, "Saving…", async () => {
-        const id = st.claudeModel.trim();
-        const { model, customModel } = deps.settings();
-        if (id !== resolveModelId(model, customModel)) {
-          const saved = await commitSettingsWithRollback(this.controllerDeps(), modelSelection(id, catalog.models().some((listed) => listed.id === id)));
+        const id = st.claudeModels[backend].trim();
+        const { model, customModel, claudeCodeModel } = deps.settings();
+        const current = backend === "claude-cli" ? claudeCodeModel : resolveModelId(model, customModel);
+        if (id !== current) {
+          const patch = backend === "claude-cli"
+            ? { claudeCodeModel: id }
+            : modelSelection(id, catalog.models().some((listed) => listed.id === id));
+          const saved = await commitSettingsWithRollback(this.controllerDeps(), patch);
           if (!saved.ok) { if (!saved.aborted) fail(status, saved.detail); return; }
         }
         start();
       });
     });
-    const catalog = deps.modelCatalogs()[st.selected === "claude-cli" ? "claude-cli" : "claude"];
-    const pick = (id: string): void => { st.claudeModel = id; finish.disabled = !id.trim(); };
+    const catalog = deps.modelCatalogs()[backend];
+    const pick = (id: string): void => { st.claudeModels[backend] = id; finish.disabled = !id.trim(); };
     const select = makeSel(body, "Model", "cc-wizard-model-select", [], "", (id) => { custom.value = ""; pick(id); });
     const custom = makeInp(body, "Or enter a model id", "cc-wizard-model-input", "text", "Model id", "", (id) => { select.value = ""; pick(id); });
     const status = div(body, "cc-wizard-status", { role: "status" });
     const fill = (): void => {
       select.empty();
       select.createEl("option", { text: `${CHOOSE_MODEL}…`, attr: { value: "" } });
-      const chosen = custom.value ? "" : st.claudeModel;
+      const chosen = custom.value ? "" : st.claudeModels[backend];
       for (const model of distinctModels([...catalog.models(), { id: chosen, label: catalog.label(chosen) ?? chosen }])) select.createEl("option", { text: model.label, attr: { value: model.id } });
       select.value = chosen;
     };
     fill();
-    pick(st.claudeModel);
+    pick(st.claudeModels[backend]);
     status.setText("Loading models…");
     void catalog.refresh().then(() => {
       if (st.closed || st.step !== 3) return;

@@ -172,9 +172,9 @@ export class ProviderRouter {
 
   private static readonly cliBackends: Record<CliBackendId, CliBackend> = { "claude-cli": claudeBackend, "codex-cli": codexBackend, "opencode-cli": opencodeBackend, "agy-cli": agyBackend };
 
-  /** The chat-model id configured for a CLI backend (claude uses the shared model picker; codex/opencode/agy have their own fields, "" meaning let the CLI default). */
+  /** The chat model configured for the selected CLI backend. */
   private cliModel(id: CliBackendId): string {
-    if (id === "claude-cli") return resolveModelId(this.settings.model, this.settings.customModel);
+    if (id === "claude-cli") return this.settings.claudeCodeModel.trim();
     if (id === "codex-cli") return this.settings.codexModel;
     if (id === "agy-cli") return this.settings.agyModel;
     return this.settings.opencodeModel;

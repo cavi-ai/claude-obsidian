@@ -6,7 +6,7 @@ import type { Conversation } from "../../conversations/store";
 import { SessionDropdown } from "./SessionDropdown";
 import { modelLabel, modelSelection, resolveModelId } from "../../claude/models";
 import { DEVICE_MAX_INPUT_TOKENS, DEVICE_MAX_OUTPUT_TOKENS } from "../../device/models";
-import { activeClaudeCatalog, CHOOSE_MODEL, MODEL_BACKEND_LABELS, ModelCatalogSource } from "./modelCatalog";
+import { CHOOSE_MODEL, MODEL_BACKEND_LABELS, ModelCatalogSource } from "./modelCatalog";
 import { ModelPickerModal } from "../ModelPickerModal";
 import { chatBackendForRuntime } from "../../providers/runtimeBackend";
 import { cliEntries } from "./cliEntries";
@@ -159,7 +159,7 @@ export class HeaderControls {
     const caps = this.plugin.router().chatCapabilities();
     const local = caps.local;
     const claude = provider.id === "anthropic" || provider.id === "claude-cli";
-    const model = claude ? this.controls?.model || resolvedModel : resolvedModel;
+    const model = provider.id === "anthropic" ? this.controls?.model || resolvedModel : resolvedModel;
     const device = provider.id === "device";
     const configuredOutput = this.controls?.maxTokens ?? this.plugin.settings.maxTokens;
     const reserved = device ? Math.min(configuredOutput, DEVICE_MAX_OUTPUT_TOKENS) : configuredOutput;
@@ -394,12 +394,15 @@ export class HeaderControls {
     const route = value.substring(0, split);
     const id = value.slice(split + 1);
     if (Platform.isMobile && route.endsWith("-cli")) return;
-    if (route === "auto" || route === "claude" || route === "claude-cli") {
+    if (route === "claude-cli") {
+      settings.claudeCodeModel = id;
+      settings.chatBackend = route;
+    } else if (route === "auto" || route === "claude") {
       // The mobile API fallback can change models while preserving the synced CLI preference.
       if (route !== chatBackendForRuntime(settings.chatBackend, Platform.isMobile)) settings.chatBackend = route;
       if (id) this.controls.model = id;
       if (id && id !== settings.customModel.trim()) {
-        const reported = id === settings.model || activeClaudeCatalog(this.plugin.modelCatalogs(), settings.chatBackend, Platform.isMobile).models().some(model => model.id === id);
+        const reported = id === settings.model || this.plugin.modelCatalogs().claude.models().some(model => model.id === id);
         Object.assign(settings, modelSelection(id, reported));
       }
     } else if (route === "codex-cli" || route === "opencode-cli" || route === "agy-cli") {

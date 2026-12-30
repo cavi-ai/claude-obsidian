@@ -399,7 +399,7 @@ const cliRuntime = (loggedIn: boolean, method = "claude.ai") => ({
 
 describe("ProviderRouter — claude-cli backend", () => {
   it("routes chat to the CLI provider on desktop and flips capabilities.cli once signed in", async () => {
-    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", model: CHOSEN_MODEL }), undefined, { cliRuntime: cliRuntime(true) });
+    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", claudeCodeModel: CHOSEN_MODEL }), undefined, { cliRuntime: cliRuntime(true) });
     expect(r.chatProvider().provider.id).toBe("claude-cli");
     expect(r.chatCapabilities().cli).toBe(false);
     await r.claudeCli.refresh();
@@ -442,10 +442,15 @@ describe("ProviderRouter — claude-cli backend", () => {
     const local = new ProviderRouter(settings({ chatBackend: "local" }));
     expect(local.chatCapabilities()).toEqual({ agentActions: false, claudeControls: false, metered: false, local: true, cli: false });
   });
-  it("never routes utility work to the CLI", async () => {
-    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", utilityBackend: "claude" }), undefined, { cliRuntime: cliRuntime(true) });
+  it("keeps a CLI-only model out of API utility, research, and mobile chat", async () => {
+    const s = settings({ chatBackend: "claude-cli", claudeCodeModel: "opus[1m]", model: CHOSEN_MODEL, utilityBackend: "claude", researchModel: "claude" });
+    const r = new ProviderRouter(s, undefined, { cliRuntime: cliRuntime(true) });
     await r.claudeCli.refresh();
-    expect(r.resolve("utility").provider.id).toBe("anthropic");
+    expect(r.chatProvider().model).toBe("opus[1m]");
+    expect(r.resolve("utility")).toEqual({ provider: r.anthropic, model: CHOSEN_MODEL });
+    expect(r.researchSelection()).toEqual({ provider: r.anthropic, model: CHOSEN_MODEL });
+    const mobile = new ProviderRouter(s, undefined, { isMobile: true });
+    expect(mobile.chatProvider()).toEqual({ provider: mobile.anthropic, model: CHOSEN_MODEL });
   });
 });
 
@@ -502,7 +507,7 @@ describe("ProviderRouter research model", () => {
   });
 
   it("labels status for Claude Code and the API", async () => {
-    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", model: CHOSEN_MODEL, researchModel: "chat" }), undefined, { cliRuntime: cliRuntime(true) });
+    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", claudeCodeModel: CHOSEN_MODEL, researchModel: "chat" }), undefined, { cliRuntime: cliRuntime(true) });
     expect(r.researchStatus()).toMatchObject({ providerLabel: "Claude Code", available: false });
     await r.claudeCli.refresh();
     expect(r.researchStatus()).toEqual({ model: "chat", providerLabel: "Claude Code", modelId: CHOSEN_MODEL, available: true });

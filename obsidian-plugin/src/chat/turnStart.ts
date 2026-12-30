@@ -63,7 +63,8 @@ export async function preflightTurn<P extends ProviderLike>(deps: PreflightDeps<
           : "Add your Anthropic credential in Claude Companion settings first.";
     return { ok: false, notice };
   }
-  if (provider.hasCredentials() && modelMissing(provider.id, deps.modelOverride ?? model)) {
+  // Local streams and agent capability checks use the configured chat model.
+  if (provider.hasCredentials() && modelMissing(provider.id, caps.local ? model : deps.modelOverride ?? model)) {
     return { ok: false, notice: "Choose a model for this chat, then send again.", needsModel: true };
   }
   // These two transports preserve media blocks; the others cannot transmit them.

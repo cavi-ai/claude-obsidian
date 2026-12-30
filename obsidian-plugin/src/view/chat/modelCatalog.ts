@@ -22,6 +22,7 @@ export const MODEL_BACKEND_LABELS: Record<PluginSettings["chatBackend"], string>
 export function selectedModelValue(settings: PluginSettings, claudeModel: string, isMobile: boolean): string {
   const backend = chatBackendForRuntime(settings.chatBackend, isMobile);
   switch (backend) {
+    case "claude-cli": return `claude-cli:${settings.claudeCodeModel.trim()}`;
     case "codex-cli": return `codex-cli:${settings.codexModel.trim()}`;
     case "opencode-cli": return `opencode-cli:${settings.opencodeModel.trim()}`;
     case "agy-cli": return `agy-cli:${settings.agyModel.trim()}`;
@@ -41,23 +42,28 @@ export function modelCatalog(input: {
   const reported = (backend: CatalogBackend): ListedModel[] => input.reported?.[backend] ?? [];
   const configured = resolveModelId(settings.model, settings.customModel);
   const claudeModel = input.claudeModel.trim() || configured;
+  const codeModel = settings.claudeCodeModel.trim();
+  const modelFor = (backend: "auto" | "claude" | "claude-cli"): string => backend === "claude-cli" ? codeModel : claudeModel;
   const claudeList = (backend: "auto" | "claude" | "claude-cli"): ListedModel[] => {
     const models = reported(backend === "claude-cli" ? "claude-cli" : "claude");
-    return distinctModels([...models, ...[configured, claudeModel].map(id => ({ id, label: modelLabel(id, models) }))]);
+    const selected = backend === "claude-cli" ? [codeModel] : [configured, claudeModel];
+    return distinctModels([...models, ...selected.map(id => ({ id, label: modelLabel(id, models) }))]);
   };
   const group = (backend: PluginSettings["chatBackend"], choices: ModelChoice[]): ModelChoiceGroup => ({ backend, label: MODEL_BACKEND_LABELS[backend], choices });
   const available = (id: CliBackendId) => !isMobile && (input.availableCli?.includes(id) || settings.chatBackend === id);
   const routes: Array<"auto" | "claude" | "claude-cli"> = ["auto", "claude"];
   if (available("claude-cli")) routes.push("claude-cli");
   const claudeGroup = (backend: typeof routes[number]) => group(backend, claudeList(backend).map(({ id, label }) => ({ value: `${backend}:${id}`, label })));
-  // Both pickers list each Claude model on the active connection once. A
-  // connection shortcut keeps the chat's model, including a custom ID.
+  // Both pickers list each Claude model on the active connection once.
   const primary = routes.find(id => id === settings.chatBackend) ?? "claude";
+  const shortcuts = routes.filter(id => id !== primary);
+  const currentModel = modelFor(primary);
+  const sharedModel = currentModel !== "" && shortcuts.every(id => modelFor(id) === currentModel);
   const groups: ModelChoiceGroup[] = layout === "routes" ? routes.map(claudeGroup) : [
     { ...claudeGroup(primary), backend: "claude", label: primary === "auto" ? "Claude · Auto" : MODEL_BACKEND_LABELS[primary] },
     {
-      backend: "claude-routes", label: claudeModel ? `Use ${modelLabel(claudeModel, claudeList(primary))} via` : "Chat through",
-      choices: routes.filter(id => id !== primary).map(id => ({ value: `${id}:${claudeModel}`, label: MODEL_BACKEND_LABELS[id] })),
+      backend: "claude-routes", label: sharedModel ? `Use ${modelLabel(currentModel, claudeList(primary))} via` : "Chat through",
+      choices: shortcuts.map(id => ({ value: `${id}:${modelFor(id)}`, label: MODEL_BACKEND_LABELS[id] })),
     },
   ];
   if (!isMobile) {

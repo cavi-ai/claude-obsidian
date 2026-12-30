@@ -19,17 +19,18 @@ const NOT_CLI: ChatCapabilities = { agentActions: false, claudeControls: false, 
 /** Plugin stub for the blocked-send re-probe gate in ChatView.run(): a mutable sign-in state that `refresh()` can flip. */
 function gatePluginStub(initiallySignedIn: boolean, refreshSignsIn: boolean): { plugin: ClaudeCompanionPlugin; refresh: ReturnType<typeof vi.fn> } {
   const state = { signedIn: initiallySignedIn };
+  const settings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli", claudeCodeModel: CHOSEN_MODEL };
   const refresh = vi.fn(async () => {
     state.signedIn = refreshSignsIn;
     return { ok: state.signedIn };
   });
   const plugin = {
-    settings: { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude-cli" },
+    settings,
     modelCatalogs: reportedCatalogs, modelPrices: noPrices, router: () => ({
       chatBackend: "claude-cli",
       chatProvider: () =>
         state.signedIn
-          ? { provider: { id: "claude-cli", hasCredentials: () => true }, model: CHOSEN_MODEL }
+          ? { provider: { id: "claude-cli", hasCredentials: () => true }, model: settings.claudeCodeModel }
           : { provider: { id: "anthropic", hasCredentials: () => false }, model: CHOSEN_MODEL },
       chatCapabilities: () => (state.signedIn ? CLI : NOT_CLI),
       claudeCli: { hasCredentials: () => state.signedIn, available: () => true, refresh },
@@ -100,7 +101,7 @@ describe("ChatView on the claude-cli backend", () => {
       expect(seam.submission.pending).toBe(true);
       expect(refresh).toHaveBeenCalledTimes(1);
       if (change === "backend") plugin.settings.chatBackend = "claude";
-      else seam.controls.model = "claude-opus-4-6";
+      else plugin.settings.claudeCodeModel = "claude-opus-4-6";
     } finally { finish(); await sending; }
     expect(seam.submission.pending).toBe(false);
     expect(seam.inputEl.value).toBe("Send using the selected CLI");

@@ -476,11 +476,12 @@ export class Composer {
     const claudeCatalog = () => activeClaudeCatalog(this.plugin.modelCatalogs(), this.plugin.settings.chatBackend, Platform.isMobile);
     const catalog = new ModelCatalogSource(this.plugin, () => this.controls.model, Platform.isMobile);
     this.modelCatalog = catalog;
-    let modelInfo = claudeCatalog().info(this.controls.model);
+    const apiModelInfo = () => this.plugin.modelCatalogs().claude.info(this.controls.model);
+    let modelInfo = apiModelInfo();
     const updateOptions = (groups = catalog.snapshot()) => {
       if (this.modelCatalog !== catalog || select.isConnected === false) return;
       reconcileModelOptions(select, groups, catalog.selected());
-      const current = claudeCatalog().info(this.controls.model);
+      const current = apiModelInfo();
       if (current === modelInfo) return;
       modelInfo = current;
       this.renderKnobs();

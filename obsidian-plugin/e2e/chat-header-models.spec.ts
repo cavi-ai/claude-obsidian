@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures";
 import { setRightSidebarWidth } from "./rig/pageOps";
 
 test("the model picker and composer each list a Claude model once and retain the selected connection", async ({ rig }, info) => {
-  const harness = await rig.reset({ claudeCli: true, settingsOverride: { model: "claude-sonnet-5-5" } });
+  const harness = await rig.reset({ claudeCli: true, settingsOverride: { model: "claude-sonnet-5-5", claudeCodeModel: "claude-sonnet-5-5" } });
   const { page } = harness;
   try {
     await page.evaluate(() => (window as unknown as { app: { commands: { executeCommandById(id: string): Promise<void> } } }).app.commands.executeCommandById("claude-companion:open-chat"));
@@ -23,18 +23,20 @@ test("the model picker and composer each list a Claude model once and retain the
     await expect(select).toBeVisible();
     await expect(select).toHaveValue("claude-cli:claude-opus-4-6");
     await expect(select.getByText("Claude Opus 4.6", { exact: true })).toHaveCount(1);
-    await select.selectOption("claude:claude-opus-4-6");
+    await select.selectOption("claude:claude-sonnet-5-5");
     await expect(chat.locator(".cc-model-backend")).toHaveText("API");
-    await expect(select).toHaveValue("claude:claude-opus-4-6");
-    await select.selectOption("auto:claude-opus-4-6");
+    await expect(select).toHaveValue("claude:claude-sonnet-5-5");
+    await select.selectOption("auto:claude-sonnet-5-5");
     await expect(chat.locator(".cc-model-backend")).toContainText("Auto");
+    await select.selectOption("claude-cli:claude-opus-4-6");
+    await expect(select).toHaveValue("claude-cli:claude-opus-4-6");
   } finally {
     await harness.close();
   }
 });
 
 test("model picker separates backends and preserves the chosen route", async ({ rig }) => {
-  const harness = await rig.reset({ claudeCli: true, settingsOverride: { model: "claude-sonnet-5-5" } });
+  const harness = await rig.reset({ claudeCli: true, settingsOverride: { model: "claude-sonnet-5-5", claudeCodeModel: "claude-sonnet-5-5" } });
   try {
     await harness.page.evaluate(async () => {
       await (window as unknown as { app: { commands: { executeCommandById(id: string): Promise<void> } } }).app.commands.executeCommandById("claude-companion:open-chat");

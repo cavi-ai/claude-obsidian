@@ -21,7 +21,7 @@ import { CHOSEN_MODEL } from "../fakes/modelCatalogs";
 
 interface HarnessOptions {
   settings?: Partial<PluginSettings>;
-  backend?: "claude" | "local" | "auto" | "claude-cli";
+  backend?: "claude" | "local" | "custom" | "auto" | "claude-cli";
   providerId?: Provider["id"];
   caps?: { cli: boolean; local: boolean };
   toolCapable?: boolean | (() => Promise<boolean>);
@@ -209,6 +209,16 @@ describe("a chat without a chosen model", () => {
     const h = createHarness({ settings: { model: "" } });
     expect(await h.execution.run("hello", undefined, undefined, { model: CHOSEN_MODEL })).toBe(true);
     expect(h.spies.chooseModel).not.toHaveBeenCalled();
+  });
+
+  it.each(["ollama", "openai-compat"] as const)("preserves the draft on %s when only the template names a model", async (providerId) => {
+    const backend = providerId === "ollama" ? "local" : "custom";
+    const h = createHarness({ backend, settings: { chatBackend: backend, model: "" }, providerId, caps: { cli: false, local: true } });
+    expect(await h.execution.run("hello", undefined, undefined, { model: "template-model" })).toBe(false);
+    expect(h.spies.chooseModel).toHaveBeenCalledOnce();
+    expect(h.deps.consumeDraft).not.toHaveBeenCalled();
+    expect(h.spies.streamTurn).not.toHaveBeenCalled();
+    expect(h.fakes.conversations.list()).toEqual([]);
   });
 });
 
@@ -457,11 +467,12 @@ describe("TurnExecution", () => {
     const onRefresh = vi.fn();
     const h = createHarness({
       backend: "claude-cli",
+      settings: { chatBackend: "claude-cli", claudeCodeModel: CHOSEN_MODEL },
       caps: { cli: false, local: false },
       cliAvailable: true,
       cliRefresh: async () => { onRefresh(); },
     });
-    onRefresh.mockImplementation(() => { h.chat.controls.model = "claude-opus-4-6"; });
+    onRefresh.mockImplementation(() => { h.settings.claudeCodeModel = "claude-opus-4-6"; });
     const beginSpy = vi.spyOn(h.fakes.conversations, "beginTurn");
 
     const result = await h.execution.run("Model switched mid-preflight");

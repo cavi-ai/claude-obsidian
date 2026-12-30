@@ -28,16 +28,19 @@ function setup(backend: "codex-cli" | "opencode-cli") {
 }
 
 describe("CLI chat model picker", () => {
-  it("preserves a custom ID across connections and replaces its override on an explicit model change", async () => {
+  it("keeps a Claude Code variant out of the API selection", async () => {
     const { header, settings, chat } = setup("codex-cli");
     settings.customModel = "gateway/model:stable";
-    await header.onModelSelect("claude-cli:gateway/model:stable");
+    await header.onModelSelect("claude-cli:opus[1m]");
+    expect(settings.chatBackend).toBe("claude-cli");
+    expect(settings.claudeCodeModel).toBe("opus[1m]");
     expect(settings.customModel).toBe("gateway/model:stable");
-    expect(chat.controls.model).toBe("gateway/model:stable");
+    expect(chat.controls.model).toBe(CHOSEN_MODEL);
     await header.onModelSelect("claude:claude-opus-4-6");
     expect(settings.model).toBe("claude-opus-4-6");
     expect(settings.customModel).toBe("");
     expect(chat.controls.model).toBe(settings.model);
+    expect(settings.claudeCodeModel).toBe("opus[1m]");
   });
 
   it.each([
@@ -88,7 +91,7 @@ describe("CLI chat model picker", () => {
     expect(rows.find(row => row.getAttribute("data-model-value") === "codex-cli:model-b")?.querySelector(".cc-model-option-label")?.textContent).toBe("Model B");
   });
 
-  it.each(["auto", "claude", "claude-cli"] as const)("selects an explicit %s route without collapsing it into another Claude backend", async backend => {
+  it.each(["auto", "claude"] as const)("selects an explicit %s route without collapsing it into another Claude backend", async backend => {
     const { header, settings, chat } = setup("codex-cli");
     await header.onModelSelect(`${backend}:claude-opus-4-6`);
     expect(settings.chatBackend).toBe(backend);

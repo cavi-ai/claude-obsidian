@@ -44,7 +44,7 @@ function tagList(key: "artifactBaseTags" | "chatBaseTags" | "sourceBaseTags"): v
 }
 
 for (const key of [
-  "apiKey", "oauthToken", "baseUrl", "customModel", "ollamaModel", "embeddingModel", "ollamaUtilityModel", "classifierModel", "openaiCompatHost", "openaiCompatKey",
+  "apiKey", "oauthToken", "baseUrl", "customModel", "claudeCodeModel", "ollamaModel", "embeddingModel", "ollamaUtilityModel", "classifierModel", "openaiCompatHost", "openaiCompatKey",
   "openAlexContactEmail", "zoteroUserId", "zoteroApiKey", "braveSearchApiKey", "cloudRoutineFireUrl",
   "cloudRoutineToken", "cloudReplyRepo", "cloudReplyToken", "mcpToken", "publishGithubToken", "publishApiBase",
 ] as const) trimmed(key);

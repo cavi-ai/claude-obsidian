@@ -23,25 +23,27 @@ describe("estimateTokens", () => {
 
   it("follows the ratio a provider's reported usage gives for that model only", () => {
     const catalog = modelCatalog();
-    catalog.recordUsage("m", 40_000, { input_tokens: 2_000, cache_read_input_tokens: 7_000, cache_creation_input_tokens: 1_000 });
+    const recordUsage = catalog.usageRecorder();
+    recordUsage("m", 40_000, { input_tokens: 2_000, cache_read_input_tokens: 7_000, cache_creation_input_tokens: 1_000 });
     expect(estimateTokens("x".repeat(4000), catalog.charsPerToken("m"))).toBe(1000);
     expect(estimateTokens("x".repeat(4000), catalog.charsPerToken("other"))).toBe(estimateTokens("x".repeat(4000)));
-    catalog.recordUsage("m", 40_000, { input_tokens: 20_000 });
+    recordUsage("m", 40_000, { input_tokens: 20_000 });
     expect(estimateTokens("x".repeat(4000), catalog.charsPerToken("m"))).toBe(2000);
   });
 
   it("keeps the last ratio when a report does not cover the request", () => {
     const catalog = modelCatalog();
-    catalog.recordUsage("m", 4000, { input_tokens: 1000 });
-    for (const usage of [{}, { input_tokens: 0 }, { input_tokens: 3 }, { output_tokens: 50 }]) catalog.recordUsage("m", 4000, usage);
-    catalog.recordUsage("m", 0, { input_tokens: 1000 });
+    const recordUsage = catalog.usageRecorder();
+    recordUsage("m", 4000, { input_tokens: 1000 });
+    for (const usage of [{}, { input_tokens: 0 }, { input_tokens: 3 }, { output_tokens: 50 }]) recordUsage("m", 4000, usage);
+    recordUsage("m", 0, { input_tokens: 1000 });
     expect(catalog.charsPerToken("m")).toBe(4);
   });
 
   it("keeps ratios on the device per endpoint, across a restart and a new model list", async () => {
     const device: { saved: unknown } = { saved: null };
     const endpoint = { scope: "one" };
-    modelCatalog(device, endpoint).recordUsage("m-20260101", 5000, { input_tokens: 1000 });
+    modelCatalog(device, endpoint).usageRecorder()("m-20260101", 5000, { input_tokens: 1000 });
     const restarted = modelCatalog(device, endpoint);
     await restarted.refresh();
     expect(modelCatalog(device, endpoint).charsPerToken("m")).toBe(5);

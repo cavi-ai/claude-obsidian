@@ -80,6 +80,7 @@ export class ClaudeCompanionSettingTab extends PluginSettingTab {
     switch (key) {
       case "model":
       case "customModel":
+      case "claudeCodeModel":
       case "chatBackend":
       case "researchModel":
       case "openaiCompatModel":

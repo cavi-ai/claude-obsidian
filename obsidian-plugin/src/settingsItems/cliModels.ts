@@ -1,5 +1,6 @@
 import { Platform, type DropdownComponent, type SettingGroupItem, type TextComponent } from "obsidian";
 import { distinctModels } from "../providers/localModels";
+import { chatBackendForRuntime } from "../providers/runtimeBackend";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliModel } from "../cli/modelDiscovery";
 import { activeClaudeCatalog, CHOOSE_MODEL } from "../view/chat/modelCatalog";
@@ -13,16 +14,17 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
   const { plugin } = ctx;
   return {
     name: "Model",
-    desc: "The default model, from the list your chat connection reports. A custom id below overrides this.",
+    desc: "Choose a model reported by your chat connection.",
     render: (setting) => {
       const catalog = () => activeClaudeCatalog(plugin.modelCatalogs(), plugin.settings.chatBackend, Platform.isMobile);
+      const isCode = () => chatBackendForRuntime(plugin.settings.chatBackend, Platform.isMobile) === "claude-cli";
       let dropdown: DropdownComponent;
       let disposed = false;
       const status = setting.descEl.createDiv({ cls: "cc-cli-model-status" });
       const fill = (): void => {
-        const id = plugin.settings.model;
+        const id = isCode() ? plugin.settings.claudeCodeModel : plugin.settings.model;
         dropdown.selectEl.empty();
-        if (!id) dropdown.addOption("", plugin.settings.customModel.trim() ? "Custom model id" : `${CHOOSE_MODEL}…`);
+        if (!id) dropdown.addOption("", !isCode() && plugin.settings.customModel.trim() ? "Custom model id" : `${CHOOSE_MODEL}…`);
         for (const model of distinctModels([...catalog().models(), { id, label: catalog().label(id) ?? id }])) dropdown.addOption(model.id, model.label);
         dropdown.setValue(id);
         status.setText(catalog().unavailable() ? "The model list could not be loaded. A custom model id works without it." : "");
@@ -31,7 +33,8 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
         dropdown = component;
         fill();
         dropdown.onChange(async (value) => {
-          plugin.settings.model = value;
+          if (isCode()) plugin.settings.claudeCodeModel = value;
+          else plugin.settings.model = value;
           await plugin.saveSettings();
         });
       });
