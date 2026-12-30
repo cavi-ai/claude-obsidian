@@ -54,6 +54,27 @@ describe("pane-owned popovers", () => {
     expect(onDismiss).toHaveBeenCalledWith("replace");
     const other = setup(); expect(other.onDismiss).not.toHaveBeenCalled();
   });
+  it("keeps a page view's popover in its own pane when a hidden chat sits elsewhere in the window", () => {
+    const doc = Object.assign(new FakeElement("document"), { body: new FakeElement("body"), activeElement: null as unknown });
+    const hiddenChat = doc.body.createDiv({ cls: "cc-chat-root" });
+    hiddenChat.rect = rect(0, 0, 0, 0);
+    hiddenChat.createDiv({ cls: "cc-header" }).rect = rect(0, 0, 0, 0);
+    hiddenChat.createDiv({ cls: "cc-composer" }).rect = rect(0, 0, 0, 0);
+    const page = doc.body.createDiv({ cls: "cc-inbox-view cc-companion-pane" });
+    page.rect = rect(1700, 50, 2400, 1500);
+    const chrome = page.createEl("header", { cls: "cc-companion-chrome" });
+    chrome.rect = rect(1710, 60, 2390, 110);
+    const anchor = chrome.createEl("button"); anchor.rect = rect(2190, 62, 2300, 100); anchor.ownerDocument = doc;
+    const panel = new FakeElement("div");
+    vi.stubGlobal("activeDocument", doc);
+    vi.stubGlobal("activeWindow", { innerWidth: 2410, innerHeight: 1512, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const popover = new PanePopover({ anchor: anchor as never, panel: panel as never, onDismiss: vi.fn() }); mounted.push(popover);
+    expect(popover.owner).toBe(page);
+    expect(panel.style.position).toBe("absolute");
+    expect(panel.style.top).toBe("64px");
+    expect(panel.style["max-height"]).toBe("1378px");
+  });
+
   it("Escape affects only the pane that owns the keyboard target", () => {
     const { doc, onDismiss } = setup();
     const otherPane = doc.body.createDiv({ cls: "cc-chat-root" });

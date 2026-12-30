@@ -26,7 +26,7 @@ export function panePopoverBounds(input: PanePopoverGeometry): { left: number; t
 
 export function companionPane(anchor: HTMLElement): HTMLElement {
   return anchor.closest<HTMLElement>(".cc-chat-root") ?? anchor.closest<HTMLElement>(".cc-root")
-    ?? popoverDocument(anchor).body;
+    ?? anchor.closest<HTMLElement>(".cc-companion-pane") ?? popoverDocument(anchor).body;
 }
 
 function popoverDocument(anchor: HTMLElement): Document {
