@@ -64,11 +64,14 @@ describe.skipIf(!existsSync(join(root, "obsidian-plugin-ci.yml")))("CI workflows
   it("runs every e2e test in exactly one parallel job", async () => {
     const suites = jobs("obsidian-plugin-ci.yml").e2e?.strategy?.matrix.include ?? [];
     expect(suites.length).toBeGreaterThan(1);
-    const [all, ...parts] = await Promise.all([[], ...suites.map(({ args }) => args.split(" "))].map(listTests));
-    expect(all?.length).toBeGreaterThan(0);
+    // One listing at a time: concurrent listings compile the specs into one cache and report unstable line numbers.
+    const all = await listTests([]);
+    const parts: string[][] = [];
+    for (const { args } of suites) parts.push(await listTests(args.split(" ")));
+    expect(all.length).toBeGreaterThan(0);
     expect(parts.filter((part) => part.length === 0)).toEqual([]);
-    expect(parts.flat().sort()).toEqual(all?.sort());
-  }, 60_000);
+    expect(parts.flat().sort()).toEqual(all.sort());
+  }, 120_000);
 
   it("starts for a change to any workflow file and runs the suites", () => {
     const files = readdirSync(root).map((file) => `.github/workflows/${file}`);
