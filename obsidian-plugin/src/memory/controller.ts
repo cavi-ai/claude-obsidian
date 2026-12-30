@@ -46,7 +46,8 @@ export class MemoryController {
     const found = await Promise.all(this.deps.sessionHosts().map(async ({ label, open }): Promise<HostSession[]> => {
       try {
         const reader = await open(base);
-        return (await reader.list(base)).map((session) => ({ ...session, host: label, digest: () => reader.read(session) }));
+        const sessions = await reader.list(base, (warning) => this.deps.notice(warning, 8000));
+        return sessions.map((session) => ({ ...session, host: label, digest: () => reader.read(session) }));
       } catch (e) {
         console.error(`[Claude Companion] reading ${label} sessions failed`, e);
         this.deps.notice(`Could not read ${label} sessions: ${errorMessage(e)}`);
@@ -78,10 +79,6 @@ export class MemoryController {
   }
 
   async captureSession(session: HostSession): Promise<void> {
-    if (session.unreadable) {
-      this.deps.notice(session.unreadable, 8000);
-      return;
-    }
     try {
       const res = await ingestSession(this.ingestDeps(), session);
       this.deps.notice(`Captured session · ${res.redactions} secret${res.redactions === 1 ? "" : "s"} redacted`);
@@ -152,7 +149,7 @@ export class MemoryController {
       this.deps.notice(this.noSessionsMessage());
       return;
     }
-    const latest = sessions.find((session) => !session.unreadable) ?? sessions[0];
+    const latest = sessions[0];
     if (!latest) return;
     await this.captureSession(latest);
   }

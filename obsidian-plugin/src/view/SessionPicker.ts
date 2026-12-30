@@ -32,7 +32,7 @@ export class SessionPicker extends FuzzySuggestModal<HostSession> {
     el.addClass("cc-conv-suggestion");
     el.createDiv({ cls: "cc-conv-title", text: s.preview });
     const when = s.startedAt ? s.startedAt.slice(0, 10) : "";
-    const meta = [s.host, when, s.gitBranch, s.model, s.unreadable].filter(Boolean).join(" · ");
+    const meta = [s.host, when, s.gitBranch, s.model].filter(Boolean).join(" · ");
     el.createDiv({ cls: "cc-conv-meta", text: meta });
   }
 

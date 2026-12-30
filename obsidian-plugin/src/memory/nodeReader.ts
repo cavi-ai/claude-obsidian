@@ -64,7 +64,7 @@ export function codexSessionsRoot(): string {
 }
 
 const COMPRESSED = ".zst";
-const NO_ZSTD = "Codex compressed this session with zstd. Reading it needs Node.js 22.15 or newer, and this Obsidian runs an older one.";
+const NO_ZSTD = "This Obsidian version cannot read compressed Codex sessions (zstd).";
 
 /** Codex's rollout files, plain and compressed; `zlib` decides whether compressed ones can be read. */
 export function rolloutFilesWith(zlib: ZstdPort): RolloutFiles {

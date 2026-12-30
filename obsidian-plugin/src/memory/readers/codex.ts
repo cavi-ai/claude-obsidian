@@ -41,12 +41,6 @@ function vaultThread(line: string, vaultPath: string): boolean {
   return record?.type === "session_meta" && meta.cwd === vaultPath && meta.history_mode === "paginated" && meta.parent_thread_id === undefined;
 }
 
-/** An unreadable rollout, described by its file name alone: its folder, title and model are inside it. */
-function unreadableSession(path: string, mtimeMs: number, unreadable: string): SessionMeta {
-  const [, date, id = path] = /rollout-(\d{4}-\d{2}-\d{2})T[\d-]{8}-([^_.\\/]+)[^\\/]*$/.exec(path) ?? [];
-  return { id, path, mtimeMs, unreadable, preview: date ? `Codex session from ${date}` : "Codex session" };
-}
-
 /** The script of a `shell -lc script` call, otherwise the whole command. */
 function commandText(command: unknown): string {
   const argv = Array.isArray(command) ? command.map(String) : [];
@@ -119,31 +113,33 @@ export function digestCodexRollout(jsonl: string): SessionDigest {
 
 export function codexSessionReader(files: RolloutFiles, root: string): SessionReader {
   return {
-    async list(vaultPath) {
+    async list(vaultPath, onWarning) {
       const paths = await files.list(root);
       const newest = new Map<string, SessionMeta>();
-      // A reverted thread keeps its id and continues in a new file.
-      const keep = (session: SessionMeta): void => {
-        if ((newest.get(session.id)?.mtimeMs ?? -1) < session.mtimeMs) newest.set(session.id, session);
-      };
+      let warning: string | null = null;
       for (let i = 0; i < paths.length; i += SCAN_BATCH) {
         // Rollouts can disappear or become unreadable after enumeration.
         await Promise.allSettled(paths.slice(i, i + SCAN_BATCH).map(async (path) => {
           const unreadable = files.unreadable(path);
-          if (unreadable) return keep(unreadableSession(path, await files.mtimeMs(path), unreadable));
+          if (unreadable) {
+            warning ??= unreadable;
+            return;
+          }
           if (!vaultThread(await files.firstLine(path), vaultPath)) return;
           const [text, mtimeMs] = await Promise.all([files.read(path), files.mtimeMs(path)]);
           const { sessionId: id = path, model, gitBranch, cwd, startedAt, prose } = digestCodexRollout(text);
-          keep({
+          // A reverted thread keeps its id and continues in a new file.
+          if ((newest.get(id)?.mtimeMs ?? -1) >= mtimeMs) return;
+          newest.set(id, {
             id, path, mtimeMs, preview: previewOf(prose, id),
             ...(model ? { model } : {}), ...(gitBranch ? { gitBranch } : {}), ...(cwd ? { cwd } : {}), ...(startedAt ? { startedAt } : {}),
           });
         }));
       }
+      if (warning) onWarning?.(warning);
       return [...newest.values()];
     },
     async read(session) {
-      if (session.unreadable) throw new Error(session.unreadable);
       if (!session.path) throw new Error("This Codex session has no file to read.");
       return digestCodexRollout(await files.read(session.path));
     },

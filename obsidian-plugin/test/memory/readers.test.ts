@@ -69,14 +69,33 @@ describe("Codex session reader", () => {
     expect((await codexSessionReader(nodeRolloutFiles, root).list("/v/vault")).map(({ path }) => path)).toEqual([join(root, day(THREAD))]);
   });
 
-  it("lists a compressed session as unreadable, with the reason, when Node has no zstd", async () => {
-    const root = await codexHome({ [`${day(THREAD)}.zst`]: zstdCompressSync(ROLLOUT), [day("plain")]: ROLLOUT.replaceAll(THREAD, "plain") });
+  it("reports the zstd limitation once while listing readable vault sessions", async () => {
+    const compressed = `${day(THREAD)}.zst`;
+    const root = await codexHome({
+      [compressed]: zstdCompressSync(ROLLOUT),
+      [`${day("packed")}.zst`]: zstdCompressSync(ROLLOUT.replaceAll(THREAD, "packed")),
+      [day("plain")]: ROLLOUT.replaceAll(THREAD, "plain"),
+    });
+    const files = rolloutFilesWith({});
+    const warnings: string[] = [];
+    const sessions = await codexSessionReader(files, root).list("/v/vault", (warning) => { warnings.push(warning); });
+    expect(sessions.map(({ id }) => id)).toEqual(["plain"]);
+    expect(warnings).toEqual(["This Obsidian version cannot read compressed Codex sessions (zstd)."]);
+    await expect(files.read(join(root, compressed))).rejects.toThrow("zstd");
+  });
+
+  it("keeps the readable vault session and skips unscoped rollouts without zstd", async () => {
+    const newer = day(THREAD).replace("10-00-00", "11-00-00");
+    const root = await codexHome({
+      [day(THREAD)]: ROLLOUT,
+      [`${newer}.zst`]: zstdCompressSync(ROLLOUT),
+      [`${day("elsewhere")}.zst`]: zstdCompressSync(ROLLOUT.replaceAll(THREAD, "elsewhere").replaceAll("/v/vault", "/v/other")),
+      [`${day("child")}.zst`]: zstdCompressSync(ROLLOUT.replaceAll(THREAD, "child").replace('"source":"cli"', `"source":"cli","parent_thread_id":"${THREAD}"`)),
+    });
     const reader = codexSessionReader(rolloutFilesWith({}), root);
-    const sessions = await reader.list("/v/vault");
-    expect(sessions.find(({ id }) => id === "plain")).not.toHaveProperty("unreadable");
-    const compressed = sessions.find(({ id }) => id === THREAD);
-    expect(compressed).toMatchObject({ preview: "Codex session from 2026-12-01", unreadable: expect.stringContaining("zstd") as string });
-    await expect(reader.read(compressed!)).rejects.toThrow("zstd");
+
+    expect((await reader.list("/v/vault")).map(({ path }) => path)).toEqual([join(root, day(THREAD))]);
+    expect(await reader.list("/v/empty")).toEqual([]);
   });
 
   it("lists nothing when Codex has recorded no session", async () => {
