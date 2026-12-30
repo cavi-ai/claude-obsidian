@@ -8,6 +8,7 @@ import type ClaudeCompanionPlugin from "../main";
 import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "../providers/localModels";
 import type { ProviderStatus } from "../providers/types";
 import { CHOOSE_MODEL } from "../view/chat/modelCatalog";
+import { utilityModelItems } from "./utilityModel";
 
 /** Models found by the last Detect, kept by the settings tab across re-renders. */
 export interface DetectedModels {
@@ -32,6 +33,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
       desc: "Summaries, auto-tagging, and ingestion go to this backend instead of Claude. Claude Code sign-in covers chat only. Background tasks (tagging, source enrichment, memory) need an API key or a local model.",
       control: { type: "dropdown", key: "utilityBackend", options: { claude: "Claude", ollama: "Ollama (local)", custom: "OpenAI-compatible endpoint" } },
     },
+    ...utilityModelItems(plugin),
     { name: "Ollama host", desc: "Base URL of your local Ollama server.", control: { type: "text", key: "ollamaHost", placeholder: "http://localhost:11434" } },
     {
       name: "Local chat model",
@@ -109,13 +111,9 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
                 const catalog = plugin.modelCatalogs().local;
                 await catalog.refresh();
                 if (!isCurrent()) return;
-                const found = catalog.models().map(({ id }) => id);
-                const models = new Map<string, readonly string[]>();
-                for (const id of found) {
-                  const caps = await ollama.capabilities(id);
-                  if (!isCurrent()) return;
-                  models.set(id, caps);
-                }
+                const found = catalog.unavailable() ? [] : catalog.models().map(({ id }) => id);
+                const models = new Map(await Promise.all(found.map(async (id) => [id, await ollama.capabilities(id)] as const)));
+                if (!isCurrent()) return;
                 detected.ollama = { host, models };
                 fill();
                 new Notice(found.length
@@ -199,8 +197,10 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
               try {
                 await plugin.saveSettings();
                 if (!valid()) return;
-                const found = await plugin.router().openaiCompat.listModels();
+                const catalog = plugin.modelCatalogs().custom;
+                await catalog.refresh();
                 if (!valid()) return;
+                const found = catalog.unavailable() ? [] : catalog.models().map(({ id }) => id);
                 detected.endpoint = found;
                 detected.endpointCurrent = current;
                 new Notice(found.length ? `Detected ${found.length} model(s).` :

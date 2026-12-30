@@ -6,6 +6,7 @@ import type { TokenUsage } from "../claude/sse";
 import type { ProviderId } from "../providers/types";
 import type { PluginSettings } from "../types";
 import { observedCharsPerToken } from "../usage/tokens";
+import { withinRequestLimit } from "./requestLimit";
 
 export type ThinkingMode = "adaptive" | "always" | "budget" | "none";
 
@@ -132,8 +133,8 @@ export class ModelCatalog {
   }
 
   /** Picker choices: what the source reported for the current identity, empty until it has answered. */
-  models(): ListedModel[] {
-    return this.loadedFor && this.deps.source.canDiscover?.() !== false && this.loadedFor === this.deps.source.identity() ? this.listed : [];
+  models(ignoreDiscoveryGate = false): ListedModel[] {
+    return this.loadedFor && (ignoreDiscoveryGate || this.deps.source.canDiscover?.() !== false) && this.loadedFor === this.deps.source.identity() ? this.listed : [];
   }
 
   /** The last attempt for the current identity brought no models. */
@@ -202,8 +203,8 @@ export class ModelCatalog {
   }
 
   /** Resolves true when the picker list or the reported facts changed. Only reuses a list for the same credential and endpoint. */
-  refresh(forRequest = false): Promise<boolean> {
-    if (!forRequest && this.deps.source.canDiscover?.() === false) return Promise.resolve(false);
+  refresh(ignoreDiscoveryGate = false): Promise<boolean> {
+    if (!ignoreDiscoveryGate && this.deps.source.canDiscover?.() === false) return Promise.resolve(false);
     const identity = this.deps.source.identity();
     const invalidated = this.loadedFor !== null && identity !== this.loadedFor;
     if (invalidated) {
@@ -224,7 +225,7 @@ export class ModelCatalog {
 
   private async load(identity: string): Promise<boolean> {
     try {
-      const reported = await this.deps.source.list();
+      const reported = await withinRequestLimit(this.deps.source.list());
       if (this.deps.source.identity() !== identity) return false;
       if (reported.length === 0 && !this.deps.source.live) {
         this.recordFailure(identity);

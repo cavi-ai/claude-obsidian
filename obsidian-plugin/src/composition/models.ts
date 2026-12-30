@@ -26,7 +26,7 @@ function deviceStore(app: ModelsHost["app"], key: string): { load(): unknown; sa
 
 const claudeCodeAnswers = (host: ModelsHost): boolean => chatBackendForRuntime(host.settings.chatBackend, Platform.isMobile) === "claude-cli";
 
-/** The Models API list. Routed requests refresh it on every backend; pickers do not ask while Claude Code answers chat. */
+/** The shared Models API list. The chat picker uses the CLI catalog when Claude Code answers chat. */
 function buildClaudeModels(host: ModelsHost): ModelCatalog {
   return new ModelCatalog({
     source: {

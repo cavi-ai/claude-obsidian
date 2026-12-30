@@ -113,6 +113,32 @@ saves the most tokens for the least quality cost: bulk summarizing and tagging
 don't need a frontier model, and a small local model is fine at them. It defaults
 to Claude.
 
+**Claude utility model** picks the model for utility work that runs on Claude, from
+the models your connection reports. Left at **Same as chat model**, it follows the
+chat model.
+
+**Batch runs** (off by default) sends **Enrich all** in the Source inbox and folder
+tidying as one batch when the utility provider offers batches. The Anthropic API
+does with an API key; a subscription token and the local backends run the notes one
+at a time. Results usually arrive within an hour, at most a day, at a
+[lower price](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+Progress is in Activity, where **Check now** asks for the results at once, and
+Companion collects them after a restart. A note that failed, expired, moved, or
+changed after it was submitted is listed there and left as it was. Follow-up
+requests, such as repairing an invalid reply, run at the standard price.
+
+While a batch exists, the provider stores the note text sent with it. Companion
+deletes the batch at the provider once every result has been applied, reviewed, or
+reported as failed. **Discard batch** cancels a batch that is still processing and
+deletes it once it has ended; one that has already ended is deleted at once. If a
+delete fails, the batch stays in Activity with **Retry delete**. When the provider
+does not list the batch under the current credential, **Remove record** drops
+Companion's record of it and deletes nothing at the provider. A batch that is not
+deleted is kept by the Anthropic API for up to
+[29 days](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+Until the delete is confirmed or you remove the record, `data.json` keeps the batch id and the paths and text
+fingerprints of its notes, never their text.
+
 Structured utility work (source enrichment) requests JSON against a field-derived
 schema and turns thinking off, so reasoning models answer with the
 fields instead of spending the token budget on hidden reasoning.
@@ -161,7 +187,7 @@ removes the cached model.
 **Ollama embedding model**; the index is not built until you do. On mobile, use a reachable LAN or remote server; localhost points to the phone.
 
 **OpenAI-compatible endpoint** — embeds against the endpoint configured under
-*Local models*, using its embedding model.
+*Local models*. Pick the model under **Endpoint embedding model**; the index is not built until you do.
 
 The built-in embedding worker uses WASM on mobile to limit peak memory use, and WebGPU or WASM on desktop. On-device chat uses WebGPU with quantized ONNX exports; neither worker uses native MLX or Android LiteRT. Arctic XS is the mobile recommendation because it has the smallest download and vector dimensions in this catalog. Download size is not peak runtime memory, and retrieval quality depends on the vault.
 

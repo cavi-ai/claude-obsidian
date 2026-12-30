@@ -126,6 +126,10 @@ export interface PluginSettings {
   ollamaUtilityModel: string;
   /** Route cheap "utility" work (summarize/tag/ingest) to this backend. */
   utilityBackend: "claude" | "ollama" | "custom";
+  /** Utility model on the Claude backend; empty = the chat model. */
+  utilityModel: string;
+  /** Whole-inbox enrichment and folder tagging go to the utility provider as one batch when it offers batches. */
+  utilityBatchRuns: boolean;
   /** Model that judges uncertain tag merges: the utility model, or a separate local model. */
   classifierBackend: "utility" | "ollama" | "custom";
   /** Classifier model id; empty = the backend's configured model. Ignored for "utility". */
@@ -361,6 +365,8 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   ollamaModel: "",
   ollamaUtilityModel: "",
   utilityBackend: "claude",
+  utilityModel: "",
+  utilityBatchRuns: false,
   classifierBackend: "utility",
   classifierModel: "",
   chatBackend: "claude",

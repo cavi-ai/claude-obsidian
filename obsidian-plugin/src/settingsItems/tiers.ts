@@ -36,6 +36,8 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   ollamaModel: "advanced",
   ollamaUtilityModel: "advanced",
   utilityBackend: "advanced",
+  utilityModel: "advanced",
+  utilityBatchRuns: "advanced",
   classifierBackend: "advanced",
   classifierModel: "advanced",
   chatBackend: "basic",

@@ -11,8 +11,7 @@ on:
       - "README.md"
       - "assets/**"
       - "guides/**"
-      - ".github/workflows/release-obsidian-plugin.yml"
-      - ".github/workflows/obsidian-plugin-ci.yml"
+      - ".github/workflows/**"
   pull_request:
     paths:
       - "obsidian-plugin/**"
@@ -22,8 +21,7 @@ on:
       - "README.md"
       - "assets/**"
       - "guides/**"
-      - ".github/workflows/release-obsidian-plugin.yml"
-      - ".github/workflows/obsidian-plugin-ci.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -68,8 +66,7 @@ jobs:
             git fetch --no-tags --depth=1 origin "$BASE_SHA" || exit 0
           fi
           if git diff --quiet --no-renames --ignore-submodules=none "$BASE_SHA" HEAD -- \
-            obsidian-plugin agent-plugin CHANGELOG.md \
-            .github/workflows/release-obsidian-plugin.yml .github/workflows/obsidian-plugin-ci.yml \
+            obsidian-plugin agent-plugin CHANGELOG.md .github/workflows \
             ':(exclude)obsidian-plugin/README.md' ':(exclude)obsidian-plugin/assets'; then
             echo "docs-only=true" >> "$GITHUB_OUTPUT"
           fi
@@ -89,6 +86,7 @@ jobs:
     needs: route
     if: needs.route.outputs.docs-only == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,10 +97,10 @@ jobs:
         with:
           version: 10.32.1
 
-      - name: Use Node 22.24.0
+      - name: Use Node 26.15.1
         uses: actions/setup-node@v6
         with:
-          node-version: "22.24.0"
+          node-version: "26.15.1"
           cache: pnpm
           cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
 
@@ -117,6 +115,7 @@ jobs:
     needs: route
     if: needs.route.outputs.docs-only != 'true' && needs.route.outputs.tested != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       # The adapter drift test reads the pinned obsidian-agent registry; it skips
       # when the optional submodule is absent from a standalone plugin checkout.
@@ -135,10 +134,10 @@ jobs:
         with:
           version: 10.32.1
 
-      - name: Use Node 22.24.0
+      - name: Use Node 26.15.1
         uses: actions/setup-node@v6
         with:
-          node-version: "22.24.0"
+          node-version: "26.15.1"
           cache: pnpm
           cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
 
@@ -181,11 +180,41 @@ jobs:
         run: test "$(git rev-parse --verify 'HEAD^{tree}')" = "${TESTED_TREE:?}"
 
   e2e:
-    name: e2e · real Obsidian (Linux)
-    needs: verify
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: e2e · real Obsidian (Linux) · ${{ matrix.suite }}
+    needs: route
+    if: needs.route.outputs.docs-only != 'true' && needs.route.outputs.tested != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: critical
+            args: --project=critical
+          - suite: regressions-1
+            args: --project=regressions --no-deps --shard=1/12
+          - suite: regressions-2
+            args: --project=regressions --no-deps --shard=2/12
+          - suite: regressions-3
+            args: --project=regressions --no-deps --shard=3/12
+          - suite: regressions-4
+            args: --project=regressions --no-deps --shard=4/12
+          - suite: regressions-5
+            args: --project=regressions --no-deps --shard=5/12
+          - suite: regressions-6
+            args: --project=regressions --no-deps --shard=6/12
+          - suite: regressions-7
+            args: --project=regressions --no-deps --shard=7/12
+          - suite: regressions-8
+            args: --project=regressions --no-deps --shard=8/12
+          - suite: regressions-9
+            args: --project=regressions --no-deps --shard=9/12
+          - suite: regressions-10
+            args: --project=regressions --no-deps --shard=10/12
+          - suite: regressions-11
+            args: --project=regressions --no-deps --shard=11/12
+          - suite: regressions-12
+            args: --project=regressions --no-deps --shard=12/12
     steps:
       - uses: actions/checkout@v7
         with:
@@ -203,7 +232,6 @@ jobs:
           tags: companion-e2e
           load: true
           cache-from: type=gha,scope=companion-e2e
-          cache-to: type=gha,scope=companion-e2e,mode=max
 
       - name: Run the Playwright suite against Obsidian
         run: |
@@ -212,20 +240,20 @@ jobs:
             --mount "type=bind,source=${{ github.workspace }},target=/workspace" \
             --mount type=volume,target=/workspace/obsidian-plugin/node_modules \
             --mount "type=bind,source=${{ runner.temp }}/e2e,target=/e2e-output" \
-            companion-e2e
+            companion-e2e pnpm run test:e2e ${{ matrix.args }}
 
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-traces
+          name: e2e-traces-${{ matrix.suite }}
           path: ${{ runner.temp }}/e2e
 
   e2e-image:
-    # Pull requests read image layers from the main branch cache. A main push whose suites were skipped refreshes it here.
+    # The only job that writes the image cache. The e2e jobs read it, and pull requests also read the main branch's copy.
     name: e2e · image cache
     needs: route
-    if: needs.route.outputs.tested == 'true'
+    if: needs.route.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

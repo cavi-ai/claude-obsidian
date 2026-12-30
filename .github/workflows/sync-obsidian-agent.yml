@@ -67,11 +67,11 @@ jobs:
         with:
           version: 10.32.1
 
-      - name: Use Node 22.24.0
+      - name: Use Node 26.15.1
         if: steps.sub.outputs.changed == 'true'
         uses: actions/setup-node@v6
         with:
-          node-version: "22.24.0"
+          node-version: "26.15.1"
           cache: pnpm
           cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
 

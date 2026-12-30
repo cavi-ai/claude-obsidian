@@ -20,6 +20,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Tagging the monorepo needs write; the GITHUB_TOKEN push can't re-trigger this workflow.
     permissions:
       actions: read
@@ -81,10 +82,10 @@ jobs:
         with:
           version: 10.32.1
 
-      - name: Use Node 22.24.0
+      - name: Use Node 26.15.1
         uses: actions/setup-node@v6
         with:
-          node-version: "22.24.0"
+          node-version: "26.15.1"
           cache: pnpm
           cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
 

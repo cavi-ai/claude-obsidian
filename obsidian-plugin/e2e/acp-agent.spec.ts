@@ -1,11 +1,23 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect, test } from "./fixtures";
+import { dismissSettingsSurface, expect, openSettingsSection, test } from "./fixtures";
 
 type AppWindow = { app: { commands: { executeCommandById(id: string): Promise<void> } } };
 
 test("a configured ACP agent answers a chat turn and runs an action only after it is allowed", async ({ rig }, testInfo) => {
-  const { page } = await rig.reset({ fakeClaudeCode: true, settingsOverride: { chatBackend: "acp-cli", acpCommand: "acp-agent --acp", agentAllowWrites: true } });
+  const command = "acp-agent --acp";
+  const { page } = await rig.reset({ fakeClaudeCode: true, settingsOverride: { chatBackend: "acp-cli", acpCommand: command, agentAllowWrites: true } });
+  const settings = await openSettingsSection(rig, "Provider & model");
+  const commandInput = settings.getByRole("textbox", { name: "ACP agent command", exact: true });
+  const row = settings.locator(".setting-item").filter({ has: commandInput });
+  await expect(commandInput).toHaveValue("");
+  await commandInput.fill(command);
+  await row.getByRole("button", { name: "Save & check", exact: true }).click();
+  await expect(row.locator(".cc-conn-status")).toContainText("answers as an ACP agent");
+  await dismissSettingsSurface(settings);
+  if (settings !== page && !settings.isClosed()) await settings.close();
+  await page.bringToFront();
+
   await page.evaluate(() => (window as unknown as AppWindow).app.commands.executeCommandById("claude-companion:new-chat-tab"));
   const chat = page.locator(".cc-chat-root");
   const send = () => chat.getByRole("button", { name: /^Send(?: message)?$/ }).click();

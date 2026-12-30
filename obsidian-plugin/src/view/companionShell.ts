@@ -43,6 +43,8 @@ export interface CompanionShellDeps {
   views: () => WorkspaceViews;
   openSetupWizard?: () => void;
   cancelTidy?: (id: string) => void;
+  /** Runs a submitted batch's own action; false when the action belongs elsewhere. */
+  recoverBatch?: (activityId: string, actionId: string) => Promise<boolean>;
   chatLeafFor: (conversationId: string) => WorkspaceLeaf | null;
 }
 
@@ -225,6 +227,7 @@ export class CompanionShell {
 
   async runActivityRecovery(activityId: string, actionId: string): Promise<void> {
     if (actionId === "stop-tidy") { this.deps.cancelTidy?.(activityId); return; }
+    if (await this.deps.recoverBatch?.(activityId, actionId)) return;
     const conversations = this.deps.conversations();
     if (activityId.startsWith("order:")) {
       if (actionId === "retry") return this.deps.standingOrders().retry(activityId);

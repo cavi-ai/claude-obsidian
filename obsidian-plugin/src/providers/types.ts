@@ -6,6 +6,7 @@
 import type { TokenUsage } from "../claude/sse";
 import type { ModelCapabilities } from "../models/catalog";
 import type { ChatMessage, RefusalDetails, StreamHandlers } from "../types";
+import type { BatchCapability } from "./batches";
 
 export type ProviderId = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli" | "acp-cli";
 
@@ -176,6 +177,8 @@ export interface Provider {
   stream(req: CompletionRequest, handlers: StreamHandlers): Promise<void>;
   /** Buffered completion. */
   complete(req: CompletionRequest): Promise<string>;
+  /** Set when the provider can answer requests in batches with the current credential. */
+  readonly batches?: BatchCapability | undefined;
   /** Lightweight reachability / auth check for the settings "Test" button. */
   test(): Promise<ProviderStatus>;
 }
