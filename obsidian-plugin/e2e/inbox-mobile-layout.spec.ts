@@ -90,6 +90,48 @@ test("the mobile Inbox spaces its actions and keeps Activity readable inside the
   await expect(activity).toBeFocused();
 });
 
+test("keyboard dismissal of the final Inbox activity keeps focus after refresh", async ({ rig }) => {
+  const { page } = await rig.reset({
+    settingsOverride: { sourceCaptureEnabled: true, sourceEnrichOnCreate: false, sourceCaptureConsent: "allow" },
+    extraFiles: { "Clippings/Pending clip.md": "---\nsource: https://example.com/article\n---\nBody.\n" },
+  });
+  const batchId = "source-enrichment:inbox-batch";
+  await page.evaluate(async (id) => {
+    const { app } = window as unknown as { app: {
+      commands: { executeCommandById(id: string): Promise<void> };
+      plugins: { plugins: Record<string, { activity: ActivityStore }> };
+    } };
+    const store = app.plugins.plugins["claude-companion"]!.activity;
+    store.start({ id, kind: "source-enrichment", title: "Enrich Inbox", total: 1 });
+    await app.commands.executeCommandById("claude-companion:open-source-inbox");
+  }, batchId);
+
+  const inbox = page.locator(".cc-inbox-view:visible").first();
+  const enrichAll = inbox.getByRole("button", { name: "Enrich all", exact: true });
+  await expect(enrichAll).toBeDisabled();
+  await page.evaluate((id) => {
+    const { app } = window as unknown as { app: { plugins: { plugins: Record<string, { activity: ActivityStore }> } } };
+    app.plugins.plugins["claude-companion"]!.activity.fail(id, { failed: 1 });
+  }, batchId);
+  await expect(enrichAll).toBeEnabled();
+
+  const activity = inbox.getByRole("button", { name: /^Activity: 1 task/ });
+  await activity.focus();
+  await page.keyboard.press("Enter");
+  const drawer = inbox.getByRole("region", { name: "Companion activity details" });
+  await drawer.locator(".cc-activity-summary").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const dismiss = drawer.getByRole("button", { name: "Dismiss Enrich Inbox activity" });
+  await expect(dismiss).toBeFocused();
+  const count = await inbox.locator(".cc-inbox-count").elementHandle();
+  await page.keyboard.press("Enter");
+
+  await expect(activity).toHaveCount(0);
+  await expect.poll(() => count.evaluate(element => element.isConnected)).toBe(false);
+  await expect(inbox.getByRole("button", { name: "Quick options for Source Inbox" })).toBeFocused();
+});
+
 test("the Inbox enrichment rows keep their own fills and fit a phone-width sidebar", async ({ rig }) => {
   const { page } = await rig.reset({
     settingsOverride: { sourceCaptureEnabled: true, sourceEnrichOnCreate: false, sourceCaptureConsent: "allow" },

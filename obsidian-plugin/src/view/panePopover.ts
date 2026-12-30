@@ -9,6 +9,7 @@ export interface PanePopoverGeometry {
   composerTop: number;
   viewportWidth: number;
   viewportHeight: number;
+  minimumHeight?: number;
 }
 
 /** Keep secondary surfaces in the space between the pane's chrome and composer. */
@@ -20,7 +21,7 @@ export function panePopoverBounds(input: PanePopoverGeometry): { left: number; t
   const preferredTop = Math.max(input.pane.top + 8, input.anchor.bottom + 4, input.headerBottom + 4, input.feedbackBottom + 4);
   const bottom = Math.min(input.pane.bottom - 8, input.composerTop - 8, input.viewportHeight - 8);
   // Retain the Close control if the viewport cannot fit the full surface.
-  const top = Math.min(preferredTop, Math.max(input.pane.top + 8, bottom - 44));
+  const top = Math.min(preferredTop, Math.max(input.pane.top + 8, bottom - (input.minimumHeight ?? 44)));
   return { left, top, width, maxHeight: Math.max(0, bottom - top) };
 }
 
@@ -102,6 +103,15 @@ export class PanePopover {
     return { left, right, top, bottom };
   }
 
+  private minimumHeight(panel: HTMLElement): number {
+    const header = panel.querySelector<HTMLElement>(".cc-pane-popover-header");
+    if (!header) return 44;
+    const css = this.win.getComputedStyle?.(panel);
+    const edges = [css?.paddingTop, css?.paddingBottom, css?.borderTopWidth, css?.borderBottomWidth];
+    const paddingAndBorder = edges.reduce((height, edge) => height + (Number.parseFloat(edge ?? "0") || 0), 0);
+    return Math.max(44, header.getBoundingClientRect().height + paddingAndBorder);
+  }
+
   readonly reposition = (): void => {
     if (this.disposed) return;
     const { anchor, panel } = this.options;
@@ -115,6 +125,7 @@ export class PanePopover {
       feedbackBottom: this.owner.querySelector<HTMLElement>(".cc-feedback-host")?.getBoundingClientRect().bottom ?? 0,
       composerTop: this.composer()?.getBoundingClientRect().top ?? pane.bottom,
       viewportWidth, viewportHeight,
+      minimumHeight: this.minimumHeight(panel),
     });
     const styles = {
       position: bodyOwned ? "fixed" : "absolute",

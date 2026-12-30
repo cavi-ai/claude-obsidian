@@ -4,6 +4,7 @@ import { ActivityStore } from "../../src/activity/store";
 import { ClippingsController } from "../../src/sources/clippings";
 import { reviewDuplicates } from "../../src/sources/duplicateReview";
 import { DEFAULT_SETTINGS } from "../../src/types";
+import { DuplicateReviewModal } from "../../src/view/DuplicateReviewModal";
 
 const DIR = "Library/audio-signal-processing";
 const clip = (summary: string, body: string): string =>
@@ -102,6 +103,27 @@ describe("reviewDuplicates", () => {
     expect(await reviewDuplicates(app, files, async (groups) => groups)).toEqual(files.slice(2));
     expect(app.vault.trashed).toHaveLength(2);
   });
+});
+
+it("shows a keeper rename only while the copy occupying that name is selected", () => {
+  const modal = new DuplicateReviewModal(new App(), [{
+    keep: "Note 4.md", duplicates: ["Note.md", "Note 2.md", "Note 3.md"], reason: "same title",
+  }], () => {});
+  modal.open();
+  const content = modal.contentEl as unknown as FakeElement;
+  const preview = content.querySelector(".cc-organize-to")!;
+  const [cleanName, numberedCopy] = content.querySelectorAll("input") as Array<FakeElement & { checked: boolean }>;
+  expect(preview.textContent).toBe("→ Note.md");
+
+  cleanName!.checked = false;
+  cleanName!.dispatchEvent({ type: "change" });
+  expect(numberedCopy!.checked).toBe(true);
+  expect(preview.style.display).toBe("none");
+
+  cleanName!.checked = true;
+  cleanName!.dispatchEvent({ type: "change" });
+  expect(preview.style.display).toBeUndefined();
+  modal.close();
 });
 
 describe("folder organize", () => {

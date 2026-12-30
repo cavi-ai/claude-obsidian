@@ -30,7 +30,7 @@ export class DuplicateReviewModal extends Modal {
     contentEl.addClass("cc-duplicate-review");
     contentEl.createDiv({ cls: "cc-organize-unresolved", text: "Checked copies move to trash. Each kept note stays." });
 
-    const checks: Array<{ group: DuplicateGroup; path: string; el: HTMLInputElement }> = [];
+    const checks: Array<{ path: string; el: HTMLInputElement }> = [];
     for (const group of this.groups) {
       const reason = group.reason === "mixed" ? "with matching sources, titles, or content" : `with the ${REASON_LABEL[group.reason]}`;
       contentEl.createDiv({ cls: "cc-organize-group-heading", text: `${group.duplicates.length + 1} notes ${reason}` });
@@ -38,12 +38,15 @@ export class DuplicateReviewModal extends Modal {
       const keepText = keep.createSpan({ cls: "cc-organize-text" });
       keepText.createSpan({ cls: "cc-organize-from", text: `Keep ${group.keep}` });
       const rename = keeperRename(group.keep, (path) => !group.duplicates.includes(path));
-      if (rename) keepText.createSpan({ cls: "cc-organize-to", text: `→ ${rename}` });
+      const renamePreview = rename ? keepText.createSpan({ cls: "cc-organize-to", text: `→ ${rename}` }) : undefined;
       for (const path of group.duplicates) {
         const row = contentEl.createEl("label", { cls: "cc-organize-row" });
         const check = row.createEl("input", { attr: { type: "checkbox" } });
         check.checked = true;
-        checks.push({ group, path, el: check });
+        checks.push({ path, el: check });
+        if (renamePreview && path === rename) {
+          check.addEventListener("change", () => renamePreview.toggle(check.checked));
+        }
         row.createSpan({ cls: "cc-organize-text" }).createSpan({ cls: "cc-organize-from", text: path });
       }
     }
