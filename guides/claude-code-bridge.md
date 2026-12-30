@@ -245,12 +245,15 @@ servers** configured under *Settings → Companion for Claude → Connect apps &
 
 ## Protocol surface
 
-The HTTP bridge negotiates MCP `2025-06-18` while retaining compatibility with
-`2025-03-26` and `2024-11-05`. It exposes vault notes as paginated
-`obsidian://vault/` resources and exposes built-in workflows plus user prompt
-templates through MCP prompts. Initialization creates an authenticated session;
-clients return its `Mcp-Session-Id`, and authenticated `DELETE /mcp` tears it
-down. The bridge does not open a server-initiated SSE stream.
+The HTTP bridge and the stdio connector serve MCP revision `2026-07-28` and no
+other. There is no handshake and no session: every request carries its protocol
+version and client capabilities in `_meta`, mirrored in the
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers over HTTP, and
+`server/discover` reports what the bridge supports. A client on another revision,
+or one that sends `initialize`, gets error `-32022` naming the supported
+revision. The bridge exposes vault notes as paginated `obsidian://vault/`
+resources and exposes built-in workflows plus user prompt templates through MCP
+prompts. It does not open an SSE stream.
 
 ## What `obsidian-agent` adds separately
 
@@ -285,8 +288,7 @@ This is the security-sensitive part of the plugin, and it's deliberately narrow:
 - **Origin enforcement.** Native clients send no `Origin` and receive no CORS headers. A browser request is accepted only from an `http(s)` page on `localhost`, `127.0.0.1` or `[::1]`, whose origin is echoed back; any other `Origin`, including `null`, gets 403 before the token is checked, preflights included.
 - **Writes off by default**, and separately gated from reads.
 - **Only `/mcp` is routed**; any other path 404s. `POST` carries JSON-RPC,
-  authenticated `DELETE` closes a known session, `OPTIONS` handles CORS, and
-  `GET` returns 405 because the bridge does not offer server-initiated SSE.
+  `OPTIONS` handles CORS, and any other method returns 405.
 - **In-chat CLI bridges are conversation-scoped.** Each live Claude Code
   session receives its own ephemeral port and token, so its approval callback,
   agent mode, and Plan Mode cannot be rebound by another conversation.
@@ -296,6 +298,7 @@ Reporting policy and boundaries: [`SECURITY.md`](../SECURITY.md).
 ## Troubleshooting
 
 - **"Not running — check the port isn't in use."** Another process holds the port. Change it and re-copy the snippet.
+- **"Unsupported protocol version" from the client.** The client does not speak MCP `2026-07-28`. Update it.
 - **401 from the client.** The token doesn't match. Regenerate, or check whether `OBSIDIAN_COMPANION_MCP_TOKEN` is set and shadowing the stored one.
 - **403 from the client.** Something rewrote the `Host` header to a non-loopback value. Connect to `127.0.0.1` or `localhost` directly.
 - **Write tools missing from the client's tool list.** *Allow writes* is off — that's the gate working.

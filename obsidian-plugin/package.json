@@ -50,7 +50,7 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@cavi-ai/mcp-eval": "0.9.1",
+    "@cavi-ai/mcp-eval": "0.11.0",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@eslint/js": "^10.0.1",
