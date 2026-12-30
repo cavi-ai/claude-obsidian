@@ -50,6 +50,19 @@ it("rejects a rig that restarted Obsidian during the run", async () => {
   await expect(assertSameObsidian(connected)).rejects.toThrow(`connected to ${connected}, now ${restarted}`);
 });
 
+it("fails Playwright teardown if Obsidian changed before a worker connected", async () => {
+  const { default: globalSetup } = await import("../../e2e/globalSetup");
+  const original = startProcess();
+  await recordRig(original);
+  const teardown = await globalSetup();
+
+  await stopProcess(original);
+  const replacement = startProcess();
+  await recordRig(replacement);
+
+  await expect(Promise.resolve().then(() => teardown())).rejects.toThrow(`connected to ${original}, now ${replacement}`);
+});
+
 it("rejects a rig whose Obsidian exited or whose state is gone", async () => {
   const { assertSameObsidian } = await import("../../e2e/rig/client");
   const connected = startProcess();

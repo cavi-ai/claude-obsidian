@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 interface Job {
+  needs?: string | string[];
   "timeout-minutes"?: number;
   strategy?: { matrix: { include: { suite: string; args: string }[] } };
   steps: { id?: string; run?: string; with?: Record<string, unknown> }[];
@@ -88,5 +89,11 @@ describe.skipIf(!existsSync(join(root, "obsidian-plugin-ci.yml")))("CI workflows
       .filter(([, job]) => job.steps.some((step) => step.with?.["cache-to"]))
       .map(([name]) => name);
     expect(writers).toHaveLength(1);
+  });
+
+  it("starts verification and e2e independently after routing", () => {
+    const { verify, e2e } = jobs("obsidian-plugin-ci.yml");
+    expect(verify!.needs).toBe("route");
+    expect(e2e!.needs).toBe("route");
   });
 });

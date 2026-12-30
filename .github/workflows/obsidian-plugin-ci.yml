@@ -181,8 +181,8 @@ jobs:
 
   e2e:
     name: e2e · real Obsidian (Linux) · ${{ matrix.suite }}
-    needs: [verify, e2e-image]
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    needs: route
+    if: needs.route.outputs.docs-only != 'true' && needs.route.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -192,13 +192,29 @@ jobs:
           - suite: critical
             args: --project=critical
           - suite: regressions-1
-            args: --project=regressions --no-deps --shard=1/4
+            args: --project=regressions --no-deps --shard=1/12
           - suite: regressions-2
-            args: --project=regressions --no-deps --shard=2/4
+            args: --project=regressions --no-deps --shard=2/12
           - suite: regressions-3
-            args: --project=regressions --no-deps --shard=3/4
+            args: --project=regressions --no-deps --shard=3/12
           - suite: regressions-4
-            args: --project=regressions --no-deps --shard=4/4
+            args: --project=regressions --no-deps --shard=4/12
+          - suite: regressions-5
+            args: --project=regressions --no-deps --shard=5/12
+          - suite: regressions-6
+            args: --project=regressions --no-deps --shard=6/12
+          - suite: regressions-7
+            args: --project=regressions --no-deps --shard=7/12
+          - suite: regressions-8
+            args: --project=regressions --no-deps --shard=8/12
+          - suite: regressions-9
+            args: --project=regressions --no-deps --shard=9/12
+          - suite: regressions-10
+            args: --project=regressions --no-deps --shard=10/12
+          - suite: regressions-11
+            args: --project=regressions --no-deps --shard=11/12
+          - suite: regressions-12
+            args: --project=regressions --no-deps --shard=12/12
     steps:
       - uses: actions/checkout@v7
         with:
