@@ -140,11 +140,10 @@ export interface TurnPersistence {
   interruptTurn(conversationId: string, turnId: string, messages: ChatMessage[], error?: string): Promise<void>;
 }
 
-/** The message list a turn should persist as: `base` plus the assistant reply, when one was produced. */
+/** The message list a turn should persist as: `base` plus the assistant reply, when one was produced or the model declined. */
 export function appendAssistantMessage(base: ChatMessage[], result: AgentTurnResult): ChatMessage[] {
-  const full = result.text.trim();
-  if (!full) return base;
-  return [...base, { role: "assistant", content: result.text, ...(result.trace.length > 0 ? { toolTrace: result.trace } : {}) }];
+  if (!result.text.trim() && !result.refusal) return base;
+  return [...base, { role: "assistant", content: result.text, ...(result.trace.length > 0 ? { toolTrace: result.trace } : {}), ...(result.refusal ? { refusal: result.refusal } : {}) }];
 }
 
 export function turnPersistence(

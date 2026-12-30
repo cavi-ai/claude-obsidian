@@ -2,6 +2,7 @@ import type { ActivityStore } from "../activity/store";
 import { ChatTurnLifecycle } from "../chat/turnLifecycle";
 import { renameTurnMedia, renameTurnContext } from "../chat/turnSources";
 import { currentCitationTargets, extractCitations, invalidateCitationTargets, renameCitationTargets } from "../chat/provenance";
+import { refusalSummary } from "../providers/refusal";
 import type { ChatMessage } from "../types";
 import type { PluginSettings } from "../types";
 import {
@@ -225,9 +226,16 @@ export class ConversationsController {
     const { state, persist } = this.deps;
     const conversation = state.get().conversations.find(({ id }) => id === conversationId);
     if (!conversation?.activeTurn || conversation.activeTurn.id !== turnId || conversation.activeTurn.state !== "running") return;
-    if (conversation.activeTurn.regenerating && messages.at(-1)?.role !== "assistant") {
-      await this.interruptTurn(conversationId, turnId, messages, "No replacement answer was received. Previous answer kept.");
-      return;
+    if (conversation.activeTurn.regenerating) {
+      const reply = messages.at(-1);
+      if (reply?.role !== "assistant") {
+        await this.interruptTurn(conversationId, turnId, messages, "No replacement answer was received. Previous answer kept.");
+        return;
+      }
+      if (reply.refusal && !conversation.messages.at(-1)?.refusal) {
+        await this.interruptTurn(conversationId, turnId, messages, refusalSummary(reply.refusal));
+        return;
+      }
     }
     const previousState = state.get();
     state.set(saveConversation(state.get(), touch(conversation, this.withCitationTargets(messages, conversation.messages), Date.now()), this.maxConversations()));

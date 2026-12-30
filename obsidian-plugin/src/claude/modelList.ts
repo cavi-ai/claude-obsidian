@@ -12,7 +12,7 @@ function supported(value: unknown): boolean {
 /** The request fields a model accepts, from the Models API `capabilities` object; undefined when the API reports none. */
 export function capabilitiesFromApi(raw: unknown): ModelCapabilities | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const { thinking, effort } = raw as Record<string, unknown>;
+  const { thinking, effort, server_tools: serverTools } = raw as Record<string, unknown>;
   const thinks = supported(thinking);
   const declared = thinks ? (thinking as { types?: unknown }).types : undefined;
   const types = (typeof declared === "object" && declared !== null ? declared : {}) as Record<string, unknown>;
@@ -27,6 +27,7 @@ export function capabilitiesFromApi(raw: unknown): ModelCapabilities | undefined
     ...(mode === "adaptive" && budget ? { alsoSupportsThinkingBudget: true } : {}),
     effortLevels: supported(effort) ? EFFORT_FIELDS.filter((level) => supported((effort as Record<string, unknown>)[level])) : [],
     ...(mode === "adaptive" && off ? { thinkingOff: off } : {}),
+    ...(typeof serverTools === "object" && serverTools !== null ? { serverWebSearch: supported((serverTools as Record<string, unknown>).web_search) } : {}),
   };
 }
 

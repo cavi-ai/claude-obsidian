@@ -183,6 +183,8 @@ characters, oldest dropped first.
 | Max tool iterations per turn | 10 | Rounds of search/read/write before the model must answer. |
 | Web search tool | Off | Adds `web_search` (engine: DuckDuckGo keyless, or Brave with an API key). |
 | Web fetch tool | Off | Adds `web_fetch` — read one public page per explicit call. |
+| Provider web tools | Off | On the Anthropic API, the web tools turned on above run on the provider's servers instead, and Claude cites its sources as links. The provider bills the searches. This applies to standing orders too, so they can run billed searches while no one is watching. |
+| Progress notes between tool calls | Off | On the Anthropic API, asks Claude for a short note before each tool call. Shown reasoning replaces the notes. A model that does not support them rejects the request. |
 
 Plan Mode has no setting — it's the Plan segment of the Ask / Plan / Act mode
 control in the composer, per conversation.

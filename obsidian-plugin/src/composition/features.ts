@@ -188,6 +188,7 @@ export type OrdersHost = Pick<
   | "activity"
   | "agentTools"
   | "app"
+  | "claudeModels"
   | "cliTurnRunner"
   | "composeSystemPrompt"
   | "persist"
@@ -209,6 +210,7 @@ export function buildOrders(host: OrdersHost, wiring: OrdersWiring): OrdersFeatu
     activity: () => host.activity,
     persist: () => host.persist(),
     router: () => host.router(),
+    modelCapabilitiesForRequest: (model) => host.claudeModels().capabilitiesForRequest(model),
     composeSystemPrompt: (opts) => host.composeSystemPrompt(opts),
     agentTools: () => host.agentTools(),
     cliTurnRunner: (opts) => host.cliTurnRunner(opts),

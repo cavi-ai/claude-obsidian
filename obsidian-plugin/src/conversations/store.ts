@@ -6,6 +6,7 @@ import { currentCitationTargets } from "../chat/provenance";
 
 import type { ChatMessage } from "../types";
 import type { ApiMessage, ContentBlock } from "../providers/types";
+import { savedRefusal } from "../providers/refusal";
 import type { ProposedEdit } from "../edit/diff";
 import { currentSourceReferences, currentTurnContext } from "../chat/turnSources";
 
@@ -100,9 +101,10 @@ export function compactMessages(messages: ChatMessage[]): ChatMessage[] {
   for (const message of messages) {
     const prev = out[out.length - 1];
     if (prev?.role === "assistant" && message.role === "assistant") continue;
-    const { citationTargets: rawTargets, ...rest } = message;
+    const { citationTargets: rawTargets, refusal: rawRefusal, ...rest } = message;
+    const refusal = message.role === "assistant" ? savedRefusal(rawRefusal) : undefined;
     const citationTargets = currentCitationTargets(rawTargets);
-    out.push({ ...rest, ...(citationTargets ? { citationTargets } : {}), ...(Array.isArray(message.media) ? { media: currentSourceReferences(message.media) } : {}), ...(message.contextAttachments ? { contextAttachments: currentTurnContext(message.contextAttachments) } : {}) });
+    out.push({ ...rest, ...(refusal ? { refusal } : {}), ...(citationTargets ? { citationTargets } : {}), ...(Array.isArray(message.media) ? { media: currentSourceReferences(message.media) } : {}), ...(message.contextAttachments ? { contextAttachments: currentTurnContext(message.contextAttachments) } : {}) });
   }
   return out;
 }
@@ -131,6 +133,23 @@ export function compactArtifactsInHistory(messages: ChatMessage[]): ChatMessage[
 }
 
 /**
+ * The messages a later request may carry. An interrupted exchange is left out, and so is a declined
+ * turn with its question: a request that still holds one is usually declined again.
+ */
+export function contextMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  for (const message of messages) {
+    if (message.contextExcluded) continue;
+    if (message.role === "assistant" && message.refusal) {
+      while (out.at(-1)?.role === "user") out.pop();
+      continue;
+    }
+    out.push(message);
+  }
+  return out;
+}
+
+/**
  * Coalesce a message list into strictly alternating roles for the Anthropic
  * Messages API, merging consecutive same-role messages (the API 400s on two in
  * a row). Guards the case where a failed turn left a trailing `user` message and
@@ -139,8 +158,7 @@ export function compactArtifactsInHistory(messages: ChatMessage[]): ChatMessage[
  */
 export function toApiMessages(messages: ChatMessage[], projectContent: (message: ChatMessage) => ApiMessage["content"] = message => message.content): ApiMessage[] {
   const out: ApiMessage[] = [];
-  for (const m of messages) {
-    if (m.contextExcluded) continue;
+  for (const m of contextMessages(messages)) {
     const content = projectContent(m);
     const prev = out[out.length - 1];
     if (prev && prev.role === m.role) prev.content = mergeApiContent(prev.content, content);
@@ -429,7 +447,7 @@ const TRANSCRIPT_HEADER = "Conversation so far (for context; reply only to the n
 
 /** Prior turns flattened for a fresh Claude Code process, which holds no history yet. */
 export function transcriptText(messages: ChatMessage[]): string {
-  const included = messages.filter((message) => !message.contextExcluded);
+  const included = contextMessages(messages);
   if (included.length === 0) return "";
   const lines = included.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`);
   return [TRANSCRIPT_HEADER, ...lines].join("\n\n");
