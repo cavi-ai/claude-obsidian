@@ -170,3 +170,56 @@ it("exports the complete release package, including locked workspace configurati
     for (const file of files) expect(await readFile(join(output, file), "utf8")).toBe(`fixture for ${file}\n`);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it.each([
+  { name: "this commit has a passing verify job", ownRuns: "1", verified: true },
+  { name: "the merged pull request head has the same tree and a passing verify job", head: "h1", headTree: "t1", headRuns: "1", verified: true },
+  { name: "the merged pull request head has another tree", head: "h1", headTree: "t2", headRuns: "1", verified: false },
+  { name: "no verify job passed for the pull request head", head: "h1", headTree: "t1", verified: false },
+  { name: "the commit came from no pull request", verified: false },
+  { name: "the lookup fails", lookup: "fail", verified: false },
+])("reports verified=$verified when $name", async ({ ownRuns = "0", head = "", headTree = "", headRuns = "0", lookup = "", verified }) => {
+  const run = (await releaseSteps()).find(step => step.name === "Find the CI result for this commit")!.run!;
+  const root = await mkdtemp(join(tmpdir(), "companion-release-ci-"));
+  const output = join(root, "output");
+  try {
+    await writeFile(output, "");
+    const result = spawnSync("bash", ["-e"], {
+      input: `gh() {
+        test "$LOOKUP" != fail || return 1
+        case "$2" in
+          repos/o/r/commits/c1/check-runs*) printf '%s\\n' "$OWN_RUNS" ;;
+          repos/o/r/commits/c1/pulls) printf '%s\\n' "$PR_HEAD" ;;
+          repos/o/r/commits/c1) printf 't1\\n' ;;
+          repos/o/r/commits/h1/check-runs*) printf '%s\\n' "$HEAD_RUNS" ;;
+          repos/o/r/commits/h1) printf '%s\\n' "$HEAD_TREE" ;;
+          *) return 1 ;;
+        esac
+      }
+${run}`,
+      env: {
+        ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c1", GITHUB_OUTPUT: output,
+        LOOKUP: lookup, OWN_RUNS: ownRuns, PR_HEAD: head, HEAD_TREE: headTree, HEAD_RUNS: headRuns,
+      },
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(output, "utf8")).toBe(verified ? "verified=true\n" : "");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it.each([
+  { verified: "true", calls: "install --frozen-lockfile\nrun build\n" },
+  { verified: "", calls: "install --frozen-lockfile\nrun typecheck\nrun lint\ntest\nrun build\n" },
+])("runs typecheck, lint and tests on release only without a CI result (verified=$verified)", async ({ verified, calls }) => {
+  const run = (await releaseSteps()).find(step => step.name === "Install, verify, build")!.run!;
+  const root = await mkdtemp(join(tmpdir(), "companion-release-gate-"));
+  try {
+    const result = spawnSync("bash", ["-e"], {
+      input: `pnpm() { printf '%s\\n' "$*"; test "$*" != 'run build' || : > main.js; }\n${run}`,
+      cwd: root, env: { ...process.env, VERIFIED: verified }, encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(calls);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
