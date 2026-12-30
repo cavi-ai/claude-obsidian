@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingGroupItem } from "obsidian";
-import { ButtonComponent, FakeElement, Setting } from "./fakes/obsidian";
+import { ButtonComponent, clearNotices, FakeElement, getNoticeMessages, Setting } from "./fakes/obsidian";
 import { catalogOver } from "./fakes/modelsApi";
-import { catalogsListing, catalogsOver, reportedCatalogs } from "./fakes/modelCatalogs";
+import { catalogsListing, catalogsOver } from "./fakes/modelCatalogs";
+import { AnthropicProvider } from "../src/providers/anthropic";
 import { OllamaProvider } from "../src/providers/ollama";
 import { OpenAICompatProvider } from "../src/providers/openaiCompat";
 import { claudeModelItem } from "../src/settingsItems/cliModels";
@@ -17,7 +18,7 @@ vi.mock("obsidian", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()), requestUrl: requestUrlMock,
 }));
 
-beforeEach(() => requestUrlMock.mockReset());
+beforeEach(() => { requestUrlMock.mockReset(); });
 
 function settingsHost() {
   const listeners = new Set<() => void>();
@@ -63,6 +64,69 @@ const tags = (...names: string[]) => ({ status: 200, json: { models: names.map(n
 const completion = { status: 200, json: { capabilities: ["completion"] } };
 const embedding = { status: 200, json: { capabilities: ["embedding"] } };
 
+describe("settings detection without an answer", () => {
+  beforeEach(() => { clearNotices(); vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const stall = () => requestUrlMock.mockImplementation(() => new Promise(() => undefined));
+
+  it("ends endpoint detection after 20 seconds without offering the list it held", async () => {
+    const host = settingsHost();
+    host.settings.openaiCompatHost = "http://endpoint.test";
+    const router = () => ({ openaiCompat: new OpenAICompatProvider(host.settings.openaiCompatHost, "", "") }) as never;
+    const catalogs = catalogsOver({ settings: host.settings, router });
+    requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ id: "served" }] } });
+    await catalogs.custom.refresh();
+    stall();
+    const detected = { ollama: null, endpoint: null };
+    const plugin = { ...host, router, modelCatalogs: () => catalogs, refreshViews: () => {} };
+    const row = render(localModelsItems({ plugin, detected, update: () => {}, renderStatus: () => {} }).find(item => item.name === "Endpoint model"));
+    const detect = row.components.find(component => component instanceof ButtonComponent) as ButtonComponent;
+    detect.simulateClick();
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(detect.buttonEl.textContent).toBe("Detecting…");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(detect.buttonEl.textContent).toBe("Detect");
+    expect(getNoticeMessages().at(-1)).toMatch(/^No models detected/);
+    expect(detected.endpoint).toEqual([]);
+  });
+
+  it("ends Ollama detection after 20 seconds without offering the list it held", async () => {
+    const { plugin, row, detect } = renderOllama();
+    requestUrlMock.mockResolvedValue(tags("held:latest"));
+    await plugin.modelCatalogs().local.refresh();
+    stall();
+    detect.simulateClick();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(detect.buttonEl.textContent).toBe("Detect");
+    expect(getNoticeMessages().at(-1)).toMatch(/^No Ollama models detected/);
+    expect(row.settingEl.querySelector("select")).toBeNull();
+  });
+
+  it("ends Ollama detection one limit after the list when no model lookup answers, with every model in order", async () => {
+    const names = ["model-c", "model-a", "model-b"];
+    const { row, detect } = renderOllama();
+    requestUrlMock.mockImplementation(({ url }: { url: string }) => url.endsWith("/api/tags") ? Promise.resolve(tags(...names)) : new Promise(() => undefined));
+    detect.simulateClick();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(detect.buttonEl.textContent).toBe("Detect");
+    expect(getNoticeMessages().at(-1)).toBe("Detected 3 model(s).");
+    expect(options(row)).toEqual(["", ...names]);
+  });
+
+  it.each([
+    ["Ollama", () => new OllamaProvider("http://ollama.test", "")],
+    ["the endpoint", () => new OpenAICompatProvider("http://endpoint.test", "", "")],
+    ["the Claude API", () => new AnthropicProvider({ mode: "apiKey", apiKey: "sk-ant-api-test", oauthToken: "", baseUrl: "", env: {} })],
+  ])("fails a connection test of %s that lists models after 20 seconds", async (_name, provider) => {
+    stall();
+    const settled = vi.fn();
+    void provider().test().then(settled);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(settled).toHaveBeenCalledWith({ ok: false, detail: expect.stringContaining("No answer within 20 seconds.") });
+  });
+});
+
 describe("settings model discovery", () => {
   it.each(["openaiCompatHost", "openaiCompatKey"] as const)("ignores endpoint results after changing %s", async key => {
     const host = settingsHost();
@@ -72,7 +136,8 @@ describe("settings model discovery", () => {
     const plugin = { ...host, router: () => ({ openaiCompat: { listModels: () => {
       started.resolve();
       return reply.promise;
-    } } }) as never, modelCatalogs: reportedCatalogs, refreshViews: vi.fn() };
+    } } }) as never, modelCatalogs: () => catalogs, refreshViews: vi.fn() };
+    const catalogs = catalogsOver(plugin);
     const detected = { ollama: null, endpoint: null };
     const rows = localModelsItems({ plugin, detected, update: vi.fn(), renderStatus: vi.fn() });
     const row = render(rows.find(item => item.name === "Endpoint model"));
@@ -93,7 +158,9 @@ describe("settings model discovery", () => {
     host.settings.openaiCompatHost = "http://endpoint.test";
     requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ id: "served-a" }, { id: "served-b" }] } });
     const updated = deferred<void>();
-    const plugin = { ...host, router: () => ({ openaiCompat: new OpenAICompatProvider(host.settings.openaiCompatHost, host.settings.openaiCompatModel, "") }) as never, modelCatalogs: reportedCatalogs, refreshViews: () => {} };
+    const router = () => ({ openaiCompat: new OpenAICompatProvider(host.settings.openaiCompatHost, host.settings.openaiCompatModel, "") }) as never;
+    const catalogs = catalogsOver({ settings: host.settings, router });
+    const plugin = { ...host, router, modelCatalogs: () => catalogs, refreshViews: () => {} };
     const detected = { ollama: null, endpoint: null };
     const row = () => render(localModelsItems({ plugin, detected, update: () => updated.resolve(), renderStatus: () => {} }).find(item => item.name === "Endpoint model"));
     (row().components.find(component => component instanceof ButtonComponent) as ButtonComponent).simulateClick();
@@ -164,6 +231,17 @@ describe("settings model discovery", () => {
     host.settings.embeddingModel = "saved-embed";
     const saved = embeddingRow();
     await vi.waitFor(() => expect(options(saved)).toEqual(["saved-embed", "embed-a:latest", "embed-b:latest"]));
+  });
+
+  it("asks for a model in the endpoint embedding row while none is chosen", async () => {
+    const host = settingsHost();
+    Object.assign(host.settings, { embeddingEngine: "custom", semanticEnabled: true, openaiCompatHost: "http://x" });
+    requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ id: "served-embed" }] } });
+    const router = () => ({ openaiCompat: new OpenAICompatProvider("http://x", "", "") });
+    const catalogs = catalogsOver({ settings: host.settings, router });
+    const row = render(semanticItems({ plugin: { ...host, router, modelCatalogs: () => catalogs } } as unknown as SemanticItemsContext).find(item => item.name === "Endpoint embedding model"));
+    await vi.waitFor(() => expect(options(row)).toEqual(["", "served-embed"]));
+    expect(row.settingEl.querySelector("option")?.textContent).toBe("Choose a model…");
   });
 
   it("keeps the saved Claude ID and updates the mounted picker when the gateway changes", async () => {

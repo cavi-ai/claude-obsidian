@@ -42,7 +42,7 @@ import type { CliRuntime } from "../../src/cli/runtime";
 import { CliProvider } from "../../src/providers/cliProvider";
 import { secretIdFor } from "../../src/secrets/store";
 import { conversationFakes } from "../fakes/conversations";
-import { CHOSEN_MODEL, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
+import { catalogsOver, CHOSEN_MODEL, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
 import { fakeSemantic } from "../fakes/semantic";
 import type ClaudeCompanionPlugin from "../../src/main";
 
@@ -229,6 +229,17 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     content.querySelector(".cc-wizard-finish")!.dispatchEvent({ type: "click" });
     expect(env.activateChat).toHaveBeenCalledTimes(1);
     expect(env.refreshViews).toHaveBeenCalled();
+  });
+
+  it("offers the models a signed-in command reports", async () => {
+    const env = createWizardEnv({ agySignedIn: true, agyInstalled: true });
+    const catalogs = catalogsOver({ settings: env.settings, router: () => env.router });
+    const modal = new ProviderSetupWizardModal(env.app as never, { ...env.deps, modelCatalogs: () => catalogs });
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    selectProvider(content, "agy-cli");
+    await vi.waitFor(() => expect(content.querySelector(".cc-wizard-model-select")?.querySelectorAll("option").map((option) => option.textContent)).toContain("Gemini 2.5 Pro"));
+    modal.close();
   });
 
   it.each([
@@ -481,6 +492,29 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     select.dispatchEvent({ type: "change" });
     content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
     await vi.waitFor(() => expect(env.settings).toMatchObject({ chatBackend: "local", ollamaModel: "served-b:4b" }));
+  });
+
+  it("lists every model of a slow Ollama server whose lookups together outlast one request's limit", async () => {
+    const env = createWizardEnv();
+    const names = ["slow-a", "slow-b", "slow-c"];
+    const after = <T>(ms: number, value: T): Promise<T> => new Promise((resolve) => { setTimeout(() => resolve(value), ms); });
+    const reply = requestUrlMock.getMockImplementation()!;
+    requestUrlMock.mockImplementation((({ url }: { url: string }) => after(15_000, { status: 200, text: "", json: url.endsWith("/api/tags") ? { models: names.map((name) => ({ name })) } : { capabilities: ["completion"] } })) as never);
+    const { detectOllamaModels: _detect, ...deps } = env.deps;
+    const modal = new ProviderSetupWizardModal(env.app as never, deps);
+    vi.useFakeTimers();
+    try {
+      modal.open();
+      const content = modal.contentEl as unknown as FakeElement;
+      selectProvider(content, "local");
+      content.querySelector(".cc-wizard-detect")!.dispatchEvent({ type: "click" });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(content.querySelector(".cc-wizard-status")?.textContent).toBe("Detected 3 model(s): slow-a, slow-b, slow-c");
+    } finally {
+      vi.useRealTimers();
+      requestUrlMock.mockImplementation(reply);
+      modal.close();
+    }
   });
 
   it("requires the on-device model download even when the GPU is available", async () => {
@@ -816,7 +850,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
     agyModelRow.render!(modelSetting, undefined);
     await vi.waitFor(() => expect(env.router.agyCli.listModels).toHaveBeenCalled());
     const dd = modelSetting.components.find((c) => c instanceof DropdownComponent) as DropdownComponent;
-    expect(dd.options.get("gemini-2.5-pro")).toBe("Gemini 2.5 Pro");
+    await vi.waitFor(() => expect(dd.options.get("gemini-2.5-pro")).toBe("Gemini 2.5 Pro"));
 
     // Local models items: Ollama detect & test, Endpoint detect & test
     const detected = { ollama: { host: env.settings.ollamaHost, models: new Map([["llama3.1", ["completion"]]]) }, endpoint: ["local-mlx"] };

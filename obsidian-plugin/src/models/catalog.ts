@@ -6,6 +6,7 @@ import type { TokenUsage } from "../claude/sse";
 import type { ProviderId } from "../providers/types";
 import type { PluginSettings } from "../types";
 import { observedCharsPerToken } from "../usage/tokens";
+import { withinRequestLimit } from "./requestLimit";
 
 export type ThinkingMode = "adaptive" | "always" | "budget" | "none";
 
@@ -224,7 +225,7 @@ export class ModelCatalog {
 
   private async load(identity: string): Promise<boolean> {
     try {
-      const reported = await this.deps.source.list();
+      const reported = await withinRequestLimit(this.deps.source.list());
       if (this.deps.source.identity() !== identity) return false;
       if (reported.length === 0 && !this.deps.source.live) {
         this.recordFailure(identity);

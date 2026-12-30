@@ -4,6 +4,7 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
+import { RequestLimitError, withinRequestLimit } from "../models/requestLimit";
 import { NO_EMBEDDING_MODEL } from "../semantic/recovery";
 import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "./localModels";
 
@@ -127,7 +128,7 @@ export class OllamaProvider implements Provider {
 
   async test(requiredModel?: string): Promise<ProviderStatus> {
     try {
-      const res = await requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false });
+      const res = await withinRequestLimit(requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false }));
       if (res.status < 200 || res.status >= 300) {
         return { ok: false, detail: `Ollama not reachable at ${this.base()} (status ${res.status}).` };
       }
@@ -149,26 +150,24 @@ export class OllamaProvider implements Provider {
     }
   }
 
-  /** List locally available models (for the settings dropdown). */
+  /** The models the server has pulled: none when it cannot be reached; rejects when it does not answer in time. */
   async listModels(): Promise<string[]> {
     try {
-      const res = await requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false });
+      const res = await withinRequestLimit(requestUrl({ url: `${this.base()}/api/tags`, method: "GET", throw: false }));
       if (res.status < 200 || res.status >= 300) return [];
       const data = res.json as { models?: Array<{ name: string }> };
       return mergeDetectedModels((data.models ?? []).map((m) => m?.name), "", ollamaKey);
     } catch (e) {
+      if (e instanceof RequestLimitError) throw e;
       console.debug("Claude Companion: failed to list Ollama models", e);
       return [];
     }
   }
 
   async listChatModels(): Promise<string[]> {
-    const available: string[] = [];
-    for (const id of await this.listModels()) {
-      const caps = await this.capabilities(id);
-      if (supportsOllamaChat(caps)) available.push(id);
-    }
-    return available;
+    const models = await this.listModels();
+    const caps = await Promise.all(models.map((id) => this.capabilities(id)));
+    return models.filter((_id, i) => supportsOllamaChat(caps[i]!));
   }
 
   /**
@@ -190,7 +189,7 @@ export class OllamaProvider implements Provider {
     let caps: string[] = [];
     let ok = false;
     try {
-      const res = await requestUrl({ url: `${this.base()}/api/show`, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: key }), throw: false });
+      const res = await withinRequestLimit(requestUrl({ url: `${this.base()}/api/show`, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: key }), throw: false }));
       if (res.status >= 200 && res.status < 300) {
         const data = res.json as { capabilities?: unknown };
         if (Array.isArray(data.capabilities)) {

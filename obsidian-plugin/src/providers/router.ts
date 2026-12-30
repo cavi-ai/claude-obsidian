@@ -485,13 +485,13 @@ export class ProviderRouter {
     const model = this.settings.ollamaModel.trim();
     const endpointModel = this.settings.openaiCompatModel.trim();
     if (this.ollama.hasCredentials() && model &&
-        (await this.ollama.listModels()).some(id => ollamaKey(id) === ollamaKey(model)) &&
+        (await this.ollama.listModels().catch((): string[] => [])).some(id => ollamaKey(id) === ollamaKey(model)) &&
         supportsOllamaChat(await this.ollama.capabilities(model))) {
       fallback = { provider: this.ollama, model };
     } else if (
       this.openaiCompat.hasCredentials() &&
       endpointModel &&
-      (await this.openaiCompat.listModels()).includes(endpointModel)
+      (await this.openaiCompat.listModels().catch((): string[] => [])).includes(endpointModel)
     ) {
       fallback = { provider: this.openaiCompat, model: endpointModel };
     }

@@ -109,13 +109,9 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
                 const catalog = plugin.modelCatalogs().local;
                 await catalog.refresh();
                 if (!isCurrent()) return;
-                const found = catalog.models().map(({ id }) => id);
-                const models = new Map<string, readonly string[]>();
-                for (const id of found) {
-                  const caps = await ollama.capabilities(id);
-                  if (!isCurrent()) return;
-                  models.set(id, caps);
-                }
+                const found = catalog.unavailable() ? [] : catalog.models().map(({ id }) => id);
+                const models = new Map(await Promise.all(found.map(async (id) => [id, await ollama.capabilities(id)] as const)));
+                if (!isCurrent()) return;
                 detected.ollama = { host, models };
                 fill();
                 new Notice(found.length
@@ -199,8 +195,10 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
               try {
                 await plugin.saveSettings();
                 if (!valid()) return;
-                const found = await plugin.router().openaiCompat.listModels();
+                const catalog = plugin.modelCatalogs().custom;
+                await catalog.refresh();
                 if (!valid()) return;
+                const found = catalog.unavailable() ? [] : catalog.models().map(({ id }) => id);
                 detected.endpoint = found;
                 detected.endpointCurrent = current;
                 new Notice(found.length ? `Detected ${found.length} model(s).` :

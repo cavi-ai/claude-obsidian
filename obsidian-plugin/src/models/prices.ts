@@ -1,5 +1,7 @@
 // Provider-neutral model prices. A price source reports what a provider charges per model; a model it does not list has no price.
 
+import { withinRequestLimit } from "./requestLimit";
+
 /** USD per million tokens. */
 export interface PriceRates {
   input: number;
@@ -88,7 +90,7 @@ export class PriceCatalog {
 
   private async load(source: string, provider: string): Promise<boolean> {
     const before = this.held(provider)?.prices ?? {};
-    const listed = await this.deps.source.prices(provider).catch((error: unknown): ProviderPrices => {
+    const listed = await withinRequestLimit(this.deps.source.prices(provider)).catch((error: unknown): ProviderPrices => {
       console.debug("Claude Companion: price lookup failed", error);
       return {};
     });
