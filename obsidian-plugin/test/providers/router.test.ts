@@ -42,6 +42,16 @@ describe("ProviderRouter.resolve", () => {
     expect(r.resolve("utility").provider.id).toBe("anthropic");
   });
 
+  it("answers utility work on Claude with the utility model, and with the chat model when it is empty", () => {
+    const router = (utilityModel: string) => new ProviderRouter(settings({ model: "chat-model", utilityModel }));
+    expect(router("small-model").resolve("utility").model).toBe("small-model");
+    expect(router("small-model").resolve("chat").model).toBe("chat-model");
+    expect(router("small-model").researchSelection()?.model).toBe("chat-model");
+    expect(router("").resolve("utility").model).toBe("chat-model");
+    const fallback = new ProviderRouter(settings({ model: "chat-model", utilityModel: "small-model", utilityBackend: "ollama" }));
+    expect(fallback.resolveUtilityForRuntime({ isMobile: true, fallbackApproval: "allow" })).toMatchObject({ model: "small-model" });
+  });
+
   it("routes utility to ollama with the chat model when no utility model is set", () => {
     const r = new ProviderRouter(settings({ utilityBackend: "ollama", ollamaModel: "qwen2.5" }));
     const res = r.resolve("utility");

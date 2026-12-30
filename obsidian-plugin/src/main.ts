@@ -11,6 +11,7 @@ import { ChatView, CHAT_VIEW_TYPE } from "./view/ChatView";
 import { MemoryView, MEMORY_VIEW_TYPE } from "./view/MemoryView";
 import { InboxView, INBOX_VIEW_TYPE } from "./view/InboxView";
 import { SystemView, SYSTEM_VIEW_TYPE } from "./view/SystemView";
+import { buildBatchRuns } from "./composition/batches";
 import { buildChat, type ChatCluster } from "./composition/chat";
 import { buildCommandActions } from "./composition/commands";
 import { buildModelCatalogs, buildModelPrices } from "./composition/models";
@@ -117,6 +118,7 @@ import { ActivityStore } from "./activity/store";
 import { EnrichDiagnostics } from "./sources/enrichDiagnostics";
 import type { DesktopIntegrationRuntime } from "./integrations/desktopCoordinator";
 import type { NoteFlows } from "./enrich/noteFlows";
+import type { BatchRuns } from "./providers/batchRuns";
 import type { WorkspaceViews } from "./view/workspaceViews";
 import type { CompanionShell } from "./view/companionShell";
 import type { DesktopPlatform } from "./integrations/desktop";
@@ -132,6 +134,7 @@ interface PersistedData {
   orderEditQueue?: unknown;
   published?: unknown;
   optimize?: unknown;
+  utilityBatches?: unknown;
 }
 
 export default class ClaudeCompanionPlugin extends Plugin {
@@ -313,6 +316,11 @@ export default class ClaudeCompanionPlugin extends Plugin {
   /** Link suggestions, "Tidy with Claude", and frontmatter suggestions. */
   noteFlows(): NoteFlows {
     return (this._noteFlows ??= buildNoteFlows(this));
+  }
+  private _batchRuns?: BatchRuns;
+  /** Utility work submitted in batches, and the persisted ids its results are collected with. */
+  batchRuns(): BatchRuns {
+    return (this._batchRuns ??= buildBatchRuns(this));
   }
   private _views?: WorkspaceViews;
   /** Workspace leaves, the active-note card, workflows, and the Source inbox badge. */
@@ -506,6 +514,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
     registerVaultListeners(this, { build: () => this.build() });
     this.orders().start();
+    void this.batchRuns().resume().catch((error: unknown) => console.warn("[companion] batch results could not be collected", error));
   }
 
   /** Keeps the plan Build action and the last-seen note in step with the workspace. */
@@ -567,6 +576,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
   override onunload(): void {
     this._connection?.dispose();
+    this._batchRuns?.dispose();
     this._noteFlows?.dispose();
     this._deviceChat?.cancel();
     delete this._deviceChat;
@@ -647,6 +657,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
     );
     this.orders().restore(isNamespacedData(raw) ? raw.standingOrders : undefined, isNamespacedData(raw) ? raw.orderEditQueue : undefined);
     this.publishing().restore(isNamespacedData(raw) ? raw.published : undefined);
+    this.batchRuns().restore(isNamespacedData(raw) ? raw.utilityBatches : undefined);
     this.optimizeState = normalizeOptimizeState(isNamespacedData(raw) ? raw.optimize : undefined);
 
     // Any plaintext credential still in data.json moves to the secret store now,
@@ -677,6 +688,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
         ...this.orders().serializeState(),
         ...this.publishing().serializeState(),
         optimize: this.optimizeState,
+        ...this.batchRuns().serializeState(),
         ...this.build().serializeState(),
       })) as PersistedData;
       await this.saveData(data);

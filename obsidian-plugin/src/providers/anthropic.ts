@@ -9,6 +9,9 @@ import { RefusalError } from "./refusal";
 import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
 import type { StreamTransport } from "./nodeStream";
+import { anthropicBatches } from "./anthropicBatches";
+import type { BatchCapability } from "./batches";
+import { sanitizeEndpointForDisplay } from "./endpointPolicy";
 import { type AuthInputs, type AuthMode, type ResolvedAuth, resolveAuth, resolveAuthBaseUrl, authHeaders, messagesUrl, modelsUrl, buildSystem } from "./auth";
 
 /** The API accepts `thinking.display: "updates"` only with this beta. */
@@ -55,6 +58,11 @@ function acceptedThinking(requested: CompletionRequest["thinking"], caps: ModelC
  * `caps` are the optional fields the model accepts; without them only required fields are sent.
  */
 export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: ResolvedAuth, caps: ModelCapabilities = UNREPORTED): string {
+  return JSON.stringify({ ...requestParams(req, auth, caps), stream });
+}
+
+/** The Messages API parameters of a request, without the transport's `stream`. */
+function requestParams(req: CompletionRequest, auth: ResolvedAuth, caps: ModelCapabilities): Record<string, unknown> {
   // Cache breakpoints: system + tools + latest-user-message prefix (claude/cache.ts).
   const cached = withCacheControl({
     // OAuth tokens require the Claude Code identity as the first system block.
@@ -76,7 +84,6 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
     model: req.model,
     max_tokens: req.maxTokens,
     system: cached.system,
-    stream,
     messages: cached.messages,
   };
   if (cached.tools) payload.tools = cached.tools;
@@ -97,7 +104,22 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
     const off = thinking?.type === "disabled" || thinking?.type === "between_tools";
     payload.output_config = { effort: off ? effortWithThinkingOff(caps, effort) : effort };
   }
-  return JSON.stringify(payload);
+  return payload;
+}
+
+interface BufferedMessage {
+  content?: Array<{ type: string; text?: string }>;
+  stop_reason?: string | null;
+  stop_details?: Partial<RefusalDetails> | null;
+}
+
+/** The text of a buffered message; throws when the model declined. */
+function messageText(message: BufferedMessage): string {
+  if (message.stop_reason === "refusal") throw new RefusalError(refusalDetails(message.stop_details));
+  return (message.content ?? [])
+    .filter((b) => b.type === "text")
+    .map((b) => b.text ?? "")
+    .join("");
 }
 
 const NO_MODEL = "No Claude model selected. Choose one in the chat model picker or in Companion settings.";
@@ -319,12 +341,27 @@ export class AnthropicProvider implements Provider {
     if (res.status < 200 || res.status >= 300) {
       throw new ProviderError(extractApiError(res.text, res.status), res.status);
     }
-    const data = res.json as { content?: Array<{ type: string; text?: string }>; stop_reason?: string | null; stop_details?: Partial<RefusalDetails> | null };
-    if (data.stop_reason === "refusal") throw new RefusalError(refusalDetails(data.stop_details));
-    return (data.content ?? [])
-      .filter((b) => b.type === "text")
-      .map((b) => b.text ?? "")
-      .join("");
+    return messageText(res.json as BufferedMessage);
+  }
+
+  /** Metered credentials only: the batch price does not apply to a subscription token. */
+  get batches(): BatchCapability | undefined {
+    const auth = this.auth();
+    if (!auth || auth.isOAuth) return undefined;
+    let listed: Promise<void> | undefined;
+    return anthropicBatches({
+      scope: sanitizeEndpointForDisplay(auth.baseUrl),
+      send: async (method, path, body) => {
+        const res = await requestUrl({ url: `${auth.baseUrl}${path}`, method, headers: this.headers(auth), ...(body === undefined ? {} : { body }), throw: false });
+        if (res.status < 200 || res.status >= 300) throw new ProviderError(extractApiError(res.text, res.status), res.status);
+        return res.text;
+      },
+      params: async (req) => {
+        await (listed ??= Promise.resolve(this.options.refreshModelCatalog?.()).then(() => undefined));
+        return requestParams(req, auth, this.modelCapabilities(req));
+      },
+      replyText: (message) => messageText(message as BufferedMessage),
+    });
   }
 
   /** Changes whenever the active credential or endpoint changes; compare only, never log. Null when no credential is set. */

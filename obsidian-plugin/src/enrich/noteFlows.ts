@@ -10,13 +10,14 @@ import { sanitizeFileName } from "../artifacts/parse";
 import { applyPlan, diffToEdits, planEdits } from "../edit/diff";
 import { normalizeTags } from "../indexing/frontmatter";
 import { frontmatterSuggestSystem, parseFrontmatterSuggestion } from "../indexing/frontmatterSuggest";
-import { summarizeAndTag } from "../indexing/autoTagger";
+import { summarizeAndTag, tagRequest, tagResult as readTagReply } from "../indexing/autoTagger";
 import type { BatchLinkApplyResult, BatchLinkSelection } from "../links/batch";
 import { reviewInboxBatchLinks } from "../links/inboxBatchReview";
 import { mentionEdits } from "../links/suggest";
 import { findUnlinkedMentions, linkMention, withLinktext, type LinkCandidate } from "../links/unlinkedMentions";
 import type { OntologyRegistry } from "../ontology/registry";
-import type { ProviderRouter } from "../providers/router";
+import type { BatchOutcome, BatchRuns } from "../providers/batchRuns";
+import type { BufferedCompletionInput, ProviderRouter } from "../providers/router";
 import { resolveTags } from "../tags/resolve";
 import { selectPromptTags } from "../tags/vocabulary";
 import { vaultVocabulary } from "../tags/vaultTags";
@@ -27,6 +28,7 @@ import { DiffModal } from "../view/DiffModal";
 import { EnrichOptionsModal, EnrichReviewModal, type EnrichDecision, type EnrichOptions, type EnrichProposal } from "../view/EnrichModal";
 import { FrontmatterModal } from "../view/FrontmatterModal";
 import { stripFrontmatter } from "../markdown/frontmatter";
+import { errorMessage } from "../records";
 import { LINT_SYSTEM, buildLintUser, lintMaxTokens, parseLintResponse } from "./noteEnrich";
 import { TIDY_HASH_KEY, TIDY_STEPS, TIDY_STEPS_KEY, planTidy, tidyBodyHash, type TidyStep } from "./tidyMarker";
 
@@ -36,6 +38,13 @@ export interface NoteFlowsDeps {
   activity: () => ActivityStore;
   router: () => ProviderRouter;
   ontology: () => OntologyRegistry | null;
+  batchRuns: () => Pick<BatchRuns, "enabled" | "start">;
+}
+
+/** A tag reply that already arrived, and the label of the provider that wrote it. */
+interface TagReply {
+  text: string;
+  via: string;
 }
 
 function frontmatterTags(value: unknown): string[] {
@@ -194,9 +203,26 @@ export class NoteFlows {
    * body are skipped.
    */
   async enrichNoteFlow(file: TFile, presetOptions?: EnrichOptions): Promise<void> {
+    await this.tidyNote(file, presetOptions);
+  }
+
+  /** The tag request a note's unfinished steps need; null when they need none. */
+  tagRequestFor(content: string, options: EnrichOptions): BufferedCompletionInput | null {
+    if (!stripFrontmatter(content).trim()) return null;
+    const { pending } = planTidy(content, options, parseYaml);
+    return pending.rename || pending.frontmatter ? tagRequest(content, vaultVocabulary(this.app)) : null;
+  }
+
+  /** Runs Tidy on a note with its tag reply already in hand. */
+  tidyWithTagReply(file: TFile, options: EnrichOptions, reply: TagReply): Promise<BatchOutcome> {
+    return this.tidyNote(file, options, reply);
+  }
+
+  private async tidyNote(file: TFile, presetOptions?: EnrichOptions, reply?: TagReply): Promise<BatchOutcome> {
+    const stopped: BatchOutcome = { ok: false, message: "Tidy stopped." };
     const options =
       presetOptions ?? (await this.choose<EnrichOptions>((resolve) => new EnrichOptionsModal(this.app, 1, resolve, this.settings.tidyAutoApply)));
-    if (!options || this.disposed) return;
+    if (!options || this.disposed) return stopped;
 
     const progress = beginActivity(this.activity, `Tidying ${file.basename}…`);
     const abort = new AbortController();
@@ -207,14 +233,14 @@ export class NoteFlows {
       const content = await this.app.vault.cachedRead(file);
       if (!stripFrontmatter(content).trim()) {
         new Notice(`${file.basename} is empty.`);
-        return;
+        return { ok: true, message: "Empty" };
       }
       const tidy = planTidy(content, options, parseYaml);
       if (tidy.done) {
         new Notice(`${file.basename} is already tidied.`);
-        return;
+        return { ok: true, message: "Already tidied" };
       }
-      const { proposal, failed } = await this.buildEnrichProposal(file, content, tidy.pending, abort.signal);
+      const { proposal, failed } = await this.buildEnrichProposal(file, content, tidy.pending, abort.signal, reply);
       this.assertActive(abort.signal);
       const failures = proposal.failures?.map(({ step, message }) => `${step}: ${message}`).join("\n");
       if (failures) progress.fail(failures);
@@ -222,27 +248,32 @@ export class NoteFlows {
       if (!proposal.rename && !proposal.frontmatter && !proposal.plan) {
         if (finished.length > tidy.finished.length) await this.recordTidy(file, finished, content, abort.signal);
         new Notice(failures ? `Tidy couldn't finish ${file.basename}.\n${failures}\nRun Tidy again to retry.` : `${file.basename} is already in good shape.`, failures ? 12000 : 6000);
-        return;
+        return failures ? { ok: false, message: failures } : { ok: true, message: "Already in good shape" };
       }
       progress.setMessage(options.autoApply ? "Applying changes" : "Review proposed changes");
       const decision = options.autoApply
         ? acceptAll(proposal)
         : await this.choose<EnrichDecision>((resolve) => new EnrichReviewModal(this.app, proposal, resolve));
-      if (!decision) return;
+      if (!decision) return { ok: true, message: "Reviewed, no changes applied" };
       this.assertActive(abort.signal);
       await this.applyEnrichDecision(file, content, proposal, decision, finished, abort.signal);
       new Notice(failures ? `Applied selected changes to ${file.basename}. Some Tidy steps failed; run Tidy again to retry.` : `Tidied ${file.basename}.`, failures ? 12000 : 6000);
+      return failures ? { ok: false, message: failures } : { ok: true, message: "Tidied" };
     } catch (e) {
-      if (abort.signal.aborted || this.disposed) { progress.cancel(); return; }
+      if (abort.signal.aborted || this.disposed) { progress.cancel(); return stopped; }
       progress.fail(e);
-      new Notice(`Tidy failed — ${e instanceof Error ? e.message : String(e)}`);
+      new Notice(`Tidy failed — ${errorMessage(e)}`);
+      return { ok: false, message: errorMessage(e) };
     } finally {
       this.pending.delete(progress.id);
       progress.finish();
     }
   }
 
-  /** Batch variant for a folder: one step picker, then per-note runs; empty notes and notes already tidied are skipped unread by the model. */
+  /**
+   * Folder variant: one step picker, then per-note runs; empty notes and notes already tidied are skipped unread by the model.
+   * With batch runs on, notes that need tags are submitted together and tidied when the replies arrive.
+   */
   async enrichFolderFlow(folder: TFolder): Promise<void> {
     if (this.disposed) return;
     const files: TFile[] = [];
@@ -263,6 +294,8 @@ export class NoteFlows {
     if (!options || this.disposed) return;
     let skipped = 0;
     let empty = 0;
+    const batches = this.deps.batchRuns();
+    const forBatch = new Map<string, TFile>();
     for (const file of files) {
       if (this.disposed) return;
       const content = await this.app.vault.cachedRead(file).catch(() => null);
@@ -275,9 +308,22 @@ export class NoteFlows {
         skipped++;
         continue;
       }
+      if (content !== null && batches.enabled() && this.tagRequestFor(content, options)) {
+        forBatch.set(file.path, file);
+        continue;
+      }
       await this.enrichNoteFlow(file, options);
     }
     if (this.disposed) return;
+    if (forBatch.size > 0) {
+      const { waiting, rest } = await batches.start("tag", [...forBatch.keys()], { ...options });
+      for (const path of rest) {
+        if (this.disposed) return;
+        await this.enrichNoteFlow(forBatch.get(path)!, options);
+      }
+      if (this.disposed) return;
+      if (waiting.length > 0) new Notice(`${waiting.length} note${waiting.length === 1 ? " is" : "s are"} waiting for batch results. Progress is in Activity.`);
+    }
     if (skipped > 0) new Notice(`Skipped ${skipped} note${skipped === 1 ? "" : "s"} already tidied.`);
     if (empty > 0) new Notice(`Skipped ${empty} empty note${empty === 1 ? "" : "s"}.`);
   }
@@ -288,6 +334,7 @@ export class NoteFlows {
     content: string,
     options: EnrichOptions,
     signal?: AbortSignal,
+    reply?: TagReply,
   ): Promise<{ proposal: EnrichProposal; failed: Set<TidyStep> }> {
     this.assertActive(signal);
     const proposal: EnrichProposal = { path: file.path };
@@ -296,7 +343,8 @@ export class NoteFlows {
     let tagResult: { title: string; tags: string[]; newTags: string[]; summary: string } | null = null;
     if (options.rename || options.frontmatter) {
       try {
-        tagResult = await summarizeAndTag(this.deps.router(), content, vaultVocabulary(this.app), signal);
+        const vocab = vaultVocabulary(this.app);
+        tagResult = reply ? readTagReply(reply.text, vocab, reply.via) : await summarizeAndTag(this.deps.router(), content, vocab, signal);
       } catch (e) {
         this.assertActive(signal);
         if (e instanceof UtilityUnavailableError && e.resolution.state === "unavailable-without-Claude" && e.resolution.reason === "fallback-denied") throw e;

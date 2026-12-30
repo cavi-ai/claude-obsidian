@@ -75,7 +75,7 @@ export function buildOnboarding(host: OnboardingHost): Onboarding {
   });
 }
 
-export type NoteFlowsHost = Pick<ClaudeCompanionPlugin, "activity" | "app" | "ontology" | "router" | "settings">;
+export type NoteFlowsHost = Pick<ClaudeCompanionPlugin, "activity" | "app" | "batchRuns" | "ontology" | "router" | "settings">;
 
 export function buildNoteFlows(host: NoteFlowsHost): NoteFlows {
   return new NoteFlows({
@@ -84,6 +84,7 @@ export function buildNoteFlows(host: NoteFlowsHost): NoteFlows {
     activity: () => host.activity,
     router: () => host.router(),
     ontology: () => host.ontology(),
+    batchRuns: () => host.batchRuns(),
   });
 }
 
@@ -103,6 +104,7 @@ export type ShellHost = Pick<
   ClaudeCompanionPlugin,
   | "activity"
   | "app"
+  | "batchRuns"
   | "chatLeafFor"
   | "clipperSetup"
   | "conversations"
@@ -121,6 +123,7 @@ export type ShellHost = Pick<
 export function buildShell(host: ShellHost): CompanionShell {
   return new CompanionShell({
     cancelTidy: (id) => host.noteFlows().cancel(id),
+    recoverBatch: (activityId, actionId) => host.batchRuns().recover(activityId, actionId),
     app: host.app,
     settings: () => host.settings,
     saveSettings: () => host.saveSettings(),

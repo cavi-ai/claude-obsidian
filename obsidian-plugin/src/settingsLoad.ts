@@ -16,6 +16,7 @@ export interface NamespacedData {
   orderEditQueue?: unknown;
   published?: unknown;
   optimize?: unknown;
+  utilityBatches?: unknown;
 }
 
 /** True when data.json uses the namespaced { settings, conversations } shape

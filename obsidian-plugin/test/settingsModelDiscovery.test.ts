@@ -191,6 +191,23 @@ describe("settings model discovery", () => {
     expect(row.settingEl.querySelector("select")?.value).toBe("claude-saved");
   });
 
+  it("offers the API's models for utility work, with the chat model as the empty choice", async () => {
+    const host = settingsHost();
+    host.settings.utilityModel = "saved-utility";
+    const catalogs = await catalogsListing({ claude: [{ id: "listed-model", label: "Listed model" }] });
+    const plugin = { ...host, router: () => ({}) as never, modelCatalogs: () => catalogs, refreshViews: () => {} };
+    const row = render(localModelsItems({ plugin, detected: { ollama: null, endpoint: null }, update: () => {}, renderStatus: () => {} }).find(item => item.name === "Claude utility model"));
+    const select = row.settingEl.querySelector("select")!;
+    expect(options(row)).toEqual(["", "listed-model", "saved-utility"]);
+    expect(select.value).toBe("saved-utility");
+    select.value = "listed-model";
+    select.dispatchEvent({ type: "change" });
+    expect(host.settings.utilityModel).toBe("listed-model");
+    select.value = "";
+    select.dispatchEvent({ type: "change" });
+    expect(host.settings.utilityModel).toBe("");
+  });
+
   it("saves a Claude Code model separately from the API model in the connection settings", async () => {
     const host = settingsHost();
     Object.assign(host.settings, { chatBackend: "claude-cli", model: "api-model" });

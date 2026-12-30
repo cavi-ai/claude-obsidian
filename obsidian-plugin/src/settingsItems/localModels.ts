@@ -8,6 +8,7 @@ import type ClaudeCompanionPlugin from "../main";
 import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "../providers/localModels";
 import type { ProviderStatus } from "../providers/types";
 import { CHOOSE_MODEL } from "../view/chat/modelCatalog";
+import { utilityModelItems } from "./utilityModel";
 
 /** Models found by the last Detect, kept by the settings tab across re-renders. */
 export interface DetectedModels {
@@ -32,6 +33,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
       desc: "Summaries, auto-tagging, and ingestion go to this backend instead of Claude. Claude Code sign-in covers chat only. Background tasks (tagging, source enrichment, memory) need an API key or a local model.",
       control: { type: "dropdown", key: "utilityBackend", options: { claude: "Claude", ollama: "Ollama (local)", custom: "OpenAI-compatible endpoint" } },
     },
+    ...utilityModelItems(plugin),
     { name: "Ollama host", desc: "Base URL of your local Ollama server.", control: { type: "text", key: "ollamaHost", placeholder: "http://localhost:11434" } },
     {
       name: "Local chat model",

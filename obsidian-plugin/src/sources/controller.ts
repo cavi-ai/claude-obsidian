@@ -12,6 +12,7 @@ import { applySourceFrontmatter } from "./frontmatterMerge";
 import { prepareSourceMarkdown, SourcePropertiesError } from "./sourceMarkdown";
 import { extractResearchSourceEnrichment } from "../research/enrichSource";
 import type { WebCapture } from "../research/webCapture";
+import type { BufferedCompletionInput } from "../providers/router";
 
 export interface FileRef {
   path: string;
@@ -28,6 +29,19 @@ export type EnrichRunOutcome =
 interface ProviderSelection {
   provider: { id: ErrorHintProvider };
   endpoint?: string;
+}
+
+/** Runs enrichment on a chosen selection with its model calls routed through `answer`; `send` makes the call. */
+interface EnrichVia {
+  selection: ProviderSelection;
+  answer: (input: BufferedCompletionInput, send: () => Promise<string>) => Promise<string>;
+}
+
+/** Stops an enrichment at its first model call, before anything is written. */
+class FirstRequest extends Error {
+  constructor(readonly input: BufferedCompletionInput) {
+    super("Enrichment stopped at its first model request.");
+  }
 }
 
 export function sourceActivityDetail(value: string): string {
@@ -187,17 +201,40 @@ export class SourceEnrichmentController {
     }
   }
 
-  enrichFile(file: FileRef, notify = true, trigger: "manual" | "automatic" = "manual"): Promise<EnrichRunOutcome> {
+  /** The first model request enriching a file would send, or the outcome when the file needs none. */
+  async firstEnrichRequest(file: FileRef, selection: ProviderSelection): Promise<{ request: BufferedCompletionInput } | EnrichRunOutcome> {
+    try {
+      return await this.enrichFile(file, false, "manual", { selection, answer: (input) => Promise.reject(new FirstRequest(input)) }, `first-request:${file.path}`);
+    } catch (error) {
+      if (error instanceof FirstRequest) return { request: error.input };
+      throw error;
+    }
+  }
+
+  /** Enriches a file with the reply to its first request; any later request goes to the selection now. */
+  enrichWithReply(file: FileRef, reply: string, selection: ProviderSelection): Promise<EnrichRunOutcome> {
+    let first = true;
+    return this.enrichFile(file, false, "manual", {
+      selection,
+      answer: (_input, send) => {
+        if (!first) return send();
+        first = false;
+        return Promise.resolve(reply);
+      },
+    });
+  }
+
+  enrichFile(file: FileRef, notify = true, trigger: "manual" | "automatic" = "manual", via?: EnrichVia, key = file.path): Promise<EnrichRunOutcome> {
     const lifecycleGeneration = this.deps.utilityLifecycleGeneration();
     const coordinator = this._coordinator ??= new KeyedSerialQueue<string, EnrichRunOutcome>();
-    return coordinator.run(file.path, async () => {
+    return coordinator.run(key, async () => {
       if (!this.deps.isUtilityLifecycleActive(lifecycleGeneration)) {
         return {
           status: "failed",
           error: new Error("Companion unloaded before source enrichment started; no content was sent."),
         };
       }
-      return this.performEnrichFile(file, notify, trigger);
+      return this.performEnrichFile(file, notify, trigger, via);
     });
   }
 
@@ -290,7 +327,7 @@ export class SourceEnrichmentController {
     }
   }
 
-  private async performEnrichFile(file: FileRef, notify = true, trigger: "manual" | "automatic" = "manual"): Promise<EnrichRunOutcome> {
+  private async performEnrichFile(file: FileRef, notify = true, trigger: "manual" | "automatic" = "manual", via?: EnrichVia): Promise<EnrichRunOutcome> {
     const sizeFailure = this.mobileSourceSizeFailure(file);
     if (sizeFailure) return sizeFailure;
     const content = file.extension === "md" ? await this.deps.vault.cachedRead(file.path) : "";
@@ -306,7 +343,7 @@ export class SourceEnrichmentController {
         return { status: "skipped", reason: "Automatic source enrichment was not approved." };
       }
     }
-    return this.performEnrich(file, notify, file.extension === "md" ? content : undefined);
+    return this.performEnrich(file, notify, file.extension === "md" ? content : undefined, via);
   }
 
   mobileSourceSizeFailure(file: FileRef): Extract<EnrichRunOutcome, { status: "failed" }> | null {
@@ -393,7 +430,7 @@ export class SourceEnrichmentController {
     });
   }
 
-  private async performEnrich(file: FileRef, notify = true, prefetchedContent?: string): Promise<EnrichRunOutcome> {
+  private async performEnrich(file: FileRef, notify = true, prefetchedContent?: string, via?: EnrichVia): Promise<EnrichRunOutcome> {
     const sizeFailure = this.mobileSourceSizeFailure(file);
     if (sizeFailure) return sizeFailure;
     let selection: ProviderSelection | undefined;
@@ -414,8 +451,8 @@ export class SourceEnrichmentController {
         file.extension === "md"
           ? { kind: "markdown" as const, path: file.path, basename: file.basename, content: raw, url: parseClipUrl(raw) }
           : { kind: "datafile" as const, path: file.path, basename: file.basename, ext: file.extension, content: raw };
-      selection = await this.deps.router().utilitySelection();
-      const enrichDeps = this.buildEnrichDeps(selection, lifecycleGeneration);
+      selection = via?.selection ?? await this.deps.router().utilitySelection();
+      const enrichDeps = this.buildEnrichDeps(selection, lifecycleGeneration, via?.answer);
       const res = await enrichCapture(enrichDeps, capture);
       this.deps.enrichDiagnostics().log("write-done", { path: res.file.path });
       this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
@@ -433,6 +470,7 @@ export class SourceEnrichmentController {
       }
       return { status: "enriched" };
     } catch (e) {
+      if (e instanceof FirstRequest) throw e;
       if (!this.deps.isUtilityLifecycleActive(lifecycleGeneration)) {
         return { status: "failed", error: e instanceof Error ? e : new Error(String(e)) };
       }
@@ -481,21 +519,22 @@ export class SourceEnrichmentController {
   buildEnrichDeps(
     selection: ProviderSelection,
     lifecycleGeneration = this.deps.utilityLifecycleGeneration(),
+    answer?: EnrichVia["answer"],
   ): EnrichDeps {
     const router = this.deps.router();
     return {
       app: this.deps.enrichApp,
       complete: async (system, user, opts) => {
         this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
-        const text = (
-          await router.completeResolved(selection, {
-            system,
-            user,
-            ...(opts?.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
-            ...(opts?.responseSchema ? { responseFormat: "json" as const, responseSchema: opts.responseSchema } : {}),
-            ...(opts?.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
-          })
-        ).text;
+        const input: BufferedCompletionInput = {
+          system,
+          user,
+          ...(opts?.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+          ...(opts?.responseSchema ? { responseFormat: "json" as const, responseSchema: opts.responseSchema } : {}),
+          ...(opts?.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
+        };
+        const send = async (): Promise<string> => (await router.completeResolved(selection, input)).text;
+        const text = await (answer ? answer(input, send) : send());
         this.deps.enrichDiagnostics().log("response-received", { chars: text.length });
         return text;
       },
