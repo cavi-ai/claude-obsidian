@@ -58,6 +58,13 @@ export async function liveState(): Promise<RigState | null> {
   return null;
 }
 
+/** Throws unless the live rig still runs the Obsidian process a run connected to. */
+export async function assertSameObsidian(processId: number): Promise<void> {
+  const state = await liveState();
+  const current = state && await isPidAlive(state.obsidianPid) ? state.obsidianPid : null;
+  if (current !== processId) throw new Error(`The rig's Obsidian process changed during the run: connected to ${processId}, now ${current ?? "none"}.`);
+}
+
 export class ControlClient {
   private readonly state: RigState;
 

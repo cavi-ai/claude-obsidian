@@ -12,9 +12,9 @@ From `obsidian-plugin/`, build and capture the dark release assets:
 CC_E2E_CAPTURE=1 CC_E2E_CAPTURE_THEME=dark pnpm run e2e:captures
 ```
 
-The `readme-captures` workflow runs the same command on a macOS runner
-(`workflow_dispatch` only) and uploads
-the PNGs as the `readme-captures` artifact.
+The `readme-captures` workflow (`workflow_dispatch` only) runs the same command
+in the Linux e2e container on an Ubuntu runner and uploads the PNGs as the
+`readme-captures` artifact.
 
 Set `CC_E2E_CAPTURE_DIR=/absolute/output/path` and
 `CC_E2E_CAPTURE_THEME=both` to render review copies without changing tracked

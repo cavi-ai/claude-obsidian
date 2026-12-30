@@ -40,7 +40,7 @@ pnpm run verify:worker-bundle   # embed-worker bundle check
 pnpm run test:e2e    # build + Playwright against real Obsidian
 ```
 
-CI (`.github/workflows/obsidian-plugin-ci.yml`) runs `verify:version`, typecheck, lint, `test:coverage`, `audit`, `docs:verify`, `skills:verify`, build, `bundle:check`, and `verify:worker-bundle` on Node 22, then an e2e job against real Obsidian in Docker; `main.js` is a build output, never committed. It is path-filtered to `obsidian-plugin/**`, the `agent-plugin` pin, `CHANGELOG.md`, and the workflow file, and checks out submodules recursively so the registry drift test runs.
+CI (`.github/workflows/obsidian-plugin-ci.yml`) runs `verify:version`, typecheck, lint, `test:coverage`, `audit`, `docs:verify`, `skills:verify`, build, `bundle:check`, and `verify:worker-bundle` on Node 26, then parallel e2e jobs (the `critical` project and shards of `regressions`) against real Obsidian in Docker; `main.js` is a build output, never committed. It is path-filtered to `obsidian-plugin/**`, the `agent-plugin` pin, `CHANGELOG.md`, `README.md`, `assets/**`, `guides/**`, and `.github/workflows/**`, and checks out submodules recursively so the registry drift test runs.
 
 ## Architecture (obsidian-plugin)
 

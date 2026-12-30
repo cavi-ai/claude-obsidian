@@ -1,7 +1,7 @@
 import { recordVaultOwnership } from "./rig/ownership.ts";
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { ControlClient, PLUGIN_ROOT, liveState } from "./rig/client.ts";
+import { ControlClient, PLUGIN_ROOT, assertSameObsidian, liveState } from "./rig/client.ts";
 import { connectRig, cyclePlugin, dismissSettingsSurface, openSettingsSurface, resetVaultState, setProcessEnv } from "./rig/pageOps.ts";
 import type { GithubRequest, ScenarioOptions, StubPorts } from "./rig/types.ts";
 
@@ -98,6 +98,8 @@ export const test = base.extend<{ _scenarioOwnership: void }, { rig: Rig }>({
   rig: [async ({}, use) => {
     const rig = await buildRig();
     await use(rig);
+    // An error here fails the run even when every test passed.
+    await assertSameObsidian(rig.processId);
   }, { scope: "worker" }],
 });
 
