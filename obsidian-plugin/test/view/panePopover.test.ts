@@ -123,4 +123,22 @@ describe("pane-owned popovers", () => {
     expect(panel.style["max-height"]).toBe("662px");
   });
 
+  it("reserves the full drawer header when a short pane would clip the Close control", () => {
+    const { pane, anchor, feedback } = setup();
+    pane.rect = rect(700, 30, 1020, 228);
+    feedback.rect = rect(700, 120, 1020, 210);
+    const panel = pane.createDiv();
+    const header = panel.createDiv({ cls: "cc-pane-popover-header" });
+    header.rect = rect(708, 0, 1012, 52);
+    vi.stubGlobal("activeWindow", {
+      innerWidth: 1280, innerHeight: 800, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "8px", borderTopWidth: "1px", borderBottomWidth: "1px" }),
+    });
+
+    mounted.push(new PanePopover({ anchor: anchor as never, panel: panel as never, onDismiss: vi.fn() }));
+
+    expect(panel.style.top).toBe("120px");
+    expect(panel.style["max-height"]).toBe("70px");
+  });
+
 });

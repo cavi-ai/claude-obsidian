@@ -4,13 +4,13 @@ All notable changes to **Companion for Claude** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.53.1] — 2026-12-30
 
 ### Added
-- Tidying or organizing a folder, and organizing clippings, first opens a review of duplicate notes: notes with the same source URL or the same content, and numbered copies in one folder with the same title or nearly the same text. Checked copies move to the trash, and the kept note drops its copy number.
+- Tidying or organizing a folder, and organizing clippings, opens a duplicate review when copies are found. Checked copies move to the trash. If you select the copy with the unnumbered filename, the kept note takes that name and the review previews the rename.
 
 ### Fixed
-- The Activity button keeps its count on one row with the progress bar inside it, and the Activity drawer in the Inbox, System, Memory, Research, and Related views opens under the view's header.
+- The mobile Source Inbox gives its actions room and keeps Activity and Options visible. The Activity drawer fits inside the visible sidebar, keeps Close reachable in short panes, and returns focus to the pane after you dismiss the final record.
 
 ## [0.53.0] — 2026-12-30
 
