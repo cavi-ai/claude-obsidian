@@ -73,8 +73,8 @@ Regenerate it any time with `python3 demo-vault/_generate-demo-vault.py demo-vau
 | `hero.png` | Window scene: a demo note with pending inline edit marks beside the Companion chat that proposed them (user ask, tool chips, reply, "Review proposed edit"). | Root README · plugin README |
 | `chat-panel.png` | Companion chat crop with a multi-paragraph, vault-grounded next-action reply and a wikilink citation. | `guides/getting-started.md` §3 |
 | `artifact-inline.png` | Window scene: a demo note in reading view whose `claude-html` block renders a project-status dashboard in the clay/olive palette. | `guides/getting-started.md` §4 · `guides/artifacts.md` |
-| `manifest-roadmap.png` | Legacy `manifest-pm` roadmap example retained for the asset archive. | Not currently embedded |
-| `working-map.png` | Legacy working-map example retained for the asset archive. | Not currently embedded |
+| `manifest-roadmap.png` | `manifest-pm` roadmap example retained for the asset archive. | Not currently embedded |
+| `working-map.png` | Working-map example retained for the asset archive. | Not currently embedded |
 | `agent-tool-chips.png` | Chat with a vault-search tool chain and one expanded result. | `guides/getting-started.md` · `guides/agent-mode.md` |
 | `diff-review.png` | Two independently reviewable edit hunks. | `guides/agent-mode.md` |
 | `research-desk.png` | Research Desk beside Opus 5.5 chat, with reviewed source-linked evidence, a challenging passage, and document progress. | Root README · `guides/research-workbench.md` |

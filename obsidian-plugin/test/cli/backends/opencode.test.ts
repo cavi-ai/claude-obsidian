@@ -50,9 +50,9 @@ describe("buildOpencodeArgv", () => {
 });
 
 describe("opencodeEnv", () => {
-  it("adds the vault server with direct tools, allows its tools, and keeps external plugins off", () => {
+  it("adds the vault server with direct tools, allows its tools, and denies plugins that are not built in", () => {
     expect(JSON.parse(opencodeEnv(input).OPENCODE_CONFIG_CONTENT!)).toEqual({
-      plugins: ["-*", "opencode.*"],
+      policies: [{ action: "plugin.use", resource: "*", effect: "deny" }],
       mcp: { servers: { "obsidian-vault": { type: "remote", url: "http://127.0.0.1:51234/mcp", headers: { Authorization: "Bearer tok" }, oauth: false, codemode: false } } },
       permissions: [{ action: "obsidian-vault_*", resource: "*", effect: "allow" }],
     });
@@ -170,7 +170,7 @@ describe("an OpenCode completion", () => {
     child.play(fixtureText("opencode-basic.jsonl"), 0);
     expect(await reply).toBe("ok");
     expect(calls[0]!.argv).toEqual(["run", "--format", "json", "--standalone", "--model", "p/m", "--archived", "--title", "Companion utility request"]);
-    expect(JSON.parse(calls[0]!.env!.OPENCODE_CONFIG_CONTENT!)).toEqual({ plugins: ["-*", "opencode.*"] });
+    expect(JSON.parse(calls[0]!.env!.OPENCODE_CONFIG_CONTENT!)).toEqual({ policies: [{ action: "plugin.use", resource: "*", effect: "deny" }] });
     expect(child.written).toBe("sys\n\nhi");
   });
 });

@@ -75,6 +75,24 @@ describe("listVaultSessions", () => {
     expect(notice).toHaveBeenCalledWith("Could not read OpenCode sessions: OpenCode was not found on this computer.");
   });
 
+  it("reports a listing limitation and still captures the newest session", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const read: string[] = [];
+    const { controller, notice } = withHosts(() => [{
+      label: "Codex",
+      open: async () => ({
+        list: async (_vault, onWarning) => {
+          onWarning?.("Compressed sessions are unavailable.");
+          return [{ id: "a", mtimeMs: 1, preview: "older" }, { id: "b", mtimeMs: 2, preview: "newer" }];
+        },
+        read: async ({ id }) => { read.push(id); throw new Error("stop"); },
+      }),
+    }]);
+    await controller.captureLatestSession();
+    expect(read).toEqual(["b"]);
+    expect(notice).toHaveBeenCalledWith("Compressed sessions are unavailable.", 8000);
+  });
+
   it("says when no agent is selected for import", async () => {
     const { controller, notice } = withHosts(() => []);
     await controller.openSessionPicker();

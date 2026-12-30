@@ -46,7 +46,8 @@ export class MemoryController {
     const found = await Promise.all(this.deps.sessionHosts().map(async ({ label, open }): Promise<HostSession[]> => {
       try {
         const reader = await open(base);
-        return (await reader.list(base)).map((session) => ({ ...session, host: label, digest: () => reader.read(session) }));
+        const sessions = await reader.list(base, (warning) => this.deps.notice(warning, 8000));
+        return sessions.map((session) => ({ ...session, host: label, digest: () => reader.read(session) }));
       } catch (e) {
         console.error(`[Claude Companion] reading ${label} sessions failed`, e);
         this.deps.notice(`Could not read ${label} sessions: ${errorMessage(e)}`);

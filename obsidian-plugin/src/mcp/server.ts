@@ -1,6 +1,5 @@
 import { handleRpc, requestMetadataError, validateRequest, err, RPC, type JsonRpcResponse, type McpRequestHeaders, type ServerInfo, type McpToolDef, type ResourceProvider, type PromptProvider, type ToolResult } from "./protocol";
 import { isRecord } from "../records";
-import { HIDDEN_RESEARCH_TOOL_ALIASES } from "../research/tools";
 
 /** What the bridge serves: VaultTools, or a facade over it. */
 export interface ToolRegistry {
@@ -57,7 +56,6 @@ export class McpHttpServer {
     private config: McpServerConfig,
     private tools: ToolRegistry,
     private log: LogFn = () => {},
-    private hiddenTools: ReadonlySet<string> = HIDDEN_RESEARCH_TOOL_ALIASES,
   ) {}
 
   isRunning(): boolean {
@@ -253,7 +251,6 @@ export class McpHttpServer {
       const response = await handleRpc(req, {
         serverInfo: this.config.serverInfo,
         tools: this.tools.definitions(),
-        hiddenTools: this.hiddenTools,
         ...(this.config.resources ? { resources: this.config.resources } : {}),
         ...(this.config.prompts ? { prompts: this.config.prompts } : {}),
         call: (name, args) => (this.tools.output ? this.tools.output(name, args) : this.tools.call(name, args)),
