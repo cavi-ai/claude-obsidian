@@ -29,7 +29,15 @@ function keywordIndexOf(app: App): KeywordIndex {
     vault.on("create", (f) => { if (f instanceof TFile && f.extension === "md") index.markChanged(f.path); }),
     vault.on("modify", (f) => { if (f instanceof TFile && f.extension === "md") index.markChanged(f.path); }),
     vault.on("delete", (f) => index.remove(f.path)),
-    vault.on("rename", (f, oldPath) => index.rename(oldPath, f.path)),
+    vault.on("rename", (f, oldPath) => {
+      if (!(f instanceof TFile)) return;
+      if (oldPath.endsWith(".md") && f.extension === "md") {
+        index.rename(oldPath, f.path);
+      } else {
+        index.remove(oldPath);
+        index.remove(f.path);
+      }
+    }),
   ];
   indexes.set(app, { index, release: () => refs.forEach((ref) => vault.offref(ref)) });
   return index;
@@ -54,9 +62,14 @@ export async function keywordVaultSearch(
 ): Promise<KeywordHit[]> {
   const terms = tokenize(query);
   if (terms.length === 0) return [];
-  const files = app.vault.getMarkdownFiles().filter((file) => file.path !== excludePath && (!accept || accept(file.path)));
+  const { vault } = app;
+  const canUse = (file: TFile, path = file.path): boolean => (
+    file.path === path && file.extension === "md" && path !== excludePath
+    && (!accept || accept(path)) && vault.getAbstractFileByPath(path) === file
+  );
+  const files = vault.getMarkdownFiles();
   const index = keywordIndexOf(app);
-  await index.fill(files, (file) => app.vault.cachedRead(file));
+  await index.fill(files, (file) => vault.cachedRead(file), canUse);
 
   const match = index.matcher(terms);
   const matched: Array<{ file: TFile; stats: TermMatch }> = [];
@@ -64,8 +77,9 @@ export async function keywordVaultSearch(
   let docs = 0;
   let totalLength = 0;
   for (const file of files) {
+    if (!canUse(file)) continue;
     const body = match(file.path);
-    if (!body) continue; // deleted while other notes were being read
+    if (!body) continue;
     const cache = app.metadataCache.getFileCache(file);
     const path = lowerSameLength(file.path);
     const tags = lowerSameLength(cache ? (getAllTags(cache) ?? []).join(" ") : "");
@@ -79,16 +93,23 @@ export async function keywordVaultSearch(
   const ranked = matched
     .map(({ file, stats }) => ({ file, path: file.path, score: bm25Score(stats, corpus) }))
     .sort((a, b) => b.score - a.score);
-  const hits: KeywordHit[] = [];
-  for (const [rank, { file, path, score }] of ranked.entries()) {
+  const hits: Array<KeywordHit & { file: TFile }> = [];
+  for (const { file, path, score } of ranked) {
+    if (!canUse(file, path)) continue;
     let snippet = "";
-    if (needsSnippet(rank, path)) {
-      const content = await app.vault.cachedRead(file);
-      snippet = snippetAround(content, termStats(terms, "", "", content).firstIdx);
+    if (needsSnippet(hits.length, path)) {
+      try {
+        const content = await vault.cachedRead(file);
+        if (!canUse(file, path)) continue;
+        snippet = snippetAround(content, termStats(terms, "", "", content).firstIdx);
+      } catch (error) {
+        if (!canUse(file, path)) continue;
+        throw error;
+      }
     }
-    hits.push({ path, score, snippet });
+    hits.push({ file, path, score, snippet });
   }
-  return hits;
+  return hits.filter(({ file, path }) => canUse(file, path)).map(({ path, score, snippet }) => ({ path, score, snippet }));
 }
 
 /**

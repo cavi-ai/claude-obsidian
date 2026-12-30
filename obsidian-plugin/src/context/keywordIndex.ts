@@ -24,21 +24,26 @@ export class KeywordIndex {
   private free: number[] = [];
   /** Paths whose text changed since it was last read. */
   private stale = new Set<string>();
+  private pendingReadPath: string | null = null;
   private filling: Promise<void> = Promise.resolve();
 
   /** Index every file that is missing or changed. Fills run one at a time, so an older read never replaces a newer one. */
-  fill<T extends { path: string }>(files: readonly T[], read: (file: T) => Promise<string>): Promise<void> {
+  fill<T extends { path: string }>(files: readonly T[], read: (file: T) => Promise<string>, canRead: (file: T) => boolean): Promise<void> {
     const run = this.filling.then(async () => {
       for (const file of files) {
         const { path } = file;
         if (this.notes.has(path) && !this.stale.has(path)) continue;
-        this.stale.delete(path);
+        if (!canRead(file)) continue;
+        this.pendingReadPath = path;
         try {
           const content = await read(file);
-          this.set(file.path, content);
+          if (this.pendingReadPath !== path || file.path !== path) continue;
+          this.set(path, content);
+          this.stale.delete(path);
         } catch (error) {
-          this.stale.add(path);
-          throw error;
+          if (this.pendingReadPath === path && file.path === path) throw error;
+        } finally {
+          this.pendingReadPath = null;
         }
       }
     });
@@ -48,12 +53,18 @@ export class KeywordIndex {
 
   /** The note's text changed; the next fill reads it again. */
   markChanged(path: string): void {
+    this.cancelRead(path);
     this.stale.add(path);
   }
 
   remove(path: string): void {
+    this.cancelRead(path);
     this.stale.delete(path);
     this.drop(path);
+  }
+
+  private cancelRead(path: string): void {
+    if (this.pendingReadPath === path) this.pendingReadPath = null;
   }
 
   private drop(path: string): void {
@@ -69,11 +80,14 @@ export class KeywordIndex {
   }
 
   rename(oldPath: string, newPath: string): void {
+    if (oldPath === newPath) return;
+    this.cancelRead(oldPath);
     const note = this.notes.get(oldPath);
-    if (!note || oldPath === newPath) return;
     this.remove(newPath);
-    this.notes.set(newPath, note);
-    this.notes.delete(oldPath);
+    if (note) {
+      this.notes.set(newPath, note);
+      this.notes.delete(oldPath);
+    }
     if (this.stale.delete(oldPath)) this.stale.add(newPath);
   }
 
@@ -91,7 +105,7 @@ export class KeywordIndex {
     }));
     return (path) => {
       const note = this.notes.get(path);
-      if (!note) return null;
+      if (!note || this.stale.has(path)) return null;
       const { ids, counts } = note;
       const totals = terms.map(() => 0);
       for (let i = 0; i < ids.length; i++) {

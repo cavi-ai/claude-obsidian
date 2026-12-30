@@ -113,6 +113,39 @@ describe("keyword index", () => {
     expect(await paths(app, "cherry")).toEqual(["new.md"]);
   });
 
+  it("refreshes a note edited while it had a non-Markdown extension", async () => {
+    const app = new App();
+    const file = app.vault.seed("draft.md", "apple");
+    expect(await paths(app, "apple")).toEqual(["draft.md"]);
+
+    await app.fileManager.renameFile(file, "draft.txt");
+    file.extension = "txt";
+    app.vault.trigger("rename", file, "draft.md");
+    await app.vault.modify(file, "cherry");
+    app.vault.trigger("modify", file);
+    await app.fileManager.renameFile(file, "draft.md");
+    file.extension = "md";
+    app.vault.trigger("rename", file, "draft.txt");
+
+    expect(await paths(app, "cherry")).toEqual(["draft.md"]);
+    expect(await paths(app, "apple")).toEqual([]);
+  });
+
+  it("discards a first read interrupted by an edit and rename", async () => {
+    const app = new App();
+    const file = app.vault.seed("draft.md", "apple");
+    vi.spyOn(app.vault, "cachedRead").mockImplementationOnce(async () => {
+      await app.vault.modify(file, "cherry");
+      app.vault.trigger("modify", file);
+      await app.fileManager.renameFile(file, "new.md");
+      app.vault.trigger("rename", file, "draft.md");
+      return "apple";
+    });
+
+    expect(await paths(app, "apple")).toEqual([]);
+    expect(await paths(app, "cherry")).toEqual(["new.md"]);
+  });
+
   it("re-reads a note that changed while it was being read", async () => {
     const app = new App();
     const file = app.vault.seed("a.md", "apple");
