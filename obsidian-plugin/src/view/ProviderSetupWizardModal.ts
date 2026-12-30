@@ -1,6 +1,7 @@
 // Guided 3-step Provider Setup Wizard: choose provider, verify/configure with rollback safety, and finish.
 
 import { App, Modal } from "obsidian";
+import { cliNotReadyText } from "../cli/notReady";
 import { deviceModelCached } from "../device/models";
 import { ollamaKey } from "../providers/localModels";
 import { DEVICE_MODELS } from "../device/models";
@@ -313,8 +314,10 @@ export class ProviderSetupWizardModal extends Modal {
           sel.value = valNow;
         }).catch(() => undefined);
       }
+    } else if (probe?.problem) {
+      statusEl.setText(cliNotReadyText(b, probe));
     } else {
-      statusEl.setText(probe ? `${b.label} is installed (${probe.executable}), but not signed in. ${b.signInHint[0]!.toUpperCase()}${b.signInHint.slice(1)} in your terminal, then click Re-check.` : `${b.label} (${b.binary}) was not found. ${CLI_INSTALL_HINTS[id]}`);
+      statusEl.setText(probe ? `${cliNotReadyText(b, probe)} Then click Re-check. Found at ${probe.executable}.` : `${b.label} (${b.binary}) was not found. ${CLI_INSTALL_HINTS[id]}`);
       const box = div(body, "cc-wizard-cmd-box");
       box.createEl("code", { cls: "cc-wizard-cmd-code", text: cmd });
       const copyBtn = makeBtn(box, "cc-wizard-copy-cmd", "Copy command", () => {

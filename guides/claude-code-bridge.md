@@ -132,6 +132,43 @@ agy mcp add --header "Authorization: Bearer <token>" obsidian-vault http://127.0
 codex mcp add obsidian-vault --url http://127.0.0.1:22360/mcp --bearer-token-env-var OBSIDIAN_COMPANION_MCP_TOKEN
 ```
 
+OpenCode and Gemini CLI read the connection from their own config files. The
+**Connection snippets** row has a copy button for each.
+
+OpenCode, in `~/.config/opencode/opencode.json` or a project's `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "obsidian-vault": {
+        "type": "remote",
+        "url": "http://127.0.0.1:22360/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer <token>" }
+      }
+    }
+  }
+}
+```
+
+Gemini CLI, in `~/.gemini/settings.json` or a project's `.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "obsidian-vault": {
+      "httpUrl": "http://127.0.0.1:22360/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+When `OBSIDIAN_COMPANION_MCP_TOKEN` is set, the snippets reference it instead of
+the token: `{env:OBSIDIAN_COMPANION_MCP_TOKEN}` for OpenCode and
+`${OBSIDIAN_COMPANION_MCP_TOKEN}` for Gemini CLI.
+
 ## 4. Portable workflow boundary
 
 The Companion MCP bridge is a specialized, optional live-vault integration. It

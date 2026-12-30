@@ -294,7 +294,7 @@ export class HeaderControls {
     ];
     if (!Platform.isMobile) {
       if (this.plugin.settings.memoryEnabled) {
-        items.push({ title: "Capture a Claude Code session…", icon: "import", run: () => void this.plugin.memory().openSessionPicker() });
+        items.push({ title: "Capture an agent session…", icon: "import", run: () => void this.plugin.memory().openSessionPicker() });
       }
       items.push({ title: "MCP bridge…", icon: "plug-zap", run: () => this.openMcpMenu(this.mcpStatusEl) });
     }

@@ -13,6 +13,7 @@ import { claudeBackend } from "../cli/backends/claude";
 import { codexBackend } from "../cli/backends/codex";
 import { opencodeBackend } from "../cli/backends/opencode";
 import type { CliBackend } from "../cli/backends/types";
+import { cliNotReadyText } from "../cli/notReady";
 import type { CliProvider } from "../providers/cliProvider";
 import { canDeleteDeviceModel, setCredential } from "./actions";
 import { claudeModelItem, cliModelItem } from "./cliModels";
@@ -35,7 +36,7 @@ function cliStatusItems(ctx: ConnectionItemsContext, backend: CliBackend, cliOf:
           ?? setting.settingEl.createDiv({ cls: "cc-setting-detail cc-conn-status", attr: { role: "status" } });
         const cli = cliOf(plugin.router()) as CliProvider | undefined;
         const probe = cli?.probe?.() ?? null;
-        if (probe) ctx.renderStatus(status, { ok: probe.loggedIn, detail: probe.loggedIn ? `${backend.label} ${probe.version} · signed in via ${probe.method} · ${probe.executable}` : `Not signed in — ${backend.signInHint}.` });
+        if (probe) ctx.renderStatus(status, { ok: probe.loggedIn, detail: probe.loggedIn ? `${backend.label} ${probe.version} · signed in via ${probe.method} · ${probe.executable}` : cliNotReadyText(backend, probe) });
         setting.addButton((btn) =>
           btn
             .setButtonText(`Check ${backend.label}`)

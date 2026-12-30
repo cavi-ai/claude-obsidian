@@ -6,6 +6,7 @@ import type { CliRuntime } from "../cli/runtime";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliChild } from "../cli/session";
 import { runCliCompletion } from "../cli/completion";
+import { cliNotReadyText } from "../cli/notReady";
 import type { CliModel } from "../cli/modelDiscovery";
 import { systemWithSchema } from "./schemaPrompt";
 import { distinctModels } from "./localModels";
@@ -15,10 +16,7 @@ export interface CliProbe {
   version: string;
   loggedIn: boolean;
   method: string;
-}
-
-function capitalize(s: string): string {
-  return s.length > 0 ? s[0]!.toUpperCase() + s.slice(1) : s;
+  problem?: string;
 }
 
 export class CliProvider implements Provider {
@@ -57,8 +55,8 @@ export class CliProvider implements Provider {
     return `${this.label} not found. Install it, then ${this.backend.signInHint}.`;
   }
 
-  private notSignedInMessage(): string {
-    return `${this.label} is not signed in. ${capitalize(this.backend.signInHint)} in a terminal.`;
+  private notReadyMessage(): string {
+    return cliNotReadyText(this.backend, this.cached);
   }
 
   private desktopOnlyMessage(): string {
@@ -79,7 +77,7 @@ export class CliProvider implements Provider {
     }
     const auth = await this.runtime.probe(this.backend, found.executable);
     this.cached = { ...found, ...auth };
-    if (!auth.loggedIn) return { ok: false, detail: this.notSignedInMessage() };
+    if (!auth.loggedIn) return { ok: false, detail: this.notReadyMessage() };
     return { ok: true, detail: `${this.label} ${found.version} · signed in via ${auth.method || "unknown"} · ${found.executable}` };
   }
 
@@ -117,7 +115,7 @@ export class CliProvider implements Provider {
     if (!runtime) throw new Error(this.desktopOnlyMessage());
     if (this.executable() === null) await this.refresh();
     const exe = this.executable();
-    if (exe === null) throw new Error(this.cached === null ? this.notFoundMessage() : this.notSignedInMessage());
+    if (exe === null) throw new Error(this.cached === null ? this.notFoundMessage() : this.notReadyMessage());
     const cwd = this.cwd?.() ?? null;
     if (cwd === null) throw new Error(this.desktopOnlyMessage());
     return runCliCompletion({

@@ -40,7 +40,7 @@ export async function runCliCompletion(deps: CliCompletionDeps, req: CompletionR
       stdinText = backend.completionStdinPrompt?.(completionInput) ?? null;
     }
     if (req.signal?.aborted) throw cancelled();
-    return await converse(deps, req, deps.spawn(argv), stdinText, onText);
+    return await converse(deps, req, deps.spawn(argv, backend.completionEnv?.()), stdinText, onText);
   } finally {
     if (promptFile !== undefined) await deps.removeFile?.(promptFile);
   }
@@ -69,6 +69,7 @@ function converse(deps: CliCompletionDeps, req: CompletionRequest, child: CliChi
       fn();
     };
     const terminate = (): void => {
+      if (exited) return;
       child.kill("SIGTERM");
       killTimer = window.setTimeout(() => {
         if (!exited) child.kill("SIGKILL");
@@ -113,9 +114,11 @@ function converse(deps: CliCompletionDeps, req: CompletionRequest, child: CliChi
       reject(new Error(`Could not write to ${backend.label}: ${err.message}`));
     }));
     child.on("error", (err) => settle(() => reject(new Error(`${backend.label} failed to start: ${err.message}`))));
-    child.on("exit", (code) => {
+    child.on("exit", () => {
       exited = true;
       if (killTimer) window.clearTimeout(killTimer);
+    });
+    child.on("close", (code) => {
       handle(parser.flush());
       if (settled) return;
       if (code === 0 && backend.processModel === "per-turn") settle(() => resolve(text));
