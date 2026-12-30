@@ -1,11 +1,10 @@
 import { Platform, requestUrl } from "obsidian";
 import type { RefusalDetails, StreamHandlers } from "../types";
-import { requestDocuments } from "../claude/citations";
 import { MessageAccumulator, refusalDetails } from "../claude/messageAccumulator";
 import { parseSseChunk, extractApiError, type SseParseResult } from "../claude/sse";
 import { withCacheControl } from "../claude/cache";
 import { effortWithThinkingOff, UNREPORTED, type ModelCapabilities } from "../models/catalog";
-import { type CompletionRequest, type Provider, type ProviderStatus, type ServerToolName, ProviderError, isAbort } from "./types";
+import { type CompletionRequest, type Provider, type ProviderStatus, type ServerToolName, ProviderError, RequestNotSentError, isAbort } from "./types";
 import { RefusalError } from "./refusal";
 import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
@@ -172,22 +171,19 @@ export class AnthropicProvider implements Provider {
   }
 
   /**
-   * Stream an OAuth turn over the desktop transport. False when there is none, or when it failed before
-   * any response arrived: a network that only Obsidian's own request path crosses is answered through that path.
+   * Stream an OAuth turn over the desktop transport. Use the native request path
+   * when the transport is unavailable or could not send the POST.
    */
   private async streamOverTransport(req: CompletionRequest, auth: ResolvedAuth, consume: (chunk: string) => void): Promise<boolean> {
-    let responded = false;
+    const transport = await this.oauthTransport();
+    if (!transport) return false;
     try {
-      const transport = await this.oauthTransport();
-      if (!transport) return false;
-      const onChunk = (chunk: string): void => { responded = true; consume(chunk); };
-      const { status, errorBody } = await transport.stream(messagesUrl(auth), this.requestHeaders(req, auth), this.body(req, true, auth), req.signal, onChunk, () => { responded = true; });
-      responded = true;
+      const { status, errorBody } = await transport.stream(messagesUrl(auth), this.requestHeaders(req, auth), this.body(req, true, auth), req.signal, consume);
       if (status < 200 || status >= 300) throw new ProviderError(extractApiError(errorBody, status), status);
       return true;
     } catch (error) {
-      if (responded || isAbort(error) || req.signal?.aborted) throw error;
-      return false;
+      if (error instanceof RequestNotSentError && !req.signal?.aborted) return false;
+      throw error;
     }
   }
 
@@ -208,7 +204,7 @@ export class AnthropicProvider implements Provider {
       if (req.signal?.aborted) return;
       let buffer = "";
       let full = "";
-      const accumulator = new MessageAccumulator(requestDocuments(req.messages));
+      const accumulator = new MessageAccumulator(req.messages);
       const apply = (r: SseParseResult): void => {
         if (r.error) throw new ProviderError(r.error);
         if (req.thinkingDisplay === "updates") {
@@ -238,6 +234,7 @@ export class AnthropicProvider implements Provider {
       if (auth.isOAuth && (await this.streamOverTransport(req, auth, consume))) {
         if (req.signal?.aborted) return;
       } else if (auth.isOAuth) {
+        if (req.signal?.aborted) return;
         // requestUrl buffers the response; it is fed through the same SSE
         // parser so agent tool calls and stop reasons retain their semantics.
         const res = await requestUrl({
@@ -278,13 +275,14 @@ export class AnthropicProvider implements Provider {
       if (stopReason) handlers.onStopReason?.(stopReason);
       handlers.onDone?.(full);
     } catch (err) {
-      if (isAbort(err)) return;
+      if (req.signal?.aborted || isAbort(err)) return;
       // Surface the error instead of silently degrading when a buffered fallback
       // can't safely replace what streamed: agent turns own their retry semantics
       // (tool_use blocks can't ride a buffered reply), and once any text has been
       // emitted, replaying the full reply would duplicate it in the UI. An HTTP
-      // error is the API's answer; sending the request again would repeat it.
-      if (req.tools || emitted || (err instanceof ProviderError && err.status !== undefined)) {
+      // error is the API's answer. OAuth already chose its transport above;
+      // replaying a failed POST here could repeat work accepted by the endpoint.
+      if (auth.isOAuth || req.tools || emitted || (err instanceof ProviderError && err.status !== undefined)) {
         handlers.onError?.(err instanceof Error ? err : new ProviderError(String(err)));
         return;
       }

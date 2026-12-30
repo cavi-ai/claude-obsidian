@@ -1,7 +1,5 @@
 // Turns the citations of a reply into Markdown links to their sources. Pure.
 
-import type { ContentBlock } from "../providers/types";
-
 /** A document a citation can point at by its position in the conversation; one the user attached has no address. */
 export interface CitedDocument {
   url?: string;
@@ -25,11 +23,6 @@ export function citedDocument(block: object): CitedDocument | undefined {
   const url = text(page.url);
   const title = text(fields(page.content).title);
   return { ...(url ? { url } : {}), ...(title ? { title } : {}) };
-}
-
-/** Documents already in the request, in the order citations number them. */
-export function requestDocuments(messages: ReadonlyArray<{ content: string | ContentBlock[] }>): CitedDocument[] {
-  return messages.flatMap(({ content }) => (typeof content === "string" ? [] : content.map(citedDocument).filter((doc) => doc !== undefined)));
 }
 
 /** The links that follow a cited text: one per source, with the cited passage as the link title. Empty without citations. */

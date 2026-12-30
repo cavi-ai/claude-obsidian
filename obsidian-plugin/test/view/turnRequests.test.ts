@@ -40,13 +40,13 @@ beforeEach(() => { vi.stubGlobal("DOMParser", class {}); });
 afterEach(() => { window.fetch = realFetch; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /** Runs one chat turn through the real runner, loop, provider, vault tools and catalog. */
-async function turn(over: Partial<PluginSettings>, streams: string[] = [], afterRequest: () => Promise<unknown> = async () => undefined, reported = { full: true }) {
+async function turn(over: Partial<PluginSettings>, streams: string[] = [], afterRequest: () => Promise<unknown> = async () => undefined, reported: { full: boolean; cold?: boolean } = { full: true }) {
   const settings: PluginSettings = { ...DEFAULT_SETTINGS, ...over };
   const app = new App();
   app.vault.seed("A.md", "note text");
   const sent: SentRequest[] = [];
   const catalog = catalogOver(() => "https://api.example.com", async () => modelsResponse(reported.full));
-  await catalog.refresh(true);
+  if (!reported.cold) await catalog.refresh(true);
   window.fetch = (async (_url: unknown, init?: RequestInit) => {
     sent.push({ beta: (init?.headers as Record<string, string>)["anthropic-beta"], body: JSON.parse(init?.body as string) as SentRequest["body"] });
     await afterRequest();
@@ -74,6 +74,16 @@ async function turn(over: Partial<PluginSettings>, streams: string[] = [], after
 }
 
 describe("web tools of a chat request", () => {
+  it("keeps client search on the first turn when discovery reports server search unsupported", async () => {
+    const { sent, result } = await turn(
+      { webSearchEnabled: true, webFetchEnabled: true, serverWebTools: true },
+      [], undefined, { full: false, cold: true },
+    );
+    expect(result.error).toBeUndefined();
+    const web = sent[0]!.body.tools.filter((tool) => tool.name.startsWith("web_"));
+    expect(web.map((tool) => [tool.name, tool.type ? "server" : "client"])).toEqual([["web_fetch", "server"], ["web_search", "client"]]);
+  });
+
   it.each([
     ["web_search", "webSearchEnabled", true, true, "server"],
     ["web_search", "webSearchEnabled", true, false, "client"],

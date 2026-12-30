@@ -32,7 +32,7 @@ export interface OrdersFeatureDeps {
   activity: () => ActivityStore;
   persist: () => Promise<void>;
   router: () => ProviderRouter;
-  modelCapabilities: (model: string) => ModelCapabilities;
+  modelCapabilitiesForRequest: (model: string) => Promise<ModelCapabilities>;
   composeSystemPrompt: (opts: { agent: boolean; plan: boolean }) => string;
   agentTools: () => VaultTools;
   cliTurnRunner: (opts: { conversationId: string; run: ToolRunKind; model: string; deps: InteractiveToolDeps; transcript: string }) => Promise<AgentTurnRunner>;
@@ -160,7 +160,7 @@ export class OrdersFeature {
       readNote: (path) => this.readVaultNote(path),
       runTurn: async (turn, proposeEdit) => {
         const model = caps.local ? providerModel : turn.model ?? providerModel;
-        const reported = provider.id === "anthropic" ? this.deps.modelCapabilities(model) : undefined;
+        const reported = provider.id === "anthropic" ? await this.deps.modelCapabilitiesForRequest(model) : undefined;
         const request: CompletionRequest = {
           system: this.deps.composeSystemPrompt({ agent: true, plan: false }),
           messages: [{ role: "user", content: turn.prompt }],

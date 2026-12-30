@@ -6,7 +6,7 @@ const { requestUrlMock } = vi.hoisted(() => ({ requestUrlMock: vi.fn() }));
 vi.mock("obsidian", async (original) => ({ ...(await original<object>()), requestUrl: requestUrlMock }));
 
 import { AnthropicProvider, type AnthropicProviderOptions } from "../../src/providers/anthropic";
-import type { CompletionRequest } from "../../src/providers/types";
+import { RequestNotSentError, type CompletionRequest } from "../../src/providers/types";
 
 const request: CompletionRequest = { system: "sys", messages: [{ role: "user", content: "hi" }], model: "m", maxTokens: 100 };
 const event = (value: unknown): string => `data: ${JSON.stringify(value)}\n\n`;
@@ -84,8 +84,8 @@ describe("OAuth streaming when the desktop transport fails", () => {
   };
   beforeEach(() => { requestUrlMock.mockReset().mockResolvedValue({ status: 200, text: toolStream, json: {} }); });
 
-  it("sends the turn once through requestUrl when no response arrived, and delivers its tool call", async () => {
-    const handlers = await run(() => Promise.reject(new Error("self-signed certificate in certificate chain")));
+  it("sends the turn once through requestUrl when the certificate check prevents sending it, and delivers its tool call", async () => {
+    const handlers = await run(() => Promise.reject(new RequestNotSentError(new Error("self-signed certificate in certificate chain"))));
     expect(requestUrlMock).toHaveBeenCalledTimes(1);
     expect(JSON.parse(requestUrlMock.mock.calls[0]![0].body)).toMatchObject({ stream: true, tools: [{ name: "note_read" }] });
     expect(handlers.onToolUse).toHaveBeenCalledWith({ type: "tool_use", id: "t1", name: "note_read", input: { path: "A.md" } });
@@ -93,7 +93,7 @@ describe("OAuth streaming when the desktop transport fails", () => {
   });
 
   it.each<[string, Transport["stream"]]>([
-    ["the response had started", async (_u, _h, _b, _s, _chunk, onResponse) => { onResponse(); throw new Error("socket hang up"); }],
+    ["delivery is uncertain", async () => { throw new Error("socket hang up"); }],
     ["the server answered with an HTTP error", async () => ({ status: 429, errorBody: "" })],
   ])("sends no second request when %s", async (_name, stream) => {
     const handlers = await run(stream);
@@ -110,6 +110,7 @@ describe("OAuth streaming when the desktop transport fails", () => {
 
 describe("OAuth streaming over the desktop connection", () => {
   let server: Server | undefined;
+  beforeEach(() => { requestUrlMock.mockReset(); });
   afterEach(async () => {
     server?.closeAllConnections();
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
@@ -178,6 +179,45 @@ describe("OAuth streaming over the desktop connection", () => {
     expect(requests).toBe(1);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError.mock.calls[0]?.[0]).toMatchObject({ message: "Anthropic API 429: slow down", status: 429 });
+  });
+
+  it("uses requestUrl after the desktop connection is refused", async () => {
+    const baseUrl = await serve(() => undefined);
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+    server = undefined;
+    requestUrlMock.mockResolvedValue({ status: 200, text: text("Native path") + end, json: {} });
+    const onDone = vi.fn();
+    await oauth({}, baseUrl).stream(request, { onText: vi.fn(), onDone });
+    expect(requestUrlMock).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith("Native path");
+  });
+
+  it("does not resend an agent POST accepted before the connection drops without headers", async () => {
+    const received = vi.fn();
+    const baseUrl = await serve((req, res) => {
+      req.on("end", () => {
+        received(req.method);
+        res.destroy();
+      });
+    });
+    const onError = vi.fn();
+    await oauth({}, baseUrl).stream({ ...request, tools: [] }, { onText: vi.fn(), onError });
+    expect(received).toHaveBeenCalledExactlyOnceWith("POST");
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a chat POST after headers arrive but before any text", async () => {
+    const baseUrl = await serve((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": heartbeat\n\n", () => res.destroy());
+    });
+    const onText = vi.fn();
+    const onError = vi.fn();
+    await oauth({}, baseUrl).stream(request, { onText, onError });
+    expect(onText).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "aborted" }));
+    expect(requestUrlMock).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -123,6 +123,12 @@ export class ModelCatalog {
     return this.info(modelId)?.capabilities ?? UNREPORTED;
   }
 
+  /** Discover capabilities before a caller snapshots the request fields for a turn. */
+  async capabilitiesForRequest(modelId: string): Promise<ModelCapabilities> {
+    await this.refresh(true);
+    return this.capabilities(modelId);
+  }
+
   contextWindow(modelId: string): number | undefined {
     return this.info(modelId)?.contextWindow;
   }

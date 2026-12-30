@@ -2,7 +2,7 @@ import { TFile, type App } from "obsidian";
 import { CompanionNotice as Notice } from "../../notice";
 import type { ChatViewHost } from "./hosts";
 import type { ChatSession } from "./chatSession";
-import { providerTurnRunner, type AgentTurnDeps, type AgentTurnHandlers, type AgentTurnResult, type AgentTurnRunner } from "../../agent/loop";
+import { awaitOrAbort, providerTurnRunner, type AgentTurnDeps, type AgentTurnHandlers, type AgentTurnResult, type AgentTurnRunner } from "../../agent/loop";
 import { toAnthropicTools, executeTool, PROPOSE_EDIT_TOOL, truncateResult, withServerWebTools } from "../../agent/tools";
 import { toolAccess } from "../../agent/toolAccess";
 import { parseExternalToolName } from "../../mcp/external";
@@ -46,13 +46,14 @@ export class TurnRunners {
    * the DOM, so the view (attached or not) renders from the ChatTurnService
    * event stream.
    */
-  streamTurn(
+  async streamTurn(
     target: "claude" | "local",
     apiMessages: ApiMessage[],
     handlers: AgentTurnHandlers,
     signal: AbortSignal,
     localOverride?: { provider: Provider; model: string },
   ): Promise<AgentTurnResult> {
+    if (signal.aborted) return { text: "", trace: [], aborted: true };
     const router = this.plugin.router();
     const overrides = this.deps.turnOverrides();
     const controls = this.chat.controls;
@@ -65,7 +66,9 @@ export class TurnRunners {
     const model = onClaude
       ? (overrides.model ?? controls.model)
       : local!.model;
-    const caps = onClaude ? this.plugin.claudeModels().capabilities(model) : UNREPORTED;
+    const reported = onClaude ? await awaitOrAbort(this.plugin.claudeModels().capabilitiesForRequest(model), signal) : undefined;
+    if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
+    const caps = reported?.value ?? UNREPORTED;
     const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps);
 
     const request: CompletionRequest = {
@@ -91,16 +94,20 @@ export class TurnRunners {
     signal: AbortSignal,
     conversationId?: string,
   ): Promise<AgentTurnResult> {
+    if (signal.aborted) return { text: "", trace: [], aborted: true };
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
     const overrides = this.deps.turnOverrides();
     const model = overrides.model ?? providerModel;
     const onAnthropic = provider.id === "anthropic";
-    const shapedFor = onAnthropic ? model : this.chat.controls.model;
-    const caps = this.plugin.claudeModels().capabilities(shapedFor);
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps, {
+    const controls = this.chat.controls;
+    const run = this.chat.mode.run;
+    const catalog = this.plugin.claudeModels();
+    const reported = onAnthropic ? await awaitOrAbort(catalog.capabilitiesForRequest(model), signal) : undefined;
+    if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
+    const caps = reported?.value ?? catalog.capabilities(controls.model);
+    const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps, {
       progressNotes: onAnthropic && this.plugin.settings.agentProgressNotes,
     });
-    const run = this.chat.mode.run;
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };
     const vaultDefs = this.plugin.agentTools().definitions();

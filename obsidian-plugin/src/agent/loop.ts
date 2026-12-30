@@ -64,7 +64,7 @@ const RESULT_PREVIEW_MAX = 400;
 const SUMMARY_KEYS = ["query", "path", "title", "field", "value", "url", "project"] as const;
 
 /** Let the turn settle on Stop even when a provider or tool ignores its signal. */
-async function awaitOrAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<{ aborted: true } | { aborted: false; value: T }> {
+export async function awaitOrAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<{ aborted: true } | { aborted: false; value: T }> {
   if (!signal) return { aborted: false, value: await work };
   if (signal.aborted) return { aborted: true };
   return new Promise((resolve, reject) => {

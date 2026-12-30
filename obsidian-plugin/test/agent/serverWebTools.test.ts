@@ -104,10 +104,13 @@ describe("a turn that used server web tools", () => {
     expect(executed).toEqual([]);
   });
 
-  it("links a passage of a fetched page to that page", async () => {
+  it.each(["same response", "continuation"])("links a passage to the fetched page in the %s", async (round) => {
     const fetched = { type: "web_fetch_tool_result", tool_use_id: "srvtoolu_1", content: { type: "web_fetch_result", url: "https://example.com/article", content: { type: "document", source: { type: "text", media_type: "text/plain", data: "Body" }, title: "An [odd] title", citations: { enabled: true } } } };
     const citation = { type: "char_location", document_index: 0, document_title: "An [odd] title", start_char_index: 0, end_char_index: 4, cited_text: "Body" };
-    const { result } = await turn([[...block(0, { type: "server_tool_use", id: "srvtoolu_1", name: "web_fetch", input: { url: "https://example.com/article" } }), ...block(1, fetched), ...text(2, "It says so", citation), end("end_turn")]]);
+    const call = block(0, { type: "server_tool_use", id: "srvtoolu_1", name: "web_fetch", input: { url: "https://example.com/article" } });
+    const reply = [...block(1, fetched), ...text(2, "It says so", citation), end("end_turn")];
+    const { result } = await turn(round === "continuation" ? [[...call, end("pause_turn")], reply] : [[...call, ...reply]]);
+    expect(result.trace).toMatchObject([{ name: "web_fetch", ok: true, resultPreview: "An [odd] title\nhttps://example.com/article" }]);
     expect(result.text.trim()).toBe('It says so ([An \\[odd\\] title](<https://example.com/article> "Body"))');
   });
 
@@ -141,9 +144,17 @@ describe("a turn that used server web tools", () => {
   });
 
   it("answers only the client call when a server call waits beside it", async () => {
-    const { bodies, executed } = await turn([[...searchCall(0), ...block(1, { type: "tool_use", id: "t1", name: "note_read", input: {} }, { type: "input_json_delta", partial_json: '{"path":"A.md"}' }), end("tool_use")]]);
+    const onToolStart = vi.fn();
+    const onToolResult = vi.fn();
+    const { bodies, executed, result } = await turn([
+      [...searchCall(0), ...block(1, { type: "tool_use", id: "t1", name: "note_read", input: {} }, { type: "input_json_delta", partial_json: '{"path":"A.md"}' }), end("tool_use")],
+      [...block(0, searchResult), end("end_turn")],
+    ], { handlers: { onToolStart, onToolResult } });
     expect(executed).toEqual(["note_read"]);
     expect(bodies[1]!.messages[1]!.content.map((item) => item.type)).toEqual(["server_tool_use", "tool_use"]);
     expect(bodies[1]!.messages[2]!.content).toMatchObject([{ type: "tool_result", tool_use_id: "t1" }]);
+    expect(onToolStart.mock.calls.map(([call]) => call.id)).toEqual(["srvtoolu_1", "t1"]);
+    expect(onToolResult.mock.calls.map(([call]) => call.id)).toEqual(["t1", "srvtoolu_1"]);
+    expect(result.trace).toMatchObject([{ name: "note_read" }, { name: "web_search", ok: true, resultPreview: "Claude Shannon\nhttps://example.com/shannon" }]);
   });
 });

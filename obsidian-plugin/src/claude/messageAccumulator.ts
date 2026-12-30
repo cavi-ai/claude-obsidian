@@ -1,7 +1,7 @@
 // Builds the finished assistant message from Messages API stream events. Each block keeps every
 // field the API sent, so the message can go back in a later request unchanged. Pure.
 
-import type { AssistantMessage, ContentBlock, ServerToolStep, ThinkingBlock, ToolUseBlock } from "../providers/types";
+import type { ApiMessage, AssistantMessage, ContentBlock, ServerToolStep, ThinkingBlock, ToolUseBlock } from "../providers/types";
 import type { RefusalDetails } from "../types";
 import { citationLinks, citedDocument, type CitedDocument } from "./citations";
 import type { SseEvent, TokenUsage } from "./sse";
@@ -26,13 +26,25 @@ export class MessageAccumulator {
   private readonly open = new Map<number, OpenBlock>();
   private stopReason: string | null = null;
   private stopDetails: RefusalDetails | undefined;
-  private readonly documents: CitedDocument[];
+  private readonly documents: CitedDocument[] = [];
   private readonly serverCalls = new Map<string, ToolUseBlock>();
   usage: TokenUsage = {};
 
-  /** `documents` are those already in the request; citations number them before the ones this reply fetches. */
-  constructor(documents: readonly CitedDocument[] = []) {
-    this.documents = [...documents];
+  /** Citations include the request's documents, and a continuation can finish its pending server calls. */
+  constructor(messages: readonly ApiMessage[] = []) {
+    for (const { content } of messages) {
+      if (typeof content === "string") continue;
+      for (const block of content) {
+        const document = citedDocument(block);
+        if (document) this.documents.push(document);
+        if (block.type === "server_tool_use") {
+          const { id, name, input } = block;
+          this.serverCalls.set(id, { type: "tool_use", id, name, input });
+        } else if (block.type === "web_search_tool_result" || block.type === "web_fetch_tool_result") {
+          this.serverCalls.delete(block.tool_use_id);
+        }
+      }
+    }
   }
 
   /** Apply one stream event. Returns what it completed, if anything. */
@@ -89,10 +101,12 @@ export class MessageAccumulator {
 
   /** The outcome of a call the provider ran; result blocks arrive whole. */
   private serverResult(block: WireBlock): CompletedItem | undefined {
-    const call = this.serverCalls.get(asText(block.tool_use_id));
-    if (!call) return undefined;
+    if (block.type !== "web_search_tool_result" && block.type !== "web_fetch_tool_result") return undefined;
     const document = citedDocument(block);
     if (document) this.documents.push(document);
+    const call = this.serverCalls.get(asText(block.tool_use_id));
+    if (!call) return undefined;
+    this.serverCalls.delete(call.id);
     return { type: "server_tool", call, result: { type: "tool_result", tool_use_id: call.id, ...serverOutcome(block.content) } };
   }
 

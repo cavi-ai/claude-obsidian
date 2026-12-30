@@ -42,7 +42,7 @@ export interface ToolResultBlock {
 /** The web tools a provider can run on its own servers. */
 export type ServerToolName = "web_search" | "web_fetch";
 
-/** A call to a tool the provider runs itself. It is answered inside the same reply, never by the client. */
+/** A call the provider answers in this reply or a continuation. */
 export interface ServerToolUseBlock {
   type: "server_tool_use";
   id: string;
@@ -178,6 +178,14 @@ export interface Provider {
   complete(req: CompletionRequest): Promise<string>;
   /** Lightweight reachability / auth check for the settings "Test" button. */
   test(): Promise<ProviderStatus>;
+}
+
+/** The transport failed before it could send the request. */
+export class RequestNotSentError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = "RequestNotSentError";
+  }
 }
 
 export class ProviderError extends Error {

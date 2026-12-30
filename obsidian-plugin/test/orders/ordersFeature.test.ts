@@ -52,7 +52,7 @@ function rig(over: { cli?: boolean; runnerError?: Error; settings?: Partial<Plug
       chatToolCapable: async () => true,
       chatProvider: () => ({ provider: over.provider ?? {}, model: "model-x" }),
     }) as never,
-    modelCapabilities: () => UNREPORTED,
+    modelCapabilitiesForRequest: async () => UNREPORTED,
     composeSystemPrompt: () => "system",
     agentTools: () => ({ definitions: () => (over.tools ?? []).map((name) => ({ name, description: name, inputSchema: {}, annotations: { readOnlyHint: true } })) }) as never,
     cliTurnRunner: cliTurnRunner as never,
@@ -229,6 +229,21 @@ describe("OrdersFeature runs", () => {
     const controller = feature.standingOrders();
     await controller.refresh();
     await controller.runNow(ORDER_PATH);
+    expect(requests[0]!.serverTools).toEqual(["web_fetch"]);
+  });
+
+  it("keeps client search when the model reports server search unsupported", async () => {
+    const requests: CompletionRequest[] = [];
+    const provider = { id: "anthropic", stream: async (request: CompletionRequest) => { requests.push(request); } };
+    const { feature, deps } = rig({ settings: { serverWebTools: true }, provider, tools: ["web_search", "web_fetch"] });
+    const capabilities = { ...UNREPORTED, serverWebSearch: false };
+    deps.modelCapabilitiesForRequest = vi.fn().mockResolvedValue(capabilities);
+    const controller = feature.standingOrders();
+    await controller.refresh();
+    await controller.runNow(ORDER_PATH);
+    expect(deps.modelCapabilitiesForRequest).toHaveBeenCalledExactlyOnceWith("model-x");
+    expect(requests[0]!.modelCapabilities).toBe(capabilities);
+    expect(requests[0]!.tools?.map(({ name }) => name)).toContain("web_search");
     expect(requests[0]!.serverTools).toEqual(["web_fetch"]);
   });
 

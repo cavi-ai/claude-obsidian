@@ -210,7 +210,7 @@ export function buildOrders(host: OrdersHost, wiring: OrdersWiring): OrdersFeatu
     activity: () => host.activity,
     persist: () => host.persist(),
     router: () => host.router(),
-    modelCapabilities: (model) => host.claudeModels().capabilities(model),
+    modelCapabilitiesForRequest: (model) => host.claudeModels().capabilitiesForRequest(model),
     composeSystemPrompt: (opts) => host.composeSystemPrompt(opts),
     agentTools: () => host.agentTools(),
     cliTurnRunner: (opts) => host.cliTurnRunner(opts),
