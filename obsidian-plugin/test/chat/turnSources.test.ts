@@ -47,10 +47,10 @@ describe("accepted note and page context", () => {
     expect(readTurnContext(JSON.parse(JSON.stringify(messages)))).toEqual({ paths: [{ path: "A.md", kind: "note" }], pages: [{ url: "https://example.test/a", title: "A", markdown: "Original A" }] });
     expect(toApiMessages(messages)).toEqual([{ role: "user", content: "Question A" }]);
   });
-  it("keeps current empty selections distinct from legacy unsaved source references", () => {
-    const legacy: ChatMessage = { role: "user", content: "A", contextSources: ["1 attached", "1 page"] };
-    expect(() => readTurnContext([legacy])).toThrow("references were not saved");
-    expect(readTurnContext([{ ...legacy, contextAttachments: { paths: [], pages: [] } }])).toEqual({ paths: [], pages: [] });
+  it("reads selected sources from the saved references, not from the context labels", () => {
+    const labelled: ChatMessage = { role: "user", content: "A", contextSources: ["1 attached", "1 page"] };
+    expect(readTurnContext([labelled])).toEqual({ paths: [], pages: [] });
+    expect(readTurnContext([{ ...labelled, contextAttachments: { paths: [], pages: [] } }])).toEqual({ paths: [], pages: [] });
     expect(readTurnContext([{ role: "user", content: "Text only" }])).toEqual({ paths: [], pages: [] });
   });
   it("follows renamed note and folder references held in stale snapshots", () => {

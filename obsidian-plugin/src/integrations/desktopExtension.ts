@@ -78,8 +78,8 @@ export function connectionFileBody(url: string, token: string, vault?: Connectio
 
 /**
  * The connection file when it names this vault, else null: missing, unreadable,
- * another vault's, or written before files named their vault. Only a Connect
- * action claims a file for a vault.
+ * another vault's, or one that names no vault. Only a Connect action claims a
+ * file for a vault.
  */
 function ownedConnection(source: string | null, vault: ConnectionVault): Record<string, unknown> | null {
   if (!source?.trim()) return null;
@@ -363,27 +363,4 @@ export function buildExtensionBundle(version: string, mtime = new Date("2026-01-
     "manifest.json": strToU8(`${JSON.stringify(extensionManifest(version), null, 2)}\n`),
     "server/index.js": strToU8(PROXY_SOURCE),
   }, { level: 6, mtime });
-}
-
-/**
- * claude_desktop_config.json without the `obsidian-vault` entry earlier Companion
- * versions wrote (npx mcp-remote to the loopback bridge, token in its args).
- * Null when there is no such entry or the file is not a JSON object: a config
- * Companion did not write is never touched.
- */
-export function withoutLegacyBridgeEntry(source: string | null): string | null {
-  if (!source?.trim()) return null;
-  let root: unknown;
-  try {
-    root = JSON.parse(source) as unknown;
-  } catch {
-    return null;
-  }
-  if (!isRecord(root) || !isRecord(root.mcpServers)) return null;
-  const entry = root.mcpServers["obsidian-vault"];
-  if (!isRecord(entry) || entry.command !== "npx" || !Array.isArray(entry.args)) return null;
-  const args = entry.args.filter((arg): arg is string => typeof arg === "string");
-  if (!args.includes("mcp-remote") || !args.some((arg) => /^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(arg))) return null;
-  const { ["obsidian-vault"]: _removed, ...servers } = root.mcpServers;
-  return `${JSON.stringify({ ...root, mcpServers: servers }, null, 2)}\n`;
 }

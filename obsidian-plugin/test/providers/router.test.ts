@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, vi } from "vitest";
-import { ProviderRouter, migrateUtilityBackend } from "../../src/providers/router";
+import { ProviderRouter } from "../../src/providers/router";
 import { UtilityUnavailableError } from "../../src/providers/endpointPolicy";
 import { resolveModelId } from "../../src/claude/models";
 import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
@@ -367,20 +367,6 @@ describe("ProviderRouter.localFallback", () => {
     const r = new ProviderRouter(settings({ openaiCompatHost: "http://localhost:1234", openaiCompatModel: "" }));
     vi.spyOn(r.ollama, "listModels").mockResolvedValue([]);
     await expect(r.localFallback()).resolves.toBeNull();
-  });
-});
-
-describe("migrateUtilityBackend", () => {
-  it("maps a persisted localUtilityEnabled=true to ollama", () => {
-    expect(migrateUtilityBackend({ localUtilityEnabled: true })).toBe("ollama");
-  });
-  it("undefined for users who never opted in — the claude default applies", () => {
-    expect(migrateUtilityBackend({ localUtilityEnabled: false })).toBeUndefined();
-    expect(migrateUtilityBackend({})).toBeUndefined();
-    expect(migrateUtilityBackend(null)).toBeUndefined();
-  });
-  it("undefined once utilityBackend is stored — respect the new key", () => {
-    expect(migrateUtilityBackend({ utilityBackend: "custom", localUtilityEnabled: true })).toBeUndefined();
   });
 });
 

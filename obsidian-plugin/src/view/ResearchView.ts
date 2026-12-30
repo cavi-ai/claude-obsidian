@@ -39,7 +39,7 @@ export interface ResearchViewDependencies {
   openResearchSettings?(): void;
 }
 
-type ResearchViewRepository = Pick<ResearchRepository, "listProjects" | "loadProject" | "loadDraftSections" | "convertDocumentFormat">;
+type ResearchViewRepository = Pick<ResearchRepository, "listProjects" | "loadProject" | "loadDraftSections">;
 
 export class ResearchView extends ItemView {
   private disposeChrome: ((remove?: boolean) => void) | null = null;
@@ -311,22 +311,10 @@ export class ResearchView extends ItemView {
     const actions = section.createDiv({ cls: "cc-desk-document-actions" });
     const open = actions.createEl("button", { text: "Open" });
     open.addEventListener("click", () => void this.deps.openPath(document.document.path));
-    if (document.parsed.format === "v1") {
-      const clean = actions.createEl("button", { cls: "mod-cta", text: "Clean up format" });
-      clean.addEventListener("click", () => void this.cleanUp(document.document.path));
-    }
     if (!this.draftPanel || !total) return;
     const toggle = actions.createEl("button", { text: this.sectionsOpen ? "Hide sections" : "Sections", attr: { "aria-expanded": String(this.sectionsOpen) } });
     toggle.addEventListener("click", () => { this.sectionsOpen = !this.sectionsOpen; void this.render(); });
     if (this.sectionsOpen) this.draftPanel.render(section.createDiv({ cls: "cc-desk-sections" }), snapshot, document.document, document.parsed);
-  }
-
-  private async cleanUp(path: string): Promise<void> {
-    try {
-      const converted = await this.repository.convertDocumentFormat(path);
-      new Notice(`Cleaned up ${converted} section${converted === 1 ? "" : "s"}.`);
-    } catch (error) { new Notice(sanitizeLoadError(error)); }
-    await this.render();
   }
 
   private renderSources(root: HTMLElement, snapshot: ProjectSnapshot): void {

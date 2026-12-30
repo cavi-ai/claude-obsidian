@@ -226,7 +226,7 @@ describe("settings definitions", () => {
 });
 
 describe("Research Desk & discovery page", () => {
-  it("lists the research model first with four options and no legacy controls", () => {
+  it("lists the research model first with four options and one control", () => {
     const all = flatten(definitionsOf());
     const page = all.find((i) => i.name === "Research Desk & discovery");
     expect(page?.items?.[0]?.name).toBe("Research model");

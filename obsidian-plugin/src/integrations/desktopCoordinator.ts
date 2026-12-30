@@ -160,8 +160,7 @@ export class DesktopIntegrationCoordinator {
         this.setState({
           status: "ready",
           providerReady: this.options.providerReady(),
-          message: "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own."
-            + (result.legacyRemoved ? " The older Claude Desktop config entry was removed and backed up." : ""),
+          message: "Claude Desktop is showing the Obsidian vault extension. Click Install; it connects to this vault on its own.",
           claudeDesktopConfigPath: result.configPath,
         });
       } catch (cause) {

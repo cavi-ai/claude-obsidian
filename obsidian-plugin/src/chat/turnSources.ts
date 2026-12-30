@@ -59,10 +59,7 @@ export function rememberTurnContext(paths: readonly AttachedPath[], pages: reado
 
 export function readTurnContext(messages: readonly ChatMessage[]): TurnContextAttachments {
   const user = [...messages].reverse().find((message) => message.role === "user");
-  if (user?.contextAttachments === undefined) {
-    if (Array.isArray(user?.contextSources) && user.contextSources.some((source) => typeof source === "string" && /^\d+ (?:attached|pages?)$/.test(source))) throw new Error("Original note or page references were not saved. Reattach them and resend the question.");
-    return { paths: [], pages: [] };
-  }
+  if (user?.contextAttachments === undefined) return { paths: [], pages: [] };
   const context = currentTurnContext(user.contextAttachments);
   if (!context || !Array.isArray(context.paths) || !Array.isArray(context.pages)
     || context.paths.some((item) => !item || typeof item.path !== "string" || !item.path || (item.kind !== "note" && item.kind !== "folder"))

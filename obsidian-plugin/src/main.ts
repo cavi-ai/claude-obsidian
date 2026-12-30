@@ -1,6 +1,5 @@
 import { CompanionNotice as Notice } from "./notice";
 import { ConnectionController } from "./providers/connection";
-import { registerNativeResultImport } from "./native/controller";
 import { NativeCaptureProfile } from "./sources/nativeCaptureProfile";
 import { registerDeviceGpuCheck } from "./device/controller";
 import { DeviceChatClient } from "./device/client";
@@ -95,9 +94,9 @@ import type { OptimizeFeature } from "./optimize/feature";
 import { normalizeOptimizeState, type OptimizeState } from "./optimize/state";
 import { loadedOntology } from "./optimize/vaultGlue";
 import type { SemanticController } from "./semantic/controller";
-import { isNamespacedData, resolveSettings } from "./settingsLoad";
+import { resolveSettings } from "./settingsLoad";
 import { createSecretStore, hydrate, stripVerifiedSecrets, syncSecrets, type SecretField, type SecretStore } from "./secrets/store";
-import { migrateSecrets, migrationNotice } from "./secrets/migrate";
+import { movedNotice, moveToStore } from "./secrets/fileHeld";
 import {
   type Conversation,
   type ConversationState,
@@ -417,7 +416,6 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
     this.registerContextMenus();
     for (const command of companionCommands(this.commandActions())) this.addCommand(command);
-    registerNativeResultImport(this);
     registerDeviceGpuCheck(this);
     this.addCommand({
       id: "set-chat-project",
@@ -623,7 +621,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
 
   // ---------- settings ----------
 
-  /** Obsidian's OS-encrypted secret store, or an unavailable one below 1.11.5. */
+  /** Obsidian's OS-encrypted secret store, unavailable when Obsidian does not provide it. */
   secrets(): SecretStore {
     this._secrets ??= createSecretStore(this.app);
     return this._secrets;
@@ -635,30 +633,25 @@ export default class ClaudeCompanionPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const raw = (await this.loadData()) as PersistedData | Partial<PluginSettings> | null;
+    const raw = (await this.loadData()) as PersistedData | null;
     const loaded = resolveSettings(raw);
-    this.convState = isNamespacedData(raw)
-      ? fromPersisted({ conversations: raw.conversations, activeId: raw.activeConversationId })
-      : emptyState();
+    this.convState = fromPersisted({ conversations: raw?.conversations, activeId: raw?.activeConversationId });
     this.conversations().restoreTurnActivities();
-    this.build().restoreState(
-      isNamespacedData(raw) ? raw.buildRuns : undefined,
-      isNamespacedData(raw) ? raw.activeBuildRunId : null,
-    );
-    this.orders().restore(isNamespacedData(raw) ? raw.standingOrders : undefined, isNamespacedData(raw) ? raw.orderEditQueue : undefined);
-    this.publishing().restore(isNamespacedData(raw) ? raw.published : undefined);
-    this.optimizeState = normalizeOptimizeState(isNamespacedData(raw) ? raw.optimize : undefined);
+    this.build().restoreState(raw?.buildRuns, raw?.activeBuildRunId);
+    this.orders().restore(raw?.standingOrders, raw?.orderEditQueue);
+    this.publishing().restore(raw?.published);
+    this.optimizeState = normalizeOptimizeState(raw?.optimize);
 
     // Any plaintext credential still in data.json moves to the secret store now,
     // then the file is rewritten without it. Must run after buildRuns is restored:
     // the persist below serializes them, and empty state here would wipe them.
     const store = this.secrets();
-    const { moved, settings } = migrateSecrets(loaded, store);
+    const { moved, settings } = moveToStore(loaded, store);
     this.settings = hydrate(settings, store);
     this._mcpServersSnapshot = JSON.stringify(this.settings.mcpClientServers);
     if (moved.length > 0) {
       await this.persist();
-      new Notice(migrationNotice(moved), 15000);
+      new Notice(movedNotice(moved), 15000);
     }
   }
 

@@ -135,7 +135,7 @@ function locatorValue(input: ResearchNoteInput, issues: ParseIssue[]): string | 
 }
 
 function capturedContentFromBody(input: ResearchNoteInput, issues: ParseIssue[]): string | undefined {
-  if (input.body.includes("<!-- cavi:capture version=")) {
+  if (input.body.includes("<!-- cavi:capture")) {
     const match = /<!-- cavi:capture version=([^\s]+) chars=([^\s]+) -->\n/.exec(input.body);
     if (!match) {
       issue(input, issues, "invalid-value", "Malformed length-addressed captured content header");
@@ -163,11 +163,6 @@ function capturedContentFromBody(input: ResearchNoteInput, issues: ParseIssue[])
       return undefined;
     }
     return input.body.slice(start, end);
-  }
-  if (input.body.includes("<!-- cavi:capture:start -->")) {
-    issue(input, issues, "invalid-value", "Legacy unencoded captured content is ambiguous and untrusted; re-import the source");
-  } else if (input.body.includes("<!-- cavi:capture encoding=")) {
-    issue(input, issues, "invalid-value", "Legacy encoded captured content is untrusted; re-import the source");
   }
   return undefined;
 }

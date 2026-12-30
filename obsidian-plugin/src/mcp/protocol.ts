@@ -221,8 +221,6 @@ export async function handleRpc(
   ctx: {
     serverInfo: ServerInfo;
     tools: McpToolDef[];
-    /** Explicit compatibility calls accepted without exposing them through tools/list. */
-    hiddenTools?: ReadonlySet<string>;
     call: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
     resources?: ResourceProvider;
     prompts?: PromptProvider;
@@ -253,13 +251,13 @@ export async function handleRpc(
         return err(req.id, RPC.INVALID_PARAMS, "tools/call requires a string 'name'");
       }
       const def = ctx.tools.find((t) => t.name === params.name);
-      if (!def && !ctx.hiddenTools?.has(params.name)) {
+      if (!def) {
         return err(req.id, RPC.INVALID_PARAMS, `Unknown tool: ${params.name}`);
       }
       const given = params.arguments ?? {};
       const invalid = typeof given !== "object" || given === null || Array.isArray(given)
         ? "arguments must be an object"
-        : def ? argumentError(def.inputSchema, given as Record<string, unknown>) : null;
+        : argumentError(def.inputSchema, given as Record<string, unknown>);
       // Refused as a tool error so the model reads which argument to fix.
       if (invalid) return complete({ content: [{ type: "text", text: `Invalid arguments for ${params.name}: ${invalid}.` }], isError: true });
       const args = given as Record<string, unknown>;

@@ -130,9 +130,10 @@ describe("CLI chat model picker", () => {
     }
   });
 
-  it("keeps legacy bare Claude selections on the existing auto route", async () => {
-    const { header, settings } = setup("codex-cli");
+  it("ignores a value that names no route", async () => {
+    const { header, settings, plugin } = setup("codex-cli");
     await header.onModelSelect("claude-opus-4-6");
-    expect(settings.chatBackend).toBe("auto");
+    expect(settings.chatBackend).toBe("codex-cli");
+    expect(plugin.saveSettings).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@ import { App, Modal, clearNotices, getNoticeMessages, type FakeElement } from "o
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Onboarding, type OnboardingDeps } from "../../src/onboarding/onboarding";
 import type { OntologyRegistry } from "../../src/ontology/registry";
+import { seedFiles } from "../../src/ontology/seed";
 import type { ProviderRouter } from "../../src/providers/router";
 import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
 import { ChoiceModal } from "../../src/view/ChoiceModal";
@@ -138,6 +139,19 @@ describe("Onboarding ontology", () => {
     clearNotices();
     await onboarding.seedOntology();
     expect(getNoticeMessages()).toEqual(["Ontology already seeded — nothing to do."]);
+  });
+
+  it("never overwrites an existing schema note, whatever version it holds", async () => {
+    const { onboarding, app, settings } = setup();
+    const source = seedFiles().find((f) => f.fileName === "source.md")!.content
+      .replace("\nversion: 2\n", "\nversion: 1\n")
+      .replace(/\n {2}- key: curation_status\n(?: {4}.*\n)*/, "\n");
+    app.vault.seed(`${settings.ontologyFolder}/source.md`, source);
+    const file = app.vault.getFiles().find((f) => f.path === `${settings.ontologyFolder}/source.md`)!;
+    const before = await app.vault.read(file);
+    await onboarding.seedOntology();
+    expect(await app.vault.read(file)).toBe(before);
+    expect(getNoticeMessages()[0]).toMatch(/^Ontology: seeded \d+ types → /);
   });
 
   it("reports schema errors found after seeding", async () => {

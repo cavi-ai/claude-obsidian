@@ -1,9 +1,9 @@
-// One-way move of plaintext credentials out of data.json and into the secret store.
+// Credentials data.json holds because the secret store refused them, and their move into the store.
 
 import type { PluginSettings } from "../types";
 import { SECRET_FIELDS, secretIdFor, type SecretField, type SecretStore } from "./store";
 
-export interface MigrationResult {
+export interface MoveResult {
   /** Fields whose plaintext value was moved into the store this run. */
   moved: SecretField[];
   /** Settings with the moved fields blanked, ready to persist. */
@@ -11,20 +11,19 @@ export interface MigrationResult {
 }
 
 /** Fields currently holding a non-empty plaintext credential. */
-export function pendingSecrets(settings: PluginSettings): SecretField[] {
+export function fileHeldSecrets(settings: PluginSettings): SecretField[] {
   return SECRET_FIELDS.filter((field) => (settings[field] ?? "").trim() !== "");
 }
 
 /**
  * Move any plaintext credential into the store and blank it in the returned
  * settings. Idempotent: a second run finds nothing pending. No-op when the store
- * is unavailable, so pre-1.11.5 keeps today's behaviour rather than losing keys.
- * A field is blanked only when the write reads back — a backend that drops the
+ * is unavailable. A field is blanked only when the write reads back — a backend that drops the
  * write leaves the credential where it already was.
  */
-export function migrateSecrets(settings: PluginSettings, store: SecretStore): MigrationResult {
+export function moveToStore(settings: PluginSettings, store: SecretStore): MoveResult {
   if (!store.available()) return { moved: [], settings };
-  const pending = pendingSecrets(settings);
+  const pending = fileHeldSecrets(settings);
   if (pending.length === 0) return { moved: [], settings };
   const out = { ...settings };
   const moved: SecretField[] = [];
@@ -49,10 +48,10 @@ const LABELS: Record<SecretField, string> = {
 };
 
 /**
- * Advisory shown once after a migration. Moving a credential does not un-leak
+ * Advisory shown once after a move. Moving a credential does not un-leak
  * one that already rode vault sync or a commit, so it has to say rotate.
  */
-export function migrationNotice(moved: SecretField[]): string {
+export function movedNotice(moved: SecretField[]): string {
   if (moved.length === 0) return "";
   const names = moved.map((field) => LABELS[field]).join(", ");
   return `Moved to your device's secret storage: ${names}. `
