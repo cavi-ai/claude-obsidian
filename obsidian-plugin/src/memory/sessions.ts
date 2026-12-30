@@ -33,6 +33,8 @@ export interface SessionMeta extends Omit<SessionFile, "path"> {
   startedAt?: string;
   /** First user prose line, truncated, or the host's own title — the picker's label. */
   preview: string;
+  /** Why the session cannot be read here; it is listed with this reason and never digested. */
+  unreadable?: string;
 }
 
 /** One host's sessions: which ones ran in a vault, and what happened in each. */

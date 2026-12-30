@@ -37,12 +37,20 @@ function github(archive: ArrayBuffer, tag = RELEASE.tag, verified = true) {
   return { urls, request };
 }
 
-function rig(options: { installed: string[]; run?: (args: string[]) => string; beforeDownload?: () => Promise<void> }) {
+const ROOTS = { codex: "/Users/me/plugins/obsidian-agent", opencode: "/Users/me/.config/opencode", agy: "/Users/me/.gemini/config/plugins/obsidian-agent" };
+const SKILL = "skills/source-digest/SKILL.md";
+/** What the installer leaves in a host's folder. */
+const installFiles = (host: keyof typeof ROOTS, record: Record<string, unknown> = {}): [string, string][] => [
+  [`${ROOTS[host]}/${SKILL}`, "skill"],
+  [`${ROOTS[host]}/.obsidian-agent-install.json`, JSON.stringify({ identity: "obsidian-agent", host, scope: "user", previewHash: HASH, files: [SKILL], ...record })],
+];
+
+function rig(options: { installed: string[]; disk?: Map<string, string>; run?: (args: string[]) => string; beforeDownload?: () => Promise<void> }) {
   const written = new Map<string, string>();
   const runs: { executable: string; args: string[] }[] = [];
   const { urls, request } = github(zip({ "cavi-ai-obsidian-agent-1/scripts/install.mjs": "installer", "cavi-ai-obsidian-agent-1/capabilities.json": "{}" }));
   const fs: DesktopFsPort = {
-    read: async () => null,
+    read: async (path) => options.disk?.get(path) ?? null,
     backup: async () => null,
     atomicWrite: async (path, body) => { written.set(path, body); },
     writeBinary: async (path, data) => { written.set(path, new TextDecoder().decode(data)); },
@@ -126,14 +134,56 @@ describe("installing obsidian-agent through the coordinator", () => {
     const { runtime, urls, runs } = rig({ installed: ["node", "codex"] });
     expect(await runtime.inspectAgentInstalls()).toEqual({
       node: true,
-      hosts: [{ host: "codex", version: "1.2.3" }, { host: "opencode", version: null }, { host: "agy", version: null }],
+      hosts: [{ host: "codex", version: "1.2.3", installed: false }, { host: "opencode", version: null, installed: false }, { host: "agy", version: null, installed: false }],
     });
     expect(urls).toEqual([]);
     expect(runs).toEqual([]);
   });
 
+  it("reads each host's installed state from its folder every time it is inspected", async () => {
+    const disk = new Map([...installFiles("codex"), ...installFiles("opencode"), ...installFiles("agy")]);
+    const installed = async () => {
+      const { coordinator } = rig({ installed: ["node", "codex"], disk });
+      await coordinator.refresh();
+      return coordinator.snapshot().agentInstalls?.hosts.filter((host) => host.installed).map(({ host }) => host);
+    };
+    expect(await installed()).toEqual(["codex", "opencode", "agy"]);
+    disk.delete(`${ROOTS.agy}/${SKILL}`);
+    disk.delete(`${ROOTS.opencode}/.obsidian-agent-install.json`);
+    expect(await installed()).toEqual(["codex"]);
+  });
+
+  it("reads the installed version from the manifest the record names", async () => {
+    const withManifest = (host: keyof typeof ROOTS, manifest: string, body: string) =>
+      [...installFiles(host, { files: [SKILL, manifest] }), [`${ROOTS[host]}/${manifest}`, body]] as [string, string][];
+    const { runtime } = rig({ installed: [], disk: new Map([
+      ...withManifest("codex", ".codex-plugin/plugin.json", JSON.stringify({ name: "obsidian-agent", version: "9.1.0" })),
+      ...installFiles("opencode"),
+      ...withManifest("agy", "plugin.json", "not json"),
+    ]) });
+    expect((await runtime.inspectAgentInstalls()).hosts).toEqual([
+      { host: "codex", version: null, installed: true, agentVersion: "9.1.0" },
+      { host: "opencode", version: null, installed: true },
+      { host: "agy", version: null, installed: true },
+    ]);
+  });
+
+  it.each([
+    ["another host's record", { host: "agy" }],
+    ["another package's record", { identity: "other" }],
+    ["a record without files", { files: [] }],
+    ["a record that names a file outside the folder", { files: [SKILL, "../obsidian-agent/" + SKILL] }],
+  ])("does not report %s as an install", async (_, record) => {
+    const { runtime } = rig({ installed: [], disk: new Map(installFiles("codex", record)) });
+    expect((await runtime.inspectAgentInstalls()).hosts[0]).toEqual({ host: "codex", version: null, installed: false });
+  });
+
   it("shows the installer's preview, then applies exactly that hash", async () => {
-    const { coordinator, runs, written } = rig({ installed: ["node", "codex"] });
+    const disk = new Map<string, string>();
+    const { coordinator, runs, written } = rig({
+      installed: ["node", "codex"], disk,
+      run: (args) => { if (args.includes("--confirm")) for (const [path, body] of installFiles("codex")) disk.set(path, body); return preview("codex"); },
+    });
     const seen: unknown[] = [];
     await coordinator.installAgent("codex", async (step) => {
       seen.push(step);
@@ -147,7 +197,7 @@ describe("installing obsidian-agent through the coordinator", () => {
     expect(runs[1]).toEqual({ executable: "/bin/node", args: [SCRIPT, "--host", "codex", "--scope", "user", "--confirm", HASH] });
     expect([...written.keys()].every((path) => path.startsWith(`${DATA}/`))).toBe(true);
     const state = coordinator.snapshot();
-    expect(state.agentInstalled).toEqual({ codex: "v9.1.0" });
+    expect(state.agentInstalls?.hosts[0]).toEqual({ host: "codex", version: "1.2.3", installed: true });
     expect(state.message).toMatch(/staged for Codex .*does not activate/);
   });
 
@@ -155,7 +205,6 @@ describe("installing obsidian-agent through the coordinator", () => {
     const { coordinator, runs } = rig({ installed: ["node", "codex"] });
     await coordinator.installAgent("codex", async (step) => step.phase === "preview");
     expect(runs).toHaveLength(1);
-    expect(coordinator.snapshot().agentInstalled).toBeUndefined();
   });
 
   it("writes and executes nothing when preview execution is declined", async () => {
@@ -195,6 +244,7 @@ describe("installing obsidian-agent through the coordinator", () => {
     const refused = rig({ installed: ["node", "opencode"], run: (args) => { if (args.includes("--confirm")) throw new Error("refusing to overwrite unowned destination: /x"); return preview("opencode"); } });
     await refused.coordinator.installAgent("opencode", async () => true);
     expect(refused.coordinator.snapshot().error?.message).toContain("refusing to overwrite unowned destination");
-    expect(refused.coordinator.snapshot().agentInstalled).toBeUndefined();
+    await refused.coordinator.refresh();
+    expect(refused.coordinator.snapshot().agentInstalls?.hosts.some((host) => host.installed)).toBe(false);
   });
 });

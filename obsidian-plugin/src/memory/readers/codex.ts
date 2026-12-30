@@ -1,5 +1,6 @@
 // Sessions recorded by Codex: one rollout JSONL file per thread under
-// <Codex home>/sessions/YYYY/MM/DD. Pure: the file system is injected.
+// <Codex home>/sessions/YYYY/MM/DD, which Codex later compresses to .jsonl.zst.
+// Pure: the file system is injected.
 
 import { isRecord } from "../../records";
 import type { SessionMeta, SessionReader } from "../sessions";
@@ -11,6 +12,8 @@ export interface RolloutFiles {
   firstLine(path: string): Promise<string>;
   read(path: string): Promise<string>;
   mtimeMs(path: string): Promise<number>;
+  /** Why the file cannot be read on this computer; null when it can. */
+  unreadable(path: string): string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -36,6 +39,12 @@ function vaultThread(line: string, vaultPath: string): boolean {
   const record = parseRecord(line);
   const meta = obj(record?.payload);
   return record?.type === "session_meta" && meta.cwd === vaultPath && meta.history_mode === "paginated" && meta.parent_thread_id === undefined;
+}
+
+/** An unreadable rollout, described by its file name alone: its folder, title and model are inside it. */
+function unreadableSession(path: string, mtimeMs: number, unreadable: string): SessionMeta {
+  const [, date, id = path] = /rollout-(\d{4}-\d{2}-\d{2})T[\d-]{8}-([^_.\\/]+)[^\\/]*$/.exec(path) ?? [];
+  return { id, path, mtimeMs, unreadable, preview: date ? `Codex session from ${date}` : "Codex session" };
 }
 
 /** The script of a `shell -lc script` call, otherwise the whole command. */
@@ -113,15 +122,19 @@ export function codexSessionReader(files: RolloutFiles, root: string): SessionRe
     async list(vaultPath) {
       const paths = await files.list(root);
       const newest = new Map<string, SessionMeta>();
+      // A reverted thread keeps its id and continues in a new file.
+      const keep = (session: SessionMeta): void => {
+        if ((newest.get(session.id)?.mtimeMs ?? -1) < session.mtimeMs) newest.set(session.id, session);
+      };
       for (let i = 0; i < paths.length; i += SCAN_BATCH) {
         // Rollouts can disappear or become unreadable after enumeration.
         await Promise.allSettled(paths.slice(i, i + SCAN_BATCH).map(async (path) => {
+          const unreadable = files.unreadable(path);
+          if (unreadable) return keep(unreadableSession(path, await files.mtimeMs(path), unreadable));
           if (!vaultThread(await files.firstLine(path), vaultPath)) return;
           const [text, mtimeMs] = await Promise.all([files.read(path), files.mtimeMs(path)]);
           const { sessionId: id = path, model, gitBranch, cwd, startedAt, prose } = digestCodexRollout(text);
-          // A reverted thread keeps its id and continues in a new file.
-          if ((newest.get(id)?.mtimeMs ?? -1) >= mtimeMs) return;
-          newest.set(id, {
+          keep({
             id, path, mtimeMs, preview: previewOf(prose, id),
             ...(model ? { model } : {}), ...(gitBranch ? { gitBranch } : {}), ...(cwd ? { cwd } : {}), ...(startedAt ? { startedAt } : {}),
           });
@@ -130,6 +143,7 @@ export function codexSessionReader(files: RolloutFiles, root: string): SessionRe
       return [...newest.values()];
     },
     async read(session) {
+      if (session.unreadable) throw new Error(session.unreadable);
       if (!session.path) throw new Error("This Codex session has no file to read.");
       return digestCodexRollout(await files.read(session.path));
     },

@@ -533,6 +533,7 @@ export class Modal {
 export abstract class FuzzySuggestModal<T> extends Modal {
   inputEl = new FakeElement("input") as unknown as HTMLInputElement;
   setPlaceholder(text: string): this { this.inputEl.placeholder = text; return this; }
+  setInstructions(_instructions: { command: string; purpose: string }[]): void {}
   abstract getItems(): T[];
   abstract getItemText(item: T): string;
   abstract onChooseItem(item: T): void;

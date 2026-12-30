@@ -16,6 +16,8 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v.leng
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const iso = (v: unknown): string | undefined => (num(v) > 0 ? new Date(num(v)).toISOString() : undefined);
 
+/** `session list` stops at 100 sessions unless it is given a count. */
+const EVERY_SESSION = String(2 ** 31 - 1);
 const COMMAND_TIMEOUT_MS = 60_000;
 const STDERR_TAIL = 500;
 const FILE_TOOLS = new Set(["read", "write", "edit"]);
@@ -74,7 +76,7 @@ export function digestOpencodeExport(stdout: string): SessionDigest {
 export function opencodeSessionReader(run: RunOpencode): SessionReader {
   return {
     async list(vaultPath) {
-      const rows = parseJson(await run(["session", "list", "--format", "json", "--standalone"]));
+      const rows = parseJson(await run(["session", "list", "--max-count", EVERY_SESSION, "--format", "json", "--standalone"]));
       if (!Array.isArray(rows)) throw new Error("OpenCode returned no session list.");
       return list(rows)
         .filter((row) => str(row.id) && row.directory === vaultPath && row.title !== COMPLETION_TITLE)

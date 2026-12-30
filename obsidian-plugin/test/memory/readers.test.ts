@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { nodeRolloutFiles } from "../../src/memory/nodeReader";
+import { nodeRolloutFiles, rolloutFilesWith } from "../../src/memory/nodeReader";
 import { codexSessionReader } from "../../src/memory/readers/codex";
 import { opencodeRunner, opencodeSessionReader } from "../../src/memory/readers/opencode";
 import type { CliRuntime } from "../../src/cli/runtime";
@@ -13,7 +14,7 @@ const fixture = (name: string): string => readFileSync(join(__dirname, "../fixtu
 const ROLLOUT = fixture("codex-rollout.jsonl");
 const THREAD = "0199aaaa-1111-7222-8333-444455556666";
 
-async function codexHome(files: Record<string, string>): Promise<string> {
+async function codexHome(files: Record<string, string | Uint8Array>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "cc-codex-sessions-"));
   for (const [name, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, name)), { recursive: true });
@@ -54,6 +55,30 @@ describe("Codex session reader", () => {
     expect(sessions[0]).toMatchObject({ id: THREAD, preview: "Rename the index note", startedAt: "2026-12-01T10:00:00.000Z" });
   });
 
+  it("lists and digests a compressed session", async () => {
+    const root = await codexHome({ [`${day(THREAD)}.zst`]: zstdCompressSync(ROLLOUT) });
+    const reader = codexSessionReader(nodeRolloutFiles, root);
+    const sessions = await reader.list("/v/vault");
+    expect(sessions).toEqual([expect.objectContaining({ id: THREAD, preview: "Rename the index note", path: join(root, `${day(THREAD)}.zst`) })]);
+    expect((await reader.read(sessions[0]!)).filesTouched).toContain("/v/vault/Notes/Home.md");
+    expect(await reader.list("/v/other")).toEqual([]);
+  });
+
+  it("reads the plain file when a compressed copy sits beside it", async () => {
+    const root = await codexHome({ [day(THREAD)]: ROLLOUT, [`${day(THREAD)}.zst`]: zstdCompressSync(ROLLOUT) });
+    expect((await codexSessionReader(nodeRolloutFiles, root).list("/v/vault")).map(({ path }) => path)).toEqual([join(root, day(THREAD))]);
+  });
+
+  it("lists a compressed session as unreadable, with the reason, when Node has no zstd", async () => {
+    const root = await codexHome({ [`${day(THREAD)}.zst`]: zstdCompressSync(ROLLOUT), [day("plain")]: ROLLOUT.replaceAll(THREAD, "plain") });
+    const reader = codexSessionReader(rolloutFilesWith({}), root);
+    const sessions = await reader.list("/v/vault");
+    expect(sessions.find(({ id }) => id === "plain")).not.toHaveProperty("unreadable");
+    const compressed = sessions.find(({ id }) => id === THREAD);
+    expect(compressed).toMatchObject({ preview: "Codex session from 2026-12-01", unreadable: expect.stringContaining("zstd") as string });
+    await expect(reader.read(compressed!)).rejects.toThrow("zstd");
+  });
+
   it("lists nothing when Codex has recorded no session", async () => {
     expect(await codexSessionReader(nodeRolloutFiles, join(tmpdir(), "cc-no-codex-sessions")).list("/v/vault")).toEqual([]);
   });
@@ -82,7 +107,7 @@ describe("OpenCode session reader", () => {
     { id: "ses_3", title: "Companion utility request", updated: 1764583209000, created: 1764583200000, projectId: "prj_1", directory: "/v/vault" },
   ];
   const run = async (argv: string[]): Promise<string> => {
-    if (argv.join(" ") === "session list --format json --standalone") return JSON.stringify(listed);
+    if (argv[1] === "list") return JSON.stringify(listed);
     if (argv.join(" ") === "session export ses_1 --standalone") return fixture("opencode-export.json");
     throw new Error(`unexpected command: ${argv.join(" ")}`);
   };
@@ -91,6 +116,16 @@ describe("OpenCode session reader", () => {
     expect(await opencodeSessionReader(run).list("/v/vault")).toEqual([
       { id: "ses_1", mtimeMs: 1764583209000, cwd: "/v/vault", startedAt: "2025-12-01T10:00:00.000Z", preview: "Merge the meeting notes" },
     ]);
+  });
+
+  it("lists every session when the project holds more than OpenCode's default page", async () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ ...listed[0], id: `ses_${i}` }));
+    const paged = async (argv: string[]): Promise<string> => {
+      expect(argv).toEqual(expect.arrayContaining(["session", "list", "--format", "json", "--standalone"]));
+      const at = argv.indexOf("--max-count");
+      return JSON.stringify(many.slice(0, at < 0 ? 100 : Number(argv[at + 1])));
+    };
+    expect(await opencodeSessionReader(paged).list("/v/vault")).toHaveLength(150);
   });
 
   it("digests an exported session into the user prompts and the files touched", async () => {

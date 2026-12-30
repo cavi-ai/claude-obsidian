@@ -218,7 +218,7 @@ describe("DesktopIntegrationsModal", () => {
   });
 
   it("offers obsidian-agent only where the agent and Node.js were found, and shows the installer's file list", async () => {
-    const hosts = [{ host: "codex" as const, version: "0.162.1" }, { host: "opencode" as const, version: null }, { host: "agy" as const, version: null }];
+    const hosts = [{ host: "codex" as const, version: "0.162.1", installed: true, agentVersion: "9.1.0" }, { host: "opencode" as const, version: null, installed: true }, { host: "agy" as const, version: null, installed: false }];
     const confirm = vi.fn(async () => true);
     const controller = Object.assign(new Controller({ status: "ready", providerReady: true, agentInstalls: { node: false, hosts } }), {
       installAgent: async (host: InstallerHost, accept: ConfirmAgentInstall) => {
@@ -239,6 +239,9 @@ describe("DesktopIntegrationsModal", () => {
     modal.onOpen();
     expect(visibleText(modal)).toContain("Node.js was not found");
     expect(button(modal, "Stage for Codex")).toBeUndefined();
+    expect(visibleText(modal)).toContain("Codex installer · CLI 0.162.1 · obsidian-agent 9.1.0 staged");
+    expect(visibleText(modal)).toContain("OpenCode installer · CLI not found · obsidian-agent installed");
+    expect(visibleText(modal)).not.toMatch(/Antigravity installer[^·]*· CLI not found · obsidian-agent/);
 
     controller.emit({ status: "ready", providerReady: true, agentInstalls: { node: true, hosts } });
     expect(button(modal, "Install for OpenCode")).toBeUndefined();
