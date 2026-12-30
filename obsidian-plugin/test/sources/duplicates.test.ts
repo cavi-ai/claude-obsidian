@@ -30,6 +30,40 @@ describe("findDuplicateGroups", () => {
     expect(groups).toEqual([{ keep: "Notes/Other name.md", duplicates: ["Notes/Plan 2.md", "Notes/Plan.md"], reason: "same content" }]);
   });
 
+  it.each([
+    ["https://example.com/documents/A", "https://example.com/documents/a"],
+    ["https://example.com/documents?key=A", "https://example.com/documents?key=a"],
+    ["https://example.com/documents?key=A/", "https://example.com/documents?key=A"],
+  ])("keeps distinct URL paths and queries apart (%s, %s)", (first, second) => {
+    expect(findDuplicateGroups([
+      note("First.md", "First clip.", { url: first }),
+      note("Second.md", "Second clip.", { url: second }),
+    ])).toEqual([]);
+  });
+
+  it.each(["    run(task)", "  run(Task)"])("preserves code differences in exact body matches (%s)", (line) => {
+    const body = `${ARXIV}\n\n\`\`\`js\n  run(task)\n\`\`\``;
+    expect(findDuplicateGroups([
+      note("First.md", body),
+      note("Second.md", body.replace("  run(task)", line)),
+    ])).toEqual([]);
+  });
+
+  it("requires direct evidence between each copy and its keeper", () => {
+    const url = "https://example.com/topic";
+    expect(findDuplicateGroups([
+      note("Topic.md", "An independent note.", { title: "Topic" }),
+      note("Topic 2.md", "A short clip.", { title: "Topic", url }),
+      note("Clipping.md", "The full clipping with a longer body.", { url }),
+    ])).toEqual([{ keep: "Clipping.md", duplicates: ["Topic 2.md"], reason: "same source" }]);
+
+    expect(findDuplicateGroups([
+      note("Topic.md", "A short note.", { title: "Topic" }),
+      note("Topic 2.md", "The full clipping with a longer body.", { title: "Topic", url }),
+      note("Clipping.md", "A short clip.", { url }),
+    ])).toEqual([{ keep: "Topic 2.md", duplicates: ["Clipping.md", "Topic.md"], reason: "mixed" }]);
+  });
+
   it("leaves numbered notes with different content, timestamps, and same titles in other folders apart", () => {
     expect(findDuplicateGroups([
       note("Book/Chapter 2.md", "The storm reaches the harbour and the crew scatters."),

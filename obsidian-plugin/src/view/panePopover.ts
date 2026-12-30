@@ -75,7 +75,8 @@ export class PanePopover {
   }
 
   private header(): HTMLElement | null {
-    return this.owner.querySelector<HTMLElement>(".cc-header") ?? this.owner.querySelector<HTMLElement>(".cc-companion-chrome");
+    return this.options.anchor.closest<HTMLElement>(".cc-desk-header")
+      ?? this.owner.querySelector<HTMLElement>(".cc-header") ?? this.owner.querySelector<HTMLElement>(".cc-companion-chrome");
   }
 
   private composer(): HTMLElement | null {

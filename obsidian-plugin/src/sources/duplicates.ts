@@ -14,7 +14,7 @@ export type DuplicateReason = "same source" | "same title" | "same content";
 export interface DuplicateGroup {
   keep: string;
   duplicates: string[];
-  reason: DuplicateReason;
+  reason: DuplicateReason | "mixed";
 }
 
 const COPY_SUFFIX = / ([1-9]\d?)$/;
@@ -40,8 +40,16 @@ export function keeperRename(keep: string, exists: (path: string) => boolean): s
   return exists(target) ? undefined : target;
 }
 
-function normalizeUrl(url: string): string {
-  return url.trim().replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase();
+function normalizeUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+    url.hash = "";
+    url.pathname = url.pathname.replace(/\/+$/, "");
+    return url.href;
+  } catch {
+    return undefined;
+  }
 }
 
 function shingles(body: string): Set<string> {
@@ -71,7 +79,16 @@ function better(a: DuplicateCandidate, b: DuplicateCandidate): DuplicateCandidat
   return a.path <= b.path ? a : b;
 }
 
-const REASON_RANK: Record<DuplicateReason, number> = { "same source": 0, "same title": 1, "same content": 2 };
+function buckets<Key extends string | number>(keys: Array<Key | undefined>): number[][] {
+  const groups = new Map<Key, number[]>();
+  keys.forEach((key, index) => {
+    if (key === undefined) return;
+    const group = groups.get(key);
+    if (group) group.push(index);
+    else groups.set(key, [index]);
+  });
+  return [...groups.values()];
+}
 
 /**
  * Group notes that are copies of one another: the same source URL, the same
@@ -79,77 +96,70 @@ const REASON_RANK: Record<DuplicateReason, number> = { "same source": 0, "same t
  * title or nearly the same content.
  */
 export function findDuplicateGroups(candidates: DuplicateCandidate[]): DuplicateGroup[] {
-  const parent = candidates.map((_, i) => i);
-  const reason = new Map<number, DuplicateReason>();
-  const find = (i: number): number => {
-    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
-    return i;
-  };
-  const union = (a: number, b: number, why: DuplicateReason): void => {
-    const ra = find(a);
-    const rb = find(b);
-    const kept = Math.min(ra, rb);
-    const best = [reason.get(ra), reason.get(rb), why]
-      .filter((r): r is DuplicateReason => r !== undefined)
-      .sort((x, y) => REASON_RANK[x] - REASON_RANK[y])[0]!;
-    parent[Math.max(ra, rb)] = kept;
-    reason.set(kept, best);
-  };
-  const bucket = (key: (c: DuplicateCandidate) => string | undefined, why: DuplicateReason): void => {
-    const first = new Map<string, number>();
-    candidates.forEach((c, i) => {
-      const k = key(c);
-      if (!k) return;
-      const seen = first.get(k);
-      if (seen === undefined) first.set(k, i);
-      else union(seen, i, why);
-    });
-  };
-
-  bucket((c) => (c.url ? normalizeUrl(c.url) : undefined), "same source");
-  bucket((c) => {
-    const body = collapse(c.body);
-    return body.length >= MIN_HASHED_BODY ? body : undefined;
-  }, "same content");
-
-  const byStem = new Map<string, number[]>();
-  candidates.forEach((c, i) => {
-    const stem = `${folderOf(c.path)}/${collapse(stripCopySuffix(basenameOf(c.path)))}`;
-    byStem.set(stem, [...(byStem.get(stem) ?? []), i]);
-  });
+  const urls = candidates.map(({ url }) => url ? normalizeUrl(url) : undefined);
+  const bodies = candidates.map(({ body }) => collapse(body).length >= MIN_HASHED_BODY ? body : undefined);
+  const titles = candidates.map(({ title }) => title ? collapse(title) : undefined);
+  const names = candidates.map(({ path }) => basenameOf(path));
+  const stems = candidates.map(({ path }, i) => `${folderOf(path)}/${collapse(stripCopySuffix(names[i]!))}`);
   const shingled = new Map<number, Set<string>>();
   const shinglesOf = (i: number): Set<string> => {
     let s = shingled.get(i);
     if (!s) shingled.set(i, (s = shingles(candidates[i]!.body)));
     return s;
   };
-  for (const members of byStem.values()) {
+  const reasonBetween = (a: number, b: number): DuplicateReason | undefined => {
+    if (urls[a] && urls[a] === urls[b]) return "same source";
+    const numberedCopy = stems[a] === stems[b] && (COPY_SUFFIX.test(names[a]!) || COPY_SUFFIX.test(names[b]!));
+    if (numberedCopy && titles[a] && titles[a] === titles[b]) return "same title";
+    if (bodies[a] && bodies[a] === bodies[b]) return "same content";
+    if (numberedCopy && similarity(shinglesOf(a), shinglesOf(b)) >= SIMILAR_CONTENT) return "same content";
+    return undefined;
+  };
+
+  const parent = candidates.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
+    return i;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    parent[Math.max(ra, rb)] = Math.min(ra, rb);
+  };
+
+  for (const members of [...buckets(urls), ...buckets(bodies)]) {
+    for (let i = 1; i < members.length; i++) union(members[0]!, members[i]!);
+  }
+  for (const members of buckets(stems)) {
     for (let x = 0; x < members.length; x++) {
       for (let y = x + 1; y < members.length; y++) {
         const a = members[x]!;
         const b = members[y]!;
-        const titleA = candidates[a]!.title;
-        const titleB = candidates[b]!.title;
-        if (titleA && titleB && collapse(titleA) === collapse(titleB)) union(a, b, "same title");
-        else if (similarity(shinglesOf(a), shinglesOf(b)) >= SIMILAR_CONTENT) union(a, b, "same content");
+        if (reasonBetween(a, b)) union(a, b);
       }
     }
   }
 
-  const groups = new Map<number, DuplicateCandidate[]>();
-  candidates.forEach((c, i) => {
-    const root = find(i);
-    groups.set(root, [...(groups.get(root) ?? []), c]);
-  });
   const out: DuplicateGroup[] = [];
-  for (const [root, members] of groups) {
-    if (members.length < 2) continue;
-    const keep = members.reduce(better);
-    out.push({
-      keep: keep.path,
-      duplicates: members.filter((m) => m !== keep).map((m) => m.path).sort(),
-      reason: reason.get(root) ?? "same content",
-    });
+  for (let members of buckets(candidates.map((_, i) => find(i)))) {
+    while (members.length > 1) {
+      const keep = members.reduce((a, b) => better(candidates[a]!, candidates[b]!) === candidates[a] ? a : b);
+      const remaining: number[] = [];
+      const duplicates: string[] = [];
+      let reason: DuplicateGroup["reason"] | undefined;
+      for (const member of members) {
+        if (member === keep) continue;
+        const match = reasonBetween(keep, member);
+        if (match) {
+          duplicates.push(candidates[member]!.path);
+          reason = reason && reason !== match ? "mixed" : match;
+        } else {
+          remaining.push(member);
+        }
+      }
+      if (reason) out.push({ keep: candidates[keep]!.path, duplicates: duplicates.sort(), reason });
+      members = remaining;
+    }
   }
   return out.sort((a, b) => a.keep.localeCompare(b.keep));
 }

@@ -39,6 +39,69 @@ describe("reviewDuplicates", () => {
     expect(await reviewDuplicates(app, files, async () => null)).toEqual(files);
     expect(app.vault.trashed).toEqual([]);
   });
+
+  it.each(["replace", "edit"])("preserves a checked note that changes during review (%s)", async (change) => {
+    const app = new App();
+    const [original, copy, keeper] = seedCopies(app);
+    const changed = (await app.vault.read(original!)).replace("## DeFormer", "## Revised!");
+    const left = await reviewDuplicates(app, app.vault.getMarkdownFiles(), async (groups) => {
+      if (change === "replace") app.vault.seed(original!.path, changed);
+      else await app.vault.modify(original!, changed);
+      return groups;
+    });
+
+    expect(app.vault.trashed).toEqual([copy!.path]);
+    expect(keeper!.path).toBe(`${DIR}/DeFormer 3.md`);
+    const live = app.vault.getMarkdownFiles().find((file) => file.path === original!.path)!;
+    expect(await app.vault.read(live)).toBe(changed);
+    expect(left).toContain(keeper);
+  });
+
+  it.each(["remove", "edit"])("keeps all selected copies when their keeper changes (%s)", async (change) => {
+    const app = new App();
+    const [first, second, keeper] = seedCopies(app);
+    const left = await reviewDuplicates(app, app.vault.getMarkdownFiles(), async (groups) => {
+      if (change === "remove") await app.fileManager.trashFile(keeper!);
+      else await app.vault.modify(keeper!, (await app.vault.read(keeper!)).replace("DeFormer", "Revised!"));
+      return groups;
+    });
+
+    expect(left).toEqual(expect.arrayContaining([first, second]));
+    expect(app.vault.trashed).toEqual(change === "remove" ? [keeper!.path] : []);
+  });
+
+  it("uses article URLs instead of a shared publication label", async () => {
+    const app = new App();
+    const clip = (slug: string, body: string) => `---\nsource: Reuters\nurl: https://example.com/${slug}\n---\n${body}`;
+    const first = app.vault.seed("First.md", clip("first", "First article with the full content."));
+    const repeated = app.vault.seed("Repeat.md", clip("first", "First article."));
+    const other = app.vault.seed("Other.md", clip("other", "A different article from the same publication."));
+
+    expect(await reviewDuplicates(app, [first, repeated, other], async (groups) => groups)).toEqual([first, other]);
+    expect(app.vault.trashed).toEqual([repeated.path]);
+  });
+
+  it("keeps a meaningful number in a keeper's filename", async () => {
+    const app = new App();
+    const frontmatter = "---\nsource: https://example.com/apollo\n---\n";
+    const keeper = app.vault.seed("Apollo 11.md", `${frontmatter}The complete story of the first Moon landing.`);
+    const copy = app.vault.seed("Moon landing clip.md", `${frontmatter}A short clip.`);
+
+    expect(await reviewDuplicates(app, [keeper, copy], async (groups) => groups)).toEqual([keeper]);
+    expect(keeper.path).toBe("Apollo 11.md");
+  });
+
+  it("reviews readable copies even when one scan read fails", async () => {
+    const app = new App();
+    const files = seedCopies(app);
+    const read = app.vault.cachedRead.bind(app.vault);
+    vi.spyOn(app.vault, "cachedRead").mockImplementation((file) =>
+      file === files[3] ? Promise.reject(new Error("Read interrupted")) : read(file),
+    );
+
+    expect(await reviewDuplicates(app, files, async (groups) => groups)).toEqual(files.slice(2));
+    expect(app.vault.trashed).toHaveLength(2);
+  });
 });
 
 describe("folder organize", () => {

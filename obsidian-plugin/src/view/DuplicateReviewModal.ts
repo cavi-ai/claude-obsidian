@@ -32,11 +32,12 @@ export class DuplicateReviewModal extends Modal {
 
     const checks: Array<{ group: DuplicateGroup; path: string; el: HTMLInputElement }> = [];
     for (const group of this.groups) {
-      contentEl.createDiv({ cls: "cc-organize-group-heading", text: `${group.duplicates.length + 1} notes with the ${REASON_LABEL[group.reason]}` });
+      const reason = group.reason === "mixed" ? "with matching sources, titles, or content" : `with the ${REASON_LABEL[group.reason]}`;
+      contentEl.createDiv({ cls: "cc-organize-group-heading", text: `${group.duplicates.length + 1} notes ${reason}` });
       const keep = contentEl.createDiv({ cls: "cc-organize-row cc-duplicate-keep" });
       const keepText = keep.createSpan({ cls: "cc-organize-text" });
       keepText.createSpan({ cls: "cc-organize-from", text: `Keep ${group.keep}` });
-      const rename = keeperRename(group.keep, (path) => !group.duplicates.includes(path) && this.app.vault.getAbstractFileByPath(path) !== null);
+      const rename = keeperRename(group.keep, (path) => !group.duplicates.includes(path));
       if (rename) keepText.createSpan({ cls: "cc-organize-to", text: `→ ${rename}` });
       for (const path of group.duplicates) {
         const row = contentEl.createEl("label", { cls: "cc-organize-row" });

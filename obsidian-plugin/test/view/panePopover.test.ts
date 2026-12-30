@@ -86,4 +86,20 @@ describe("pane-owned popovers", () => {
     expect(onDismiss).not.toHaveBeenCalled(); expect(dismissOther).toHaveBeenCalledWith("escape");
   });
 
+  it("places the Activity drawer below the populated Research Desk header", () => {
+    const { doc } = setup();
+    const desk = doc.body.createDiv({ cls: "cc-research-desk cc-companion-pane" });
+    desk.rect = rect(20, 50, 680, 750);
+    const header = desk.createEl("header", { cls: "cc-desk-header" });
+    header.rect = rect(30, 60, 670, 185);
+    const chrome = header.createDiv({ cls: "cc-desk-header-row cc-companion-chrome" });
+    chrome.rect = rect(30, 60, 670, 105);
+    const anchor = chrome.createEl("button"); anchor.rect = rect(590, 65, 650, 95); anchor.ownerDocument = doc;
+    header.createEl("h2", { text: "Lunar research" });
+    header.createEl("p", { cls: "cc-desk-question", text: "What did the samples show?" });
+    const panel = new FakeElement("div");
+    mounted.push(new PanePopover({ anchor: anchor as never, panel: panel as never, onDismiss: vi.fn() }));
+    expect(panel.style.top).toBe("139px");
+  });
+
 });
