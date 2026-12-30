@@ -172,34 +172,49 @@ it("exports the complete release package, including locked workspace configurati
 });
 
 it.each([
-  { name: "this commit has a passing verify job", ownRuns: "1", verified: true },
-  { name: "the merged pull request head has the same tree and a passing verify job", head: "h1", headTree: "t1", headRuns: "1", verified: true },
-  { name: "the merged pull request head has another tree", head: "h1", headTree: "t2", headRuns: "1", verified: false },
-  { name: "no verify job passed for the pull request head", head: "h1", headTree: "t1", verified: false },
-  { name: "the commit came from no pull request", verified: false },
+  { name: "Plugin CI passed on the release checkout", own: true, tested: "release", verified: true },
+  { name: "an unrelated workflow has a passing check with the same name", otherWorkflow: true, verified: false },
+  { name: "the PR verify job tested the release tree with base changes included", pr: true, tested: "release", verified: true },
+  { name: "the PR head matches but verify tested a different merge tree", pr: true, tested: "different", verified: false },
+  { name: "the PR verify job has no checkout evidence", pr: true, verified: false },
+  { name: "the PR verify job failed on the release tree", pr: true, tested: "release", conclusion: "failure", verified: false },
+  { name: "the checkout marker was skipped", pr: true, tested: "release", markerConclusion: "skipped", verified: false },
+  { name: "there is no CI run or merged pull request", verified: false },
   { name: "the lookup fails", lookup: "fail", verified: false },
-])("reports verified=$verified when $name", async ({ ownRuns = "0", head = "", headTree = "", headRuns = "0", lookup = "", verified }) => {
+])("reports verified=$verified when $name", async ({ own, otherWorkflow, pr, tested, conclusion = "success", markerConclusion = "success", lookup, verified }) => {
   const run = (await releaseSteps()).find(step => step.name === "Find the CI result for this commit")!.run!;
   const root = await mkdtemp(join(tmpdir(), "companion-release-ci-"));
   const output = join(root, "output");
   try {
+    const workspace = resolve();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
+    const commit = git("rev-parse", "HEAD");
+    const tree = git("rev-parse", "HEAD^{tree}");
+    const head = "a".repeat(40);
+    const testedTree = tested === "release" ? tree : "b".repeat(40);
     await writeFile(output, "");
     const result = spawnSync("bash", ["-e"], {
       input: `gh() {
         test "$LOOKUP" != fail || return 1
-        case "$2" in
-          repos/o/r/commits/c1/check-runs*) printf '%s\\n' "$OWN_RUNS" ;;
-          repos/o/r/commits/c1/pulls) printf '%s\\n' "$PR_HEAD" ;;
-          repos/o/r/commits/c1) printf 't1\\n' ;;
-          repos/o/r/commits/h1/check-runs*) printf '%s\\n' "$HEAD_RUNS" ;;
-          repos/o/r/commits/h1) printf '%s\\n' "$HEAD_TREE" ;;
+        case "$*" in
+          *"/commits/$GITHUB_SHA/check-runs"*) printf '%s\\n' "$UNRELATED_CHECKS" ;;
+          *"/actions/workflows/obsidian-plugin-ci.yml/runs?head_sha=$GITHUB_SHA&"*) printf '%s' "$DIRECT_RUN" ;;
+          *"/actions/workflows/obsidian-plugin-ci.yml/runs?event=pull_request&head_sha=$PR_HEAD&"*) printf '%s' "$PR_RUN" ;;
+          *"/commits/$GITHUB_SHA/pulls?"*) printf '%s\\n' "$PRS" ;;
+          *"/actions/runs/42/attempts/2/jobs?"*) printf '%s\\n' "$JOBS" ;;
           *) return 1 ;;
         esac
       }
+      export -f gh
 ${run}`,
       env: {
-        ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c1", GITHUB_OUTPUT: output,
-        LOOKUP: lookup, OWN_RUNS: ownRuns, PR_HEAD: head, HEAD_TREE: headTree, HEAD_RUNS: headRuns,
+        ...process.env, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: commit, GITHUB_OUTPUT: output,
+        LOOKUP: lookup ?? "", PR_HEAD: head, UNRELATED_CHECKS: otherWorkflow ? "1" : "0",
+        DIRECT_RUN: own ? "42\t2\n" : "", PR_RUN: pr ? "42\t2\n" : "",
+        PRS: JSON.stringify(pr ? [{ merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: commit, head: { sha: head } }] : []),
+        JOBS: JSON.stringify({ jobs: [{ name: "typecheck · lint · test · build", conclusion,
+          steps: tested ? [{ name: `Verified tree ${testedTree}`, conclusion: markerConclusion }] : [],
+        }] }),
       },
       encoding: "utf8",
     });

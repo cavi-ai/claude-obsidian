@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     # Tagging the monorepo needs write; the GITHUB_TOKEN push can't re-trigger this workflow.
     permissions:
-      checks: read
+      actions: read
       contents: write
       pull-requests: read
     steps:
@@ -91,24 +91,13 @@ jobs:
       # Typecheck, lint and tests run here only when the plugin CI has no passing verify job for this tree.
       - name: Find the CI result for this commit
         id: ci
+        working-directory: obsidian-plugin
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          verified() {
-            gh api "repos/$GITHUB_REPOSITORY/commits/$1/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "typecheck · lint · test · build" and .conclusion == "success")] | length' || echo 0
-          }
-          tree() {
-            gh api "repos/$GITHUB_REPOSITORY/commits/$1" --jq .commit.tree.sha || true
-          }
-          if [ "$(verified "$GITHUB_SHA")" -gt 0 ]; then
+          if bash tools/plugin-ci-verified.sh release; then
             echo "verified=true" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].head.sha // empty' || true)
-          [ -n "$head" ] || exit 0
-          this=$(tree "$GITHUB_SHA")
-          [ -n "$this" ] && [ "$this" = "$(tree "$head")" ] || exit 0
-          if [ "$(verified "$head")" -gt 0 ]; then echo "verified=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Install, verify, build
         working-directory: obsidian-plugin
