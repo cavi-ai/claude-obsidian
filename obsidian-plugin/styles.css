@@ -1954,6 +1954,9 @@ pre.cc-has-copy:hover .cc-code-copy { opacity: 1; }
 .cc-inbox-typed {
   margin-top: 18px;
 }
+.cc-inbox-themes {
+  margin-block-start: var(--cc-space-3);
+}
 .cc-inbox-typed-header {
   display: flex;
   flex-wrap: wrap;
@@ -3438,6 +3441,25 @@ body.is-mobile.keyboard-animating .workspace-leaf-content .view-content.cc-chat-
 }
 .cc-companion-chrome-activity { min-width: 0; }
 .cc-companion-quick-options:not(.is-compact) { min-height: 36px; white-space: nowrap; }
+.is-mobile .cc-companion-chrome .cc-companion-chrome-controls {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.is-mobile .cc-companion-chrome .cc-companion-chrome-activity { flex: 0 1 auto; }
+.is-mobile .cc-companion-chrome button.cc-activity-indicator {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: auto;
+  height: auto;
+  min-height: var(--cc-touch-min);
+  padding: 6px 10px 9px;
+}
+.is-mobile .cc-companion-chrome button.cc-companion-quick-options,
+.is-mobile .cc-inbox-view button.cc-inbox-clipper-setup,
+.is-mobile .cc-inbox-view button.cc-inbox-themes-run { min-height: var(--cc-touch-min); }
 .cc-quick-options-modal { display: grid; gap: 4px; }
 .cc-quick-options-error:empty { display: none; }
 .cc-quick-options-error {
@@ -3887,6 +3909,7 @@ body .cc-canvas-result button.cc-canvas-open { background: var(--cc-accent); col
 .cc-pane-popover-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 8px; font-size: var(--cc-text-base); }
 .cc-pane-popover-header :is(h2, h3) { margin: 0; font-size: inherit; }
 .cc-pane-popover-close { flex: none; min-height: 32px; height: auto; padding: 4px 10px; font-size: var(--cc-text-sm); }
+.is-mobile .cc-pane-popover button.cc-pane-popover-close { min-height: var(--cc-touch-min); }
 .cc-pane-popover-body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .cc-pane-popover .cc-session-search { box-sizing: border-box; flex: 0 0 auto; min-width: 0; width: 100%; margin: 0 0 8px; }
 .cc-pane-popover .cc-session-row { min-height: 44px; }

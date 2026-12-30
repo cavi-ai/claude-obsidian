@@ -83,20 +83,39 @@ export class PanePopover {
     return this.owner.querySelector<HTMLElement>(".cc-composer");
   }
 
+  private visiblePane({ left, right, top, bottom }: Bounds): Bounds {
+    for (let ancestor = this.owner.parentElement; ancestor && ancestor !== this.doc.body; ancestor = ancestor.parentElement) {
+      const style = this.win.getComputedStyle?.(ancestor);
+      if (!style || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
+      const rect = ancestor.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        const edge = rect.left + (ancestor.clientLeft || 0);
+        left = Math.max(left, edge);
+        right = Math.min(right, edge + ancestor.clientWidth);
+      }
+      if (style.overflowY !== "visible") {
+        const edge = rect.top + (ancestor.clientTop || 0);
+        top = Math.max(top, edge);
+        bottom = Math.min(bottom, edge + ancestor.clientHeight);
+      }
+    }
+    return { left, right, top, bottom };
+  }
+
   readonly reposition = (): void => {
     if (this.disposed) return;
     const { anchor, panel } = this.options;
     const viewportWidth = this.win.innerWidth || 1024;
     const viewportHeight = this.win.innerHeight || 768;
-    const pane = this.owner === this.doc.body ? { left: 0, top: 0, right: viewportWidth, bottom: viewportHeight } : this.owner.getBoundingClientRect();
+    const bodyOwned = this.owner === this.doc.body;
+    const pane = bodyOwned ? { left: 0, top: 0, right: viewportWidth, bottom: viewportHeight } : this.owner.getBoundingClientRect();
     const bounds = panePopoverBounds({
-      pane, anchor: anchor.getBoundingClientRect(),
+      pane: bodyOwned ? pane : this.visiblePane(pane), anchor: anchor.getBoundingClientRect(),
       headerBottom: this.header()?.getBoundingClientRect().bottom ?? 0,
       feedbackBottom: this.owner.querySelector<HTMLElement>(".cc-feedback-host")?.getBoundingClientRect().bottom ?? 0,
       composerTop: this.composer()?.getBoundingClientRect().top ?? pane.bottom,
       viewportWidth, viewportHeight,
     });
-    const bodyOwned = this.owner === this.doc.body;
     const styles = {
       position: bodyOwned ? "fixed" : "absolute",
       left: `${bounds.left - (bodyOwned ? 0 : pane.left + (this.owner.clientLeft || 0) - (this.owner.scrollLeft || 0))}px`,
