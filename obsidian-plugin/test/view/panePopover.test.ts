@@ -102,4 +102,25 @@ describe("pane-owned popovers", () => {
     expect(panel.style.top).toBe("139px");
   });
 
+  it("keeps the drawer inside the visible part of a clipped sidebar", () => {
+    const { doc } = setup();
+    const sidebar = Object.assign(doc.body.createDiv(), { rect: rect(63, 50, 393, 810), clientWidth: 330, clientHeight: 760 });
+    const pane = sidebar.createDiv({ cls: "cc-companion-pane" });
+    pane.rect = rect(0, 50, 393, 852);
+    const header = pane.createEl("header", { cls: "cc-companion-chrome" });
+    header.rect = rect(75, 60, 381, 136);
+    const anchor = header.createEl("button"); anchor.rect = rect(75, 92, 190, 136); anchor.ownerDocument = doc;
+    const panel = new FakeElement("div");
+    vi.stubGlobal("activeWindow", {
+      innerWidth: 393, innerHeight: 852, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      getComputedStyle: (element: unknown) => element === sidebar ? { overflowX: "hidden", overflowY: "hidden" } : { overflowX: "visible", overflowY: "visible" },
+    });
+
+    mounted.push(new PanePopover({ anchor: anchor as never, panel: panel as never, onDismiss: vi.fn() }));
+
+    expect(panel.style.left).toBe("71px");
+    expect(panel.style.width).toBe("314px");
+    expect(panel.style["max-height"]).toBe("662px");
+  });
+
 });
