@@ -3,7 +3,6 @@ import { UtilityUnavailableError } from "../providers/endpointPolicy";
 // Every flow proposes first and writes only what the user accepts.
 
 import { TFile, TFolder, parseYaml, type App } from "obsidian";
-import { parseDocument } from "yaml";
 import { CompanionNotice as Notice } from "../notice";
 import type { ActivityStore } from "../activity/store";
 import { beginActivity } from "../activity/progress";
@@ -30,7 +29,8 @@ import { EnrichOptionsModal, EnrichReviewModal, type EnrichDecision, type Enrich
 import { FrontmatterModal } from "../view/FrontmatterModal";
 import { frontmatterBlock, stripFrontmatter } from "../markdown/frontmatter";
 import { saveEditedNote } from "../view/saveEditedNote";
-import { errorMessage } from "../records";
+import { errorMessage, isRecord } from "../records";
+import { renderSourceMarkdown, YamlPropertiesDocument } from "../sources/sourceMarkdown";
 import { LINT_SYSTEM, buildLintUser, lintMaxTokens, parseLintResponse } from "./noteEnrich";
 import { TIDY_HASH_KEY, TIDY_STEPS, TIDY_STEPS_KEY, planTidy, tidyBodyHash, type TidyStep } from "./tidyMarker";
 
@@ -293,19 +293,20 @@ export class NoteFlows {
       const block = frontmatterBlock(reviewed);
       const bom = reviewed.startsWith("\uFEFF") ? "\uFEFF" : "";
       const eol = block?.eol ?? (reviewed.includes("\r\n") ? "\r\n" : "\n");
-      const yaml = parseDocument(block?.yaml ?? "");
-      if (yaml.errors.length > 0) throw new Error(yaml.errors[0]!.message);
+      const rawYaml = block?.yaml ?? "";
+      const parsed: unknown = parseYaml(rawYaml);
+      if (parsed != null && !isRecord(parsed)) throw new Error("The note properties must be a YAML mapping.");
+      const properties = parsed ?? {};
+      const document = new YamlPropertiesDocument(rawYaml, properties);
       if (frontmatter) {
-        const existing = yaml.toJS() as Record<string, unknown> | null;
-        yaml.set("tags", normalizeTags([...frontmatterTags(existing?.tags), ...frontmatter.addedTags]));
-        if (frontmatter.summary && !existing?.summary) yaml.set("summary", frontmatter.summary);
+        document.set("tags", normalizeTags([...frontmatterTags(properties.tags), ...frontmatter.addedTags]));
+        if (frontmatter.summary && !properties.summary) document.set("summary", frontmatter.summary);
       }
       if (finished.length > 0) {
-        yaml.set(TIDY_STEPS_KEY, finished);
-        yaml.set(TIDY_HASH_KEY, tidyBodyHash(reviewed));
+        document.set(TIDY_STEPS_KEY, finished);
+        document.set(TIDY_HASH_KEY, tidyBodyHash(reviewed));
       }
-      const properties = yaml.toString().replace(/\r?\n/g, eol);
-      return `${bom}---${eol}${properties}---${eol}${reviewed.slice(block?.end ?? bom.length)}`;
+      return renderSourceMarkdown({ properties, document, eol, bom, body: reviewed.slice(block?.end ?? bom.length) });
     });
     if (proposal.rename && decision.rename) {
       const current = await this.app.vault.read(file);
