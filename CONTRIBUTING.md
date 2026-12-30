@@ -71,8 +71,8 @@ in [Obsidian plugin CI](.github/workflows/obsidian-plugin-ci.yml), with the pinn
    mirror uses the bare version.
 2. Merge to `main`, then dispatch the **Release Obsidian plugin** workflow
    (`.github/workflows/release-obsidian-plugin.yml`) with that version.
-3. The workflow verifies the version, runs the release gate (typecheck, lint,
-   tests, build), pins the commit under `obsidian-v<version>`, mirrors
+3. The workflow verifies the version, runs typecheck, lint and tests unless the plugin CI
+   already passed them for that commit, builds, pins the commit under `obsidian-v<version>`, mirrors
    `obsidian-plugin/` source and build
    config to `cavi-ai/companion-for-claude`, and pushes the version tag there.
 4. That tag triggers `release.yml` on `cavi-ai/companion-for-claude`, which

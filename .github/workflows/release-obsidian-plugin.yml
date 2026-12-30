@@ -22,7 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     # Tagging the monorepo needs write; the GITHUB_TOKEN push can't re-trigger this workflow.
     permissions:
+      actions: read
       contents: write
+      pull-requests: read
     steps:
       - name: Checkout monorepo
         uses: actions/checkout@v7
@@ -86,13 +88,28 @@ jobs:
           cache: pnpm
           cache-dependency-path: obsidian-plugin/pnpm-lock.yaml
 
+      # Typecheck, lint and tests run here only when the plugin CI has no passing verify job for this tree.
+      - name: Find the CI result for this commit
+        id: ci
+        working-directory: obsidian-plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if bash tools/plugin-ci-verified.sh release; then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Install, verify, build
         working-directory: obsidian-plugin
+        env:
+          VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm run typecheck
-          pnpm run lint
-          pnpm test
+          if [ "$VERIFIED" != true ]; then
+            pnpm run typecheck
+            pnpm run lint
+            pnpm test
+          fi
           pnpm run build
           test -f main.js
 

@@ -77,19 +77,12 @@ jobs:
       # A main push whose exact tree passed this workflow on its merged pull request skips the suites.
       - id: pr
         if: github.event_name == 'push' && steps.paths.outputs.docs-only != 'true'
-        working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].head.sha // empty' || true)
-          [ -n "$head" ] || exit 0
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.tree.sha || true)
-          [ -n "$tree" ] && [ "$tree" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$head" --jq .commit.tree.sha || true)" ] || exit 0
-          workflow=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&head_sha=$head" --jq "[.workflow_runs[] | select(.path == \"${workflow%@*}\")][0].id // empty" || true)
-          [ -n "$run" ] || exit 0
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "typecheck · lint · test · build" and .conclusion == "success")] | length' || echo 0)
-          if [ "$passed" -gt 0 ]; then echo "tested=true" >> "$GITHUB_OUTPUT"; fi
+          if bash tools/plugin-ci-verified.sh main-push; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+          fi
 
   docs:
     name: Documentation validation
@@ -130,6 +123,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Record the checked-out tree
+        id: source
+        run: |
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -175,6 +174,11 @@ jobs:
 
       - name: Verify the inlined embedding worker bundle
         run: pnpm run verify:worker-bundle
+
+      - name: Verified tree ${{ steps.source.outputs.tree }}
+        env:
+          TESTED_TREE: ${{ steps.source.outputs.tree }}
+        run: test "$(git rev-parse --verify 'HEAD^{tree}')" = "${TESTED_TREE:?}"
 
   e2e:
     name: e2e · real Obsidian (Linux)
