@@ -5,9 +5,9 @@
 import type { ButtonComponent, DropdownComponent, SettingGroupItem, TextComponent } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import type ClaudeCompanionPlugin from "../main";
-import { detectedOllamaChoice, mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "../providers/localModels";
-import { DEFAULT_SETTINGS } from "../types";
+import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "../providers/localModels";
 import type { ProviderStatus } from "../providers/types";
+import { CHOOSE_MODEL } from "../view/chat/modelCatalog";
 
 /** Models found by the last Detect, kept by the settings tab across re-renders. */
 export interface DetectedModels {
@@ -17,7 +17,7 @@ export interface DetectedModels {
 }
 
 export interface LocalModelsItemsContext {
-  plugin: Pick<ClaudeCompanionPlugin, "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
+  plugin: Pick<ClaudeCompanionPlugin, "modelCatalogs" | "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
   detected: DetectedModels;
   /** Re-render the settings page. */
   update(): void;
@@ -35,7 +35,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
     { name: "Ollama host", desc: "Base URL of your local Ollama server.", control: { type: "text", key: "ollamaHost", placeholder: "http://localhost:11434" } },
     {
       name: "Local chat model",
-      desc: "Choose a detected model, or type one (e.g. llama3.1, qwen2.5). Click Detect to refresh the list.",
+      desc: "Click Detect to list the models your Ollama server has pulled, then choose one. Until then, you can type a model id.",
       render: (setting) => {
         const currentHost = (): string => ollamaHostKey(plugin.settings.ollamaHost);
         let host = currentHost();
@@ -48,10 +48,10 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
           const models = detected.ollama?.host === host ? detected.ollama.models : undefined;
           const current = plugin.settings.ollamaModel;
           const chat = [...(models ?? [])].filter(([, caps]) => supportsOllamaChat(caps)).map(([id]) => id);
-          const embedding = [...(models ?? [])].some(([id, caps]) => ollamaKey(id) === ollamaKey(current) && !supportsOllamaChat(caps));
-          if (chat.length && !embedding) {
+          if (chat.length) {
             text.inputEl.remove();
             dropdown.selectEl.empty();
+            if (!current.trim()) dropdown.addOption("", `${CHOOSE_MODEL}…`);
             for (const id of mergeDetectedModels(chat, current, ollamaKey)) dropdown.addOption(id, id);
             dropdown.setValue(current.trim());
             setting.controlEl.insertBefore(dropdown.selectEl, button.buttonEl);
@@ -82,7 +82,7 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
         };
         setting.addText((component) => {
           text = component.onChange(async (value) => {
-            plugin.settings.ollamaModel = value.trim() || DEFAULT_SETTINGS.ollamaModel;
+            plugin.settings.ollamaModel = value.trim();
             await plugin.saveSettings();
           });
         });
@@ -106,8 +106,10 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
                 await plugin.saveSettings();
                 if (!isCurrent()) return;
                 const ollama = plugin.router().ollama;
-                const found = await ollama.listModels();
+                const catalog = plugin.modelCatalogs().local;
+                await catalog.refresh();
                 if (!isCurrent()) return;
+                const found = catalog.models().map(({ id }) => id);
                 const models = new Map<string, readonly string[]>();
                 for (const id of found) {
                   const caps = await ollama.capabilities(id);
@@ -115,13 +117,6 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
                   models.set(id, caps);
                 }
                 detected.ollama = { host, models };
-                const choice = detectedOllamaChoice(models, plugin.settings.ollamaModel, DEFAULT_SETTINGS.ollamaModel);
-                if (choice !== plugin.settings.ollamaModel) {
-                  plugin.settings.ollamaModel = choice;
-                  await plugin.saveSettings();
-                  if (!isCurrent()) return;
-                  plugin.refreshViews();
-                }
                 fill();
                 new Notice(found.length
                   ? `Detected ${found.length} model(s).`
@@ -174,9 +169,10 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
         if (models && models.length > 0) {
           setting.addDropdown((dd) => {
             const merged = mergeDetectedModels(models, plugin.settings.openaiCompatModel);
+            const chosen = plugin.settings.openaiCompatModel.trim();
+            if (!chosen) dd.addOption("", `${CHOOSE_MODEL}…`);
             for (const m of merged) dd.addOption(m, m);
-            const current = plugin.settings.openaiCompatModel.trim() || merged[0] || "";
-            dd.setValue(current).onChange(async (v) => {
+            dd.setValue(chosen).onChange(async (v) => {
               if (!detected.endpointCurrent?.()) return;
               plugin.settings.openaiCompatModel = v;
               await plugin.saveSettings();
@@ -207,11 +203,6 @@ export function localModelsItems(ctx: LocalModelsItemsContext): SettingGroupItem
                 if (!valid()) return;
                 detected.endpoint = found;
                 detected.endpointCurrent = current;
-                if (found[0] && !plugin.settings.openaiCompatModel.trim()) {
-                  plugin.settings.openaiCompatModel = found[0];
-                  await plugin.saveSettings();
-                  if (!valid()) return;
-                }
                 new Notice(found.length ? `Detected ${found.length} model(s).` :
                   "No models detected. Check the endpoint host, and that the server has a model loaded.");
                 plugin.refreshViews();

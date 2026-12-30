@@ -133,8 +133,11 @@ test("Detect fills the endpoint model dropdown in settings", async ({ rig }) => 
     for (const model of MODELS) {
       await expect(dropdown.locator("option", { hasText: model })).toHaveCount(1);
     }
-    // Detect adopts the first served model rather than leaving the id blank.
-    await expect(dropdown).toHaveValue(MODELS[0]!);
+    // Detect selects nothing; the choice is the user's.
+    await expect(dropdown).toHaveValue("");
+    await expect(dropdown.locator("option:checked")).toHaveText("Choose a model…");
+    await dropdown.selectOption(MODELS[1]!);
+    await expect(dropdown).toHaveValue(MODELS[1]!);
   } finally {
     await harness.close();
   }

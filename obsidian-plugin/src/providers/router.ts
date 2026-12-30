@@ -14,7 +14,7 @@ import { opencodeBackend } from "../cli/backends/opencode";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliRuntime } from "../cli/runtime";
 import { readAnthropicEnv, type AnthropicEnv } from "./env";
-import { resolveModelId } from "../claude/models";
+import { modelMissing, resolveModelId } from "../claude/models";
 import type { ModelCapabilities } from "../models/catalog";
 import {
   resolveUtilityForRuntime as applyUtilityRuntimePolicy,
@@ -270,7 +270,7 @@ export class ProviderRouter {
     const selection = this.researchSelection();
     if (!selection) return { model: "off", providerLabel: "Off", modelId: "", available: true };
     const { provider, model } = selection;
-    return { model: this.settings.researchModel, providerLabel: this.providerLabel(provider), modelId: model, available: provider.hasCredentials() };
+    return { model: this.settings.researchModel, providerLabel: this.providerLabel(provider), modelId: model, available: provider.hasCredentials(), ...(modelMissing(provider.id, model) ? { needsModel: true } : {}) };
   }
 
   /** Resolve the configured utility backend against mobile endpoint reachability and session consent. */

@@ -18,8 +18,7 @@ import { exportCitationLinks, type CitationTarget } from "../../chat/provenance"
 import { extractTasks, isPlanReply } from "../../build/spec";
 import { errorHint, type ErrorHintProvider } from "../../providers/errorHints";
 import { chipLabel, previewText } from "../toolChipLabel";
-import { addUsage } from "../../usage/tokens";
-import { mergeUsage } from "../../claude/sse";
+import { addUsage, foldUsage } from "../../usage/tokens";
 import type { CompanionWorkspaceCard } from "../companionWorkspace";
 import { quickNotice } from "../../notice";
 import { removeInterruptedTurnRow, renderInterruptedTurnRow, renderRecoverableEditRow } from "./recoveryRows";
@@ -180,7 +179,7 @@ export class Transcript {
       createThinkingPanel: (bubble) => this.createThinkingPanel(bubble),
       annotateTruncated: (bubble) => this.annotateTruncated(bubble),
       mergeTurnUsage: (usage) => {
-        this.turn.turnUsage = mergeUsage(this.turn.turnUsage ?? undefined, usage);
+        this.turn.turnUsage = foldUsage(this.turn.turnUsage, usage);
       },
       syncBuffer: (buffer) => {
         this.turn.lastBuffer = buffer;
@@ -293,13 +292,8 @@ export class Transcript {
       this.deps.setSending(false);
       this.turn.abort = null;
     }
-    // Fold this turn's usage into the session exactly once. The API emits usage
-    // on both message_start and message_delta; counting each event would double
-    // the request count and inflate output tokens.
-    if (this.turn.turnUsage) {
-      this.turn.session = addUsage(this.turn.session, this.turn.turnUsage);
-      this.turn.turnUsage = null;
-    }
+    this.turn.session = this.turn.turnUsage.reduce(addUsage, this.turn.session);
+    this.turn.turnUsage = [];
     this.deps.updateUsageBar();
     this.scrollToBottom();
   }

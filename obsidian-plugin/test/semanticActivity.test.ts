@@ -52,7 +52,7 @@ describe("semantic activity", () => {
     const activity = new ActivityStore();
     const controller = new SemanticController(makeDeps({
       activity: () => activity,
-      settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine: "ollama" }),
+      settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine: "ollama", embeddingModel: "installed-model" }),
     }));
     const completion = deferred<BuildResult>();
     const build = vi.fn(async ({ onDetailedProgress }: { onDetailedProgress: (progress: IndexBuildProgress) => void }) => {
@@ -93,6 +93,27 @@ describe("semantic activity", () => {
   });
   beforeEach(() => clearNotices());
 
+  it("says an embedding model must be chosen when an Ollama build has none", async () => {
+    const activity = new ActivityStore();
+    const embed = vi.fn();
+    const ctrl = new SemanticController(makeDeps({
+      settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine: "ollama", embeddingModel: "" }),
+      activity: () => activity,
+      router: () => ({ ollama: { hasCredentials: () => true, embed } }) as never,
+    }));
+    expect(await ctrl.semanticSearch("query", 3)).toEqual([]);
+    await ctrl.rebuildSemanticIndex();
+    expect(activity.snapshot().records[0]).toMatchObject({
+      state: "needs-attention",
+      details: [{ message: expect.stringMatching(/^Choose an Ollama embedding model/) }],
+      recovery: [{ id: "embedding-settings" }, { id: "use-builtin-embeddings" }],
+    });
+    expect(ctrl.buildProgress()?.state).toBe("failed");
+    expect(ctrl.indexerHealth().embeddingHealth).toBe("Choose an embedding model");
+    expect(embed).not.toHaveBeenCalled();
+    activity.dispose();
+  });
+
   it("clears obsolete index failures after a successful rebuild with a different model", async () => {
     const activity = new ActivityStore();
     activity.start({ id: "semantic-index:builtin:old", kind: "semantic-index", title: "Building semantic index" });
@@ -124,7 +145,7 @@ describe("semantic activity", () => {
       return completion.promise;
     });
     const deps = makeDeps({
-      settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine: "ollama" } as ReturnType<SemanticControllerDeps["settings"]>),
+      settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine: "ollama", embeddingModel: "installed-model" } as ReturnType<SemanticControllerDeps["settings"]>),
       router: () => ({ ollama: { hasCredentials: () => true }, localAvailable: async () => true }) as never,
       activity: () => ({
         start: vi.fn((opts: Record<string, unknown>) => { activityRecords.push({ ...opts, state: "running", completed: 0 }); return opts.id; }),

@@ -39,7 +39,7 @@ import { ProviderRouter } from "../../src/providers/router";
 import { OllamaProvider } from "../../src/providers/ollama";
 import { secretIdFor } from "../../src/secrets/store";
 import { conversationFakes } from "../fakes/conversations";
-import { curatedModels } from "../fakes/curatedModels";
+import { CHOSEN_MODEL, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
 import { fakeSemantic } from "../fakes/semantic";
 import type ClaudeCompanionPlugin from "../../src/main";
 
@@ -163,6 +163,7 @@ function createWizardEnv(overrides: {
     router: () => router as never,
     connection: () => connection,
     secrets: () => store,
+    modelCatalogs: reportedCatalogs,
     ...(overrides.ollamaTest || overrides.endpointTest || overrides.deviceTest ? {
       testCandidate: async (candidate: PluginSettings) => {
         const r = new ProviderRouter(candidate);
@@ -173,7 +174,7 @@ function createWizardEnv(overrides: {
     } : {}),
     detectOllamaModels: overrides.ollamaModels
       ? async () => overrides.ollamaModels!()
-      : async (h, m) => new OllamaProvider(h, m).listModels(),
+      : async (h) => new OllamaProvider(h, "").listModels(),
     refreshViews,
     openDesktopIntegrations,
     activateChat,
@@ -225,6 +226,33 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     content.querySelector(".cc-wizard-finish")!.dispatchEvent({ type: "click" });
     expect(env.activateChat).toHaveBeenCalledTimes(1);
     expect(env.refreshViews).toHaveBeenCalled();
+  });
+
+  it.each([
+    { how: "picks a reported model", field: ".cc-wizard-model-select", event: "change", id: CHOSEN_MODEL, saved: { model: CHOSEN_MODEL, customModel: "" } },
+    { how: "types a model id", field: ".cc-wizard-model-input", event: "input", id: "gateway/model", saved: { model: "", customModel: "gateway/model" } },
+  ])("asks for a model after connecting Claude Code and starts chat once the user $how", async ({ field, event, id, saved }) => {
+    const env = createWizardEnv({ claudeSignedIn: true });
+    const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    selectProvider(content, "claude-cli");
+    content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(content.querySelector(".cc-wizard-finish")).toBeTruthy());
+    const finish = content.querySelector(".cc-wizard-finish")! as unknown as HTMLButtonElement & FakeElement;
+    expect(finish.disabled).toBe(true);
+    const offered = content.querySelector(".cc-wizard-model-select")!.querySelectorAll("option").map((option) => option.getAttribute("value"));
+    expect(offered[0]).toBe("");
+    expect(offered).toContain(CHOSEN_MODEL);
+
+    const control = content.querySelector(field)!;
+    control.value = id;
+    control.dispatchEvent({ type: event });
+    expect(finish.disabled).toBe(false);
+    finish.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(env.activateChat).toHaveBeenCalledTimes(1));
+    expect(env.settings).toMatchObject(saved);
+    expect(env.saveSettings).toHaveBeenCalledTimes(2);
   });
 
   it("recovers from an installed-but-signed-out CLI via Copy command and Re-check", async () => {
@@ -308,6 +336,7 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
   it("ignores late probe and verification completions after the modal is closed", async () => {
     let finishCheck!: (res: { ok: boolean; detail: string }) => void;
     const env = createWizardEnv({
+      settings: { ollamaModel: "saved-model" },
       ollamaTest: () => new Promise((resolve) => { finishCheck = resolve; }),
     });
     const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
@@ -327,7 +356,7 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
 
   it("keeps Back and provider fields disabled until verification returns", async () => {
     let finishCheck!: (res: { ok: boolean; detail: string }) => void;
-    const env = createWizardEnv({ ollamaTest: () => new Promise((resolve) => { finishCheck = resolve; }) });
+    const env = createWizardEnv({ settings: { ollamaModel: "saved-model" }, ollamaTest: () => new Promise((resolve) => { finishCheck = resolve; }) });
     const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
     modal.open();
     const content = modal.contentEl as unknown as FakeElement;
@@ -390,6 +419,42 @@ describe("ProviderSetupWizardModal 3-step guided flows & adversarial edge cases"
     await vi.waitFor(() => expect(content.querySelector(".cc-wizard-status")?.textContent ?? "").toMatch(detail));
     expect(env.settings.chatBackend).toBe("claude");
     expect(env.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("does not connect an endpoint until a model is entered", async () => {
+    const env = createWizardEnv({ settings: { openaiCompatHost: "http://localhost:1234", openaiCompatModel: "" } });
+    const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    selectProvider(content, "custom");
+    content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(content.querySelector(".cc-wizard-status")?.textContent).toContain("Enter the model ID"));
+    expect(env.settings).toMatchObject({ chatBackend: "claude", openaiCompatModel: "" });
+    expect(env.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("offers the models the typed Ollama host reports and connects only the one the user picks", async () => {
+    const env = createWizardEnv({ ollamaModels: async () => ["served-a:latest", "served-b:4b"], ollamaTest: async () => ({ ok: true, detail: "Connected" }) });
+    const modal = new ProviderSetupWizardModal(env.app as never, env.deps);
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    selectProvider(content, "local");
+    const status = () => content.querySelector(".cc-wizard-status")?.textContent ?? "";
+    content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
+    expect(status()).toMatch(/choose an ollama model/i);
+    content.querySelector(".cc-wizard-detect")!.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(status()).toContain("Detected 2 model(s)"));
+    const select = content.querySelector(".cc-wizard-model-select")!;
+    expect(select.querySelectorAll("option").map((option) => option.getAttribute("value"))).toEqual(["", "served-a:latest", "served-b:4b"]);
+    await vi.waitFor(() => expect(content.querySelector(".cc-wizard-connect")!.disabled).toBe(false));
+    content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
+    expect(status()).toMatch(/choose an ollama model/i);
+    expect(env.settings.chatBackend).toBe("claude");
+
+    select.value = "served-b:4b";
+    select.dispatchEvent({ type: "change" });
+    content.querySelector(".cc-wizard-connect")!.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(env.settings).toMatchObject({ chatBackend: "local", ollamaModel: "served-b:4b" }));
   });
 
   it("requires the on-device model download even when the GPU is available", async () => {
@@ -548,6 +613,7 @@ describe("SetupCard signed-out CLI re-check without draft loss and non-empty cha
       hasMessages: () => false,
       renderEmptyState: vi.fn(),
       refreshModelLabel: vi.fn(),
+      chooseModel: vi.fn(),
       openSettings: vi.fn(),
       openWizard,
     };
@@ -579,10 +645,10 @@ describe("SetupCard signed-out CLI re-check without draft loss and non-empty cha
     const settings: PluginSettings = { ...structuredClone(DEFAULT_SETTINGS), chatBackend: "claude", apiKey: "" };
     const plugin = {
       settings,
-      claudeModels: curatedModels,
+      modelCatalogs: reportedCatalogs, modelPrices: noPrices,
       router: () => ({
         chatBackend: "claude",
-        chatProvider: () => ({ provider: { id: "anthropic", hasCredentials: () => false }, model: DEFAULT_SETTINGS.model }),
+        chatProvider: () => ({ provider: { id: "anthropic", hasCredentials: () => false }, model: CHOSEN_MODEL }),
         chatCapabilities: () => ({ agentActions: true, claudeControls: true, metered: true, local: false, cli: false }),
         anthropic: { hasCredentials: () => false },
         claudeCli: { hasCredentials: () => false, available: () => true },
@@ -612,7 +678,7 @@ describe("SetupCard signed-out CLI re-check without draft loss and non-empty cha
       snapshot: () => ({
         needsConnection: true,
         chatBackend: "claude",
-        chatModel: DEFAULT_SETTINGS.model,
+        chatModel: CHOSEN_MODEL,
         agentModeEnabled: true,
         vaultContextEnabled: false,
         memoryIngestOnSave: false,
@@ -653,7 +719,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
     const plugin = {
       settings: env.settings,
       saveSettings: env.saveSettings,
-      claudeModels: curatedModels,
+      modelCatalogs: reportedCatalogs, modelPrices: noPrices,
       onSettingsChanged: () => () => {},
       router: () => ({
         ...env.router,
@@ -700,7 +766,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
         refreshViews: env.refreshViews,
         router: () => env.router as never,
         connection: () => env.connection,
-        claudeModels: curatedModels as never,
+        modelCatalogs: reportedCatalogs,
         onSettingsChanged: () => () => {},
         deviceChat: () => ({ busy: () => false, cancel: () => {}, download: async () => {} }) as never,
         onboarding: () => ({ openSetupWizard: () => {} }) as never,
@@ -736,6 +802,7 @@ describe("SettingsNavigation and connectionItems / localModelsItems coverage", (
         onSettingsChanged: () => () => {},
         refreshViews: env.refreshViews,
         router: () => env.router as never,
+        modelCatalogs: reportedCatalogs,
       },
       detected,
       update,

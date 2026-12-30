@@ -5,7 +5,8 @@ import { Platform, type SettingGroupItem } from "obsidian";
 import { CompanionNotice as Notice } from "../notice";
 import type ClaudeCompanionPlugin from "../main";
 import { chatBackendOptions } from "../providers/runtimeBackend";
-import { DEVICE_MODELS, clearDeviceModel, deviceModelCached } from "../device/models";
+import { clearDeviceModel, deviceModelCached } from "../device/models";
+import { MODELS_DEV_URL } from "../models/modelsDev";
 import type { ProviderStatus } from "../providers/types";
 import { readAnthropicEnv, hasAnthropicEnvCredential } from "../providers/env";
 import { agyBackend } from "../cli/backends/agy";
@@ -18,7 +19,7 @@ import { canDeleteDeviceModel, setCredential } from "./actions";
 import { claudeModelItem, cliModelItem } from "./cliModels";
 
 export interface ConnectionItemsContext {
-  plugin: Pick<ClaudeCompanionPlugin, "claudeModels" | "connection" | "deviceChat" | "onboarding" | "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
+  plugin: Pick<ClaudeCompanionPlugin, "connection" | "deviceChat" | "modelCatalogs" | "onboarding" | "onSettingsChanged" | "refreshViews" | "router" | "saveSettings" | "settings">;
   storageBlurb(): string;
   renderStatus(el: HTMLElement, status: ProviderStatus): void;
 }
@@ -209,8 +210,13 @@ export function connectionItems(ctx: ConnectionItemsContext): SettingGroupItem[]
     claudeModelItem(ctx),
     {
       name: "Custom model id",
-      desc: "Optional. Overrides the dropdown — useful for new or dated model snapshots.",
-      control: { type: "text", key: "customModel", placeholder: "e.g. claude-sonnet-4-6-20250930" },
+      desc: "Optional. Overrides the dropdown — useful for a gateway name or a model the list leaves out.",
+      control: { type: "text", key: "customModel", placeholder: "Model id" },
+    },
+    {
+      name: "Price catalog URL",
+      desc: "Prices behind the session cost shown for API keys. Companion requests this catalog only when a cost is about to be shown, once a day or again after ten minutes when a lookup brought no prices, and keeps your provider's prices on this device. The request carries no credential and no chat or vault data. A model it does not list shows token totals only. Leave blank to turn price lookups off.",
+      control: { type: "text", key: "priceCatalogUrl", placeholder: MODELS_DEV_URL },
     },
     {
       name: "Chat backend",
@@ -225,7 +231,7 @@ export function connectionItems(ctx: ConnectionItemsContext): SettingGroupItem[]
       name: "On-device model",
       desc: "SmolLM2 is the smaller default; Qwen3 is a larger alternative for broader chat tasks. Download sizes exclude runtime files and are smaller than peak memory use. Text only; agent tools are unavailable. Context is limited to 2048 input tokens and replies to 256 tokens.",
       visible: () => plugin.settings.chatBackend === "device",
-      control: { type: "dropdown", key: "deviceChatModel", options: Object.fromEntries(DEVICE_MODELS.map((m) => [m.id, m.label])) },
+      control: { type: "dropdown", key: "deviceChatModel", options: Object.fromEntries(plugin.modelCatalogs().device.setupChoices().map((m) => [m.id, m.label])) },
     },
     deviceModelDownloadItem(ctx),
     ...(Platform.isMobile ? [] : cliStatusItems(ctx, claudeBackend, (r) => r.claudeCli)),

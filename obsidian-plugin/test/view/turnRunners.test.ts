@@ -7,7 +7,8 @@ import { DEFAULT_SETTINGS } from "../../src/types";
 import type { CompletionRequest, ToolUseBlock } from "../../src/providers/types";
 import { ChatSession } from "../../src/view/chat/chatSession";
 import { TurnRunners, type TurnRunnersDeps, type TurnRunnersHost } from "../../src/view/chat/turnRunners";
-import { curatedModels } from "../fakes/curatedModels";
+import { foldUsage, type ReportedUsage } from "../../src/usage/tokens";
+import { catalogsListing, noPrices, reportedCatalogs } from "../fakes/modelCatalogs";
 
 vi.mock("../../src/providers/chatTurn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/providers/chatTurn")>()),
@@ -66,7 +67,7 @@ function rig(): Rig {
   const definitions = vi.fn(() => []);
   const plugin = {
     settings: structuredClone(DEFAULT_SETTINGS),
-    claudeModels: curatedModels,
+    modelCatalogs: reportedCatalogs, modelPrices: noPrices,
     router: () => ({ anthropic: provider, chatProvider, chatCapabilities }),
     composeSystemPrompt: vi.fn(() => "system"),
     externalMcpTools: vi.fn(async () => []),
@@ -222,6 +223,49 @@ describe("TurnRunners.agentTurn", () => {
     expect(plugin.interruptCliTurn).not.toHaveBeenCalled();
     controller.abort();
     expect(plugin.interruptCliTurn).toHaveBeenCalledWith("c1");
+  });
+});
+
+describe("TurnRunners token ratios", () => {
+  const listed = async (rigged: Rig) => {
+    const catalogs = await catalogsListing({});
+    rigged.plugin.modelCatalogs = () => catalogs;
+    return catalogs;
+  };
+
+  it("learns the local model's ratio from a streamed turn and still passes the usage on", async () => {
+    const r = rig();
+    const catalogs = await listed(r);
+    const onUsage = vi.fn();
+    vi.mocked(streamAttempt).mockImplementationOnce(async (_provider, _request, h) => {
+      h.onUsage?.({ input_tokens: 10 });
+      return emptyResult;
+    });
+    await r.runners.streamTurn("local", [{ role: "user", content: "x".repeat(34) }], { ...handlers, onUsage }, new AbortController().signal, { provider: { id: "ollama" } as never, model: "local-model" });
+    expect(catalogs.local.charsPerToken("local-model")).toBe(4);
+    expect(catalogs.claude.charsPerToken("local-model")).toBeUndefined();
+    expect(onUsage).toHaveBeenCalledWith({ input_tokens: 10, request: { provider: "ollama", model: "local-model" } });
+  });
+
+  it("pairs each agent request's own characters with its own usage", async () => {
+    const r = rig();
+    const catalogs = await listed(r);
+    let turn: ReportedUsage[] = [];
+    const measuredHandlers = { ...handlers, onUsage: (usage: ReportedUsage) => { turn = foldUsage(turn, usage); } };
+    const usages = [[{ input_tokens: 5, cache_read_input_tokens: 5 }, { output_tokens: 900 }], [{ input_tokens: 20 }]];
+    r.plugin.chatProvider.mockReturnValue({ model: "m", provider: { id: "anthropic", stream: async (_req: CompletionRequest, h: AgentTurnHandlers) => { for (const usage of usages.shift()!) h.onUsage?.(usage); } } });
+    vi.mocked(providerTurnRunner).mockImplementationOnce((deps: AgentTurnDeps) => ({
+      run: async (req) => {
+        await deps.stream({ ...req, tools: [], messages: [{ role: "user", content: "x".repeat(24) }] }, measuredHandlers);
+        expect(catalogs.claude.charsPerToken("m")).toBe(3);
+        await deps.stream({ ...req, tools: [], messages: [{ role: "user", content: "x".repeat(94) }] }, measuredHandlers);
+        return emptyResult;
+      },
+    }));
+    await r.runners.agentTurn([], handlers, new AbortController().signal, "c1");
+    expect(catalogs.claude.charsPerToken("m")).toBe(5);
+    const request = { provider: "anthropic", model: "m" };
+    expect(turn).toEqual([{ input_tokens: 5, cache_read_input_tokens: 5, output_tokens: 900, request }, { input_tokens: 20, request }]);
   });
 });
 

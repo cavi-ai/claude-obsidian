@@ -1,6 +1,7 @@
 import type { PluginSettings } from "../types";
 import { secretIdFor, type SecretStore } from "../secrets/store";
 import type { ProviderStatus } from "./types";
+import { resolveModelId } from "../claude/models";
 
 export interface ConnectionChoice {
   backend: PluginSettings["chatBackend"];
@@ -113,6 +114,8 @@ export class ConnectionController {
       catch { throw new Error("Could not save or restore the connection settings. Check storage and retry."); }
       throw error;
     }
-    return { ok: true, detail: "Connected. Ready to chat." };
+    const usesClaudeModel = settings.chatBackend === "claude" || settings.chatBackend === "claude-cli" || settings.chatBackend === "auto";
+    const ready = !usesClaudeModel || resolveModelId(settings.model, settings.customModel) !== "";
+    return { ok: true, detail: ready ? "Connected. Ready to chat." : "Connected. Choose a model to start chatting." };
   }
 }

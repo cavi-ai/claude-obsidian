@@ -12,13 +12,16 @@ import { reviewAndApply } from "../../edit/reviewAndApply";
 import type { ApiMessage, CompletionRequest, Provider, ToolResultBlock, ToolUseBlock } from "../../providers/types";
 import { transcriptText, type Conversation } from "../../conversations/store";
 import { shapeRequest } from "../../claude/chatControls";
-import { UNREPORTED } from "../../models/catalog";
+import { resolveModelId } from "../../claude/models";
+import { mergeUsage, type TokenUsage } from "../../claude/sse";
+import { FACTS_CATALOG, UNREPORTED } from "../../models/catalog";
+import { requestChars, type RequestRef } from "../../usage/tokens";
 import { streamAttempt } from "../../providers/chatTurn";
 
 export type TurnRunnersHost = Pick<
   ChatViewHost,
-  | "agentTools" | "callExternalMcp" | "claudeModels" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
-  | "externalMcpTools" | "interruptCliTurn" | "router" | "settings"
+  | "agentTools" | "callExternalMcp" | "cliTurnRunner" | "composeSystemPrompt" | "conversations"
+  | "externalMcpTools" | "interruptCliTurn" | "modelCatalogs" | "router" | "settings"
 >;
 
 export interface TurnRunnersDeps {
@@ -63,9 +66,9 @@ export class TurnRunners {
     const local = onClaude ? undefined : localOverride ?? router.chatProvider();
     const provider = onClaude ? router.anthropic : local!.provider;
     const model = onClaude
-      ? (overrides.model ?? controls.model)
+      ? (overrides.model ?? (controls.model || resolveModelId(this.plugin.settings.model, this.plugin.settings.customModel)))
       : local!.model;
-    const caps = onClaude ? this.plugin.claudeModels().capabilities(model) : UNREPORTED;
+    const caps = onClaude ? this.plugin.modelCatalogs().claude.capabilities(model) : UNREPORTED;
     const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps);
 
     const request: CompletionRequest = {
@@ -75,7 +78,23 @@ export class TurnRunners {
       ...shape,
       signal,
     };
-    return streamAttempt(provider, request, handlers, signal);
+    return streamAttempt(provider, request, this.measured(provider.id, request, handlers), signal);
+  }
+
+  /** Handlers for one request: its usage reports name it, and teach the model's catalog its characters per token. */
+  private measured<H extends Pick<AgentTurnHandlers, "onUsage">>(providerId: Provider["id"], request: CompletionRequest, handlers: H): H {
+    const backend = FACTS_CATALOG[providerId];
+    const chars = backend ? requestChars(request) : null;
+    const ref: RequestRef = { provider: providerId, model: request.model };
+    let usage: TokenUsage | undefined;
+    return {
+      ...handlers,
+      onUsage: (part: TokenUsage) => {
+        usage = mergeUsage(usage, part);
+        if (backend && chars !== null) this.plugin.modelCatalogs()[backend].recordUsage(request.model, chars, usage);
+        handlers.onUsage?.({ ...part, request: ref });
+      },
+    };
   }
 
   /**
@@ -94,7 +113,7 @@ export class TurnRunners {
     const overrides = this.deps.turnOverrides();
     const model = overrides.model ?? providerModel;
     const shapedFor = provider.id === "anthropic" ? model : this.chat.controls.model;
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(shapedFor));
+    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.modelCatalogs().claude.capabilities(shapedFor));
     const run = this.chat.mode.run;
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };
@@ -111,7 +130,7 @@ export class TurnRunners {
     };
 
     const deps: AgentTurnDeps = {
-      stream: (req, h) => provider.stream(req, h),
+      stream: (req, h) => provider.stream(req, this.measured(provider.id, req, h)),
       execute: (block, sig) =>
         parseExternalToolName(block.name) && access.decide(block.name) === "run"
           ? this.executeExternalMcp(block, sig)

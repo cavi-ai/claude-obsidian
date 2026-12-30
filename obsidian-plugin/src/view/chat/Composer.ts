@@ -19,7 +19,7 @@ import type { ComposerHost } from "./hosts";
 import type { ContextToggles } from "../../types";
 import { applyMention, initialToggles } from "./contextScope";
 import { reconcileModelOptions, syncModelSelection } from "./cliModelOptions";
-import { MODEL_BACKEND_LABELS, ModelCatalogSource } from "./modelCatalog";
+import { activeClaudeCatalog, MODEL_BACKEND_LABELS, ModelCatalogSource } from "./modelCatalog";
 import { loadMediaBlocks } from "./mediaBlocks";
 import { loadAttachedNotes, type PreparedAttachedNote } from "../../context/attachedNotes";
 import { cancelPastedImages, PastedImagePreparation } from "./pastedImage";
@@ -473,14 +473,14 @@ export class Composer {
     const modelWrap = this.controlsEl.createDiv({ cls: "cc-ctl cc-ctl-model" });
     const select = modelWrap.createEl("select", { cls: "cc-ctl-select", attr: { "aria-label": "Model" } });
     this.modelCatalog?.dispose();
-    const claudeModels = this.plugin.claudeModels();
-    const catalog = new ModelCatalogSource(this.plugin, () => this.controls.model, Platform.isMobile, claudeModels);
+    const claudeCatalog = () => activeClaudeCatalog(this.plugin.modelCatalogs(), this.plugin.settings.chatBackend, Platform.isMobile);
+    const catalog = new ModelCatalogSource(this.plugin, () => this.controls.model, Platform.isMobile);
     this.modelCatalog = catalog;
-    let modelInfo = claudeModels.info(this.controls.model);
+    let modelInfo = claudeCatalog().info(this.controls.model);
     const updateOptions = (groups = catalog.snapshot()) => {
       if (this.modelCatalog !== catalog || select.isConnected === false) return;
       reconcileModelOptions(select, groups, catalog.selected());
-      const current = claudeModels.info(this.controls.model);
+      const current = claudeCatalog().info(this.controls.model);
       if (current === modelInfo) return;
       modelInfo = current;
       this.renderKnobs();
@@ -490,7 +490,7 @@ export class Composer {
     void catalog.refresh(updateOptions);
 
     const refreshClaudeOptions = () => {
-      const refresh = claudeModels.refresh();
+      const refresh = claudeCatalog().refresh();
       updateOptions();
       void refresh.then(changed => {
         if (changed) updateOptions();
@@ -579,7 +579,7 @@ export class Composer {
       return;
     }
 
-    const caps = this.plugin.claudeModels().capabilities(this.controls.model);
+    const caps = this.plugin.modelCatalogs().claude.capabilities(this.controls.model);
     const knobs = knobVisibility(caps, this.controls);
 
     if (knobs.think) {

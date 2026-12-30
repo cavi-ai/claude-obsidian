@@ -387,6 +387,7 @@ describe("migrateUtilityBackend", () => {
 import { CliProvider } from "../../src/providers/cliProvider";
 import { claudeBackend } from "../../src/cli/backends/claude";
 import { codexBackend } from "../../src/cli/backends/codex";
+import { CHOSEN_MODEL } from "../fakes/modelCatalogs";
 
 const cliRuntime = (loggedIn: boolean, method = "claude.ai") => ({
   find: async () => ({ executable: "/usr/local/bin/claude", version: "2.1.257" }),
@@ -398,13 +399,13 @@ const cliRuntime = (loggedIn: boolean, method = "claude.ai") => ({
 
 describe("ProviderRouter — claude-cli backend", () => {
   it("routes chat to the CLI provider on desktop and flips capabilities.cli once signed in", async () => {
-    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "" }), undefined, { cliRuntime: cliRuntime(true) });
+    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", model: CHOSEN_MODEL }), undefined, { cliRuntime: cliRuntime(true) });
     expect(r.chatProvider().provider.id).toBe("claude-cli");
     expect(r.chatCapabilities().cli).toBe(false);
     await r.claudeCli.refresh();
     expect(r.chatProvider().provider.id).toBe("claude-cli");
     expect(r.chatCapabilities().cli).toBe(true);
-    expect(r.chatProvider().model).toBe(DEFAULT_SETTINGS.model);
+    expect(r.chatProvider().model).toBe(CHOSEN_MODEL);
     expect(r.get("claude-cli")).toBeInstanceOf(CliProvider);
   });
   it("complete(chat) returns the CLI text once signed in", async () => {
@@ -501,12 +502,13 @@ describe("ProviderRouter research model", () => {
   });
 
   it("labels status for Claude Code and the API", async () => {
-    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", researchModel: "chat" }), undefined, { cliRuntime: cliRuntime(true) });
+    const r = new ProviderRouter(settings({ chatBackend: "claude-cli", apiKey: "", model: CHOSEN_MODEL, researchModel: "chat" }), undefined, { cliRuntime: cliRuntime(true) });
     expect(r.researchStatus()).toMatchObject({ providerLabel: "Claude Code", available: false });
     await r.claudeCli.refresh();
-    expect(r.researchStatus()).toEqual({ model: "chat", providerLabel: "Claude Code", modelId: DEFAULT_SETTINGS.model, available: true });
+    expect(r.researchStatus()).toEqual({ model: "chat", providerLabel: "Claude Code", modelId: CHOSEN_MODEL, available: true });
     const api = new ProviderRouter(settings({ researchModel: "claude", model: "claude-sonnet-4-6" }));
     expect(api.researchStatus()).toEqual({ model: "claude", providerLabel: "Claude API", modelId: resolveModelId("claude-sonnet-4-6", ""), available: true });
+    expect(new ProviderRouter(settings({ researchModel: "claude", model: "" })).researchStatus()).toMatchObject({ modelId: "", needsModel: true });
     expect(new ProviderRouter(settings({ researchModel: "off" })).researchStatus().model).toBe("off");
   });
 });

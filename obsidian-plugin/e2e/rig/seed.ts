@@ -60,15 +60,15 @@ export async function seedVault(vault: string, ports: StubPorts, options: Scenar
   const neutralOnboarding = { ontologySeedPrompted: true, semanticModelPrompted: true, sourceCaptureConsent: "deny", desktopIntegrationsOffered: true, settingsShowAdvanced: true };
   // An endpoint host with no model id is the reported bug's starting state.
   const endpoint = options.endpointModels === undefined ? {} : { openaiCompatHost: `http://127.0.0.1:${ports.endpointPort}`, openaiCompatModel: "" };
-  // The live binary 404s on a placeholder model id; omit it so the plugin's own default applies.
+  // The live binary 404s on a placeholder model id; a live spec picks one from the reported list.
   const modelFields = live ? {} : { model: "e2e-model", customModel: "" };
   // The embed stub answers /api/embed with a deterministic vector so the built-in
   // engine can be pointed at "ollama" without a real Ollama install.
   const embed = !options.embedStub ? {} : { embeddingEngine: "ollama", ollamaHost: `http://127.0.0.1:${ports.embedPort}`, embeddingModel: "stub-embed", semanticEnabled: true };
-  const settings = { apiKey: claudeCli ? "" : "e2e-key", authMode: "apiKey", baseUrl: `http://127.0.0.1:${ports.providerPort}`, ...modelFields, chatBackend: claudeCli ? "claude-cli" : "claude", discoveryEnabled: false, ...neutralOnboarding, ...endpoint, ...embed, ...(options.settingsOverride ?? {}) };
-  // firstRun keeps the stock onboarding defaults and no credential, so the
+  const settings = { apiKey: claudeCli ? "" : "e2e-key", authMode: "apiKey", baseUrl: `http://127.0.0.1:${ports.providerPort}`, priceCatalogUrl: "", ...modelFields, chatBackend: claudeCli ? "claude-cli" : "claude", discoveryEnabled: false, ...neutralOnboarding, ...endpoint, ...embed, ...(options.settingsOverride ?? {}) };
+  // firstRun keeps the stock onboarding defaults, no credential and no model, so the
   // connect path the other specs skip past is actually exercised.
-  const firstRunSettings = { authMode: "apiKey", baseUrl: `http://127.0.0.1:${ports.providerPort}`, model: "e2e-model", customModel: "", chatBackend: "claude", discoveryEnabled: false };
+  const firstRunSettings = { authMode: "apiKey", baseUrl: `http://127.0.0.1:${ports.providerPort}`, priceCatalogUrl: "", chatBackend: "claude", discoveryEnabled: false };
   await writeFile(join(plugin, "data.json"), JSON.stringify(firstRun
     ? { settings: firstRunSettings }
     : { settings }));

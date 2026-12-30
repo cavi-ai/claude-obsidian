@@ -106,7 +106,7 @@ function rig() {
     cliTurnRunner: m.cliTurnRunner,
     registerEvent: m.registerEvent,
     registerInterval: m.registerInterval,
-    claudeModels: () => ({ models: () => [{ id: "m", label: "M" }] }),
+    modelCatalogs: () => ({ claude: { models: () => [{ id: "m", label: "M" }] }, "claude-cli": { models: () => [{ id: "c", label: "C" }] } }),
     desktopIntegrations: () => ({ open: m.open }),
     views: () => ({ activateView: m.activateView, syncInboxBadge: m.syncInboxBadge }),
     shell: () => ({
@@ -236,7 +236,7 @@ describe("buildResearch", () => {
     expect(call("research", "settings")).toBe(h.settings);
     expect(call("research", "activity")).toBe(h.activity);
     expect(call("research", "router")).toBe("router");
-    expect(call("research", "claudeModels")).toEqual([{ id: "m", label: "M" }]);
+    expect(call("research", "listedModels")).toEqual([{ id: "m", label: "M" }, { id: "c", label: "C" }]);
     expect(d.build).toBe(build);
     expect(await call("research", "activateView")).toBe("activated");
     expect(m.activateView).toHaveBeenCalledTimes(1);

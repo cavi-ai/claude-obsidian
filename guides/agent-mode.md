@@ -86,8 +86,7 @@ The agent is not Claude-only. On the **Local only** backend — or after an
 offline fallback — the same loop runs against your Ollama server, with the same
 vault tools, write confirmations, and Plan Mode. The gate is the *model*, not
 the provider: Companion reads each model's metadata (`/api/show`) and only
-offers the agent when it reports **tool support** (llama3.1, qwen3, and similar
-families). Settings badges every detected model with its tools/thinking
+offers the agent when it reports **tool support**. Settings badges every detected model with its tools/thinking
 capabilities; if the selected model lacks tools the agent switches off with an
 explanatory notice rather than silently plain-chatting. A **reasoning
 indicator** in the composer lights up whenever the current backend thinks

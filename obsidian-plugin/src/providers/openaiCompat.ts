@@ -5,6 +5,8 @@ import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
 import { mergeDetectedModels } from "./localModels";
 
+const NO_MODEL = "No endpoint model selected. Choose one in the chat model picker or in Companion settings.";
+
 function modelIds(json: unknown): string[] {
   const result = json as { data?: Array<{ id?: string }> } | null;
   return mergeDetectedModels((result?.data ?? []).map((model) => model?.id));
@@ -47,9 +49,11 @@ export class OpenAICompatProvider implements Provider {
   }
 
   private body(req: CompletionRequest, stream: boolean): string {
+    const model = req.model.trim() || this.defaultModel.trim();
+    if (!model) throw new ProviderError(NO_MODEL);
     const system = systemWithSchema(req);
     return JSON.stringify({
-      model: req.model || this.defaultModel,
+      model,
       stream,
       ...(req.responseFormat === "json" ? { response_format: { type: "json_object" } } : {}),
       temperature: req.temperature ?? 0.7,

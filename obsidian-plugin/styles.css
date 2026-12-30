@@ -586,6 +586,9 @@ body:not(.is-mobile) .cc-user {
   background: var(--cc-border);
   overflow: hidden;
 }
+.cc-usage .cc-gauge.is-hidden {
+  display: none;
+}
 .cc-gauge-fill {
   height: 100%;
   width: 0%;

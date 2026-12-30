@@ -44,7 +44,7 @@ function tagList(key: "artifactBaseTags" | "chatBaseTags" | "sourceBaseTags"): v
 }
 
 for (const key of [
-  "apiKey", "oauthToken", "baseUrl", "customModel", "ollamaUtilityModel", "classifierModel", "openaiCompatHost", "openaiCompatKey",
+  "apiKey", "oauthToken", "baseUrl", "customModel", "ollamaModel", "embeddingModel", "ollamaUtilityModel", "classifierModel", "openaiCompatHost", "openaiCompatKey",
   "openAlexContactEmail", "zoteroUserId", "zoteroApiKey", "braveSearchApiKey", "cloudRoutineFireUrl",
   "cloudRoutineToken", "cloudReplyRepo", "cloudReplyToken", "mcpToken", "publishGithubToken", "publishApiBase",
 ] as const) trimmed(key);
@@ -53,9 +53,7 @@ for (const [key, fallback] of [
   ["artifactFolder", "Claude/Artifacts"], ["chatFolder", "Claude/Chats"], ["planFolder", "Claude/Plans"],
   ["templatesFolder", "Claude/Templates"], ["memoryFolder", "Claude/Sessions"], ["sourceInboxFolder", "Clippings"],
   ["clipOrganizedFolder", "Library"], ["ontologyFolder", "Ontology"], ["cloudReplyBranch", "main"],
-  ["cloudReplyFolder", "Claude/Replies"], ["mcpWriteFolder", "Claude/Inbox"], ["ollamaHost", "http://localhost:11434"],
-  ["ollamaModel", "llama3.1"], ["embeddingModel", "nomic-embed-text"],
-] as const) trimmedOr(key, fallback);
+  ["cloudReplyFolder", "Claude/Replies"], ["mcpWriteFolder", "Claude/Inbox"], ["ollamaHost", "http://localhost:11434"],] as const) trimmedOr(key, fallback);
 
 for (const key of ["artifactBaseTags", "chatBaseTags", "sourceBaseTags"] as const) tagList(key);
 

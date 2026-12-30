@@ -108,7 +108,7 @@ export function buildWizardProviderCards(settings: PluginSettings, router: Provi
       subtitle: "Private local models on this machine or LAN",
       badgeText: settings.chatBackend === "local" ? "Active" : "Local server",
       badgeState: settings.chatBackend === "local" ? "ready" : "neutral",
-      detail: `${sanitizeEndpointForDisplay(host)} · ${settings.ollamaModel || "llama3.1"}`,
+      detail: `${sanitizeEndpointForDisplay(host)} · ${settings.ollamaModel || "no model selected"}`,
     },
     {
       id: "custom",

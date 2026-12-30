@@ -4,7 +4,10 @@ import { type CompletionRequest, type Provider, type ProviderStatus, ProviderErr
 import { readStreamBody } from "./streamBody";
 import { parseOllamaLine, type OllamaToolCall } from "./ollamaParse";
 import { buildOllamaRequestBody } from "./ollamaBody";
+import { NO_EMBEDDING_MODEL } from "../semantic/recovery";
 import { mergeDetectedModels, ollamaHostKey, ollamaKey, supportsOllamaChat } from "./localModels";
+
+const NO_MODEL = "No Ollama model selected. Choose one in the chat model picker or in Companion settings.";
 
 /**
  * How long a failed capability probe is remembered before retrying. Short
@@ -21,9 +24,8 @@ const NEGATIVE_CAP_TTL_MS = 30_000;
 export class OllamaProvider implements Provider {
   readonly id = "ollama" as const;
   readonly label = "Local (Ollama)";
-  // Ollama's /api/chat supports function tools natively on tool-capable models
-  // (llama3.1+, qwen3, …); on older models the tools key is ignored and the
-  // turn degrades to plain chat.
+  // Ollama's /api/chat supports function tools natively on tool-capable models;
+  // on others the tools key is ignored and the turn degrades to plain chat.
   readonly supportsTools = true;
 
   constructor(
@@ -44,7 +46,9 @@ export class OllamaProvider implements Provider {
   }
 
   private body(req: CompletionRequest): string {
-    return buildOllamaRequestBody(req, this.defaultModel);
+    const model = req.model.trim() || this.defaultModel.trim();
+    if (!model) throw new ProviderError(NO_MODEL);
+    return buildOllamaRequestBody(req, model);
   }
 
   async stream(req: CompletionRequest, handlers: StreamHandlers): Promise<void> {
@@ -129,8 +133,9 @@ export class OllamaProvider implements Provider {
       }
       const data = res.json as { models?: Array<{ name: string }> };
       const names = mergeDetectedModels((data.models ?? []).map((m) => m?.name), "", ollamaKey);
-      if (names.length === 0) return { ok: requiredModel === undefined, detail: `Reachable, but no models pulled. Try: ollama pull ${requiredModel ?? this.defaultModel}` };
+      if (names.length === 0) return { ok: requiredModel === undefined, detail: `Reachable, but no models pulled. Pull one with: ollama pull ${requiredModel || "<model>"}` };
       if (requiredModel !== undefined) {
+        if (!requiredModel.trim()) return { ok: false, detail: NO_MODEL };
         if (!names.some((name) => ollamaKey(name) === ollamaKey(requiredModel))) {
           return { ok: false, detail: `Ollama model "${requiredModel}" is not installed. Pull it or use Detect models.` };
         }
@@ -176,7 +181,8 @@ export class OllamaProvider implements Provider {
   private capsFailedAt = new Map<string, number>();
 
   async capabilities(model: string): Promise<readonly string[]> {
-    const key = model.trim() || this.defaultModel;
+    const key = model.trim() || this.defaultModel.trim();
+    if (!key) return [];
     const cached = this.capsCache.get(key);
     if (cached) return cached;
     const failedAt = this.capsFailedAt.get(key);
@@ -206,12 +212,13 @@ export class OllamaProvider implements Provider {
   }
 
   /**
-   * Embed one or more texts with the given embedding model (e.g. nomic-embed-text).
+   * Embed one or more texts with the given embedding model.
    * Uses Ollama's /api/embed; returns one vector per input in order. Throws
    * ProviderError on failure so the indexer can surface a clear message.
    */
   async embed(model: string, input: string[]): Promise<number[][]> {
     if (input.length === 0) return [];
+    if (!model.trim()) throw new ProviderError(NO_EMBEDDING_MODEL);
     const res = await requestUrl({
       url: `${this.base()}/api/embed`,
       method: "POST",

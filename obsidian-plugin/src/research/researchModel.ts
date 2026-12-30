@@ -22,11 +22,12 @@ export function migrateResearchModel(
   return mapLegacy(persisted.intelligenceNarrator) ?? mapLegacy(persisted.discoveryReranker);
 }
 
-export interface ResearchModelStatus { model: ResearchModel; providerLabel: string; modelId: string; available: boolean }
+export interface ResearchModelStatus { model: ResearchModel; providerLabel: string; modelId: string; available: boolean; needsModel?: boolean }
 
 export function researchModelChip(status: ResearchModelStatus): { text: string; available: boolean } {
   if (status.model === "off") return { text: "AI off", available: true };
   if (!status.available) return { text: `AI · set up ${status.providerLabel}`, available: false };
+  if (status.needsModel) return { text: `AI · ${status.providerLabel} · choose a model`, available: false };
   return { text: `AI · ${status.providerLabel} · ${status.modelId}`, available: true };
 }
 
@@ -35,9 +36,9 @@ export function researchModelOptions(
   local: { modelId: string },
 ): Record<ResearchModel, string> {
   return {
-    chat: `Same as chat — ${chat.providerLabel} · ${chat.modelId}`,
+    chat: `Same as chat — ${[chat.providerLabel, chat.modelId].filter(Boolean).join(" · ")}`,
     claude: "Claude API",
-    local: `Local — ${local.modelId}`,
+    local: ["Local", local.modelId].filter(Boolean).join(" — "),
     off: "Off",
   };
 }

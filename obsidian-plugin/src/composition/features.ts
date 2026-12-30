@@ -44,7 +44,7 @@ export function buildClipperSetup(host: ClipperSetupHost): ClipperFeature {
 
 export type OnboardingHost = Pick<
   ClaudeCompanionPlugin,
-  "app" | "connection" | "desktopIntegrations" | "ontology" | "refreshViews" | "router" | "saveSettings" | "secrets" | "semantic" | "settings" | "views"
+  "app" | "connection" | "desktopIntegrations" | "modelCatalogs" | "ontology" | "refreshViews" | "router" | "saveSettings" | "secrets" | "semantic" | "settings" | "views"
 >;
 
 export function buildOnboarding(host: OnboardingHost): Onboarding {
@@ -64,6 +64,7 @@ export function buildOnboarding(host: OnboardingHost): Onboarding {
         router: () => host.router(),
         connection: () => host.connection(),
         secrets: () => host.secrets(),
+        modelCatalogs: () => host.modelCatalogs(),
         refreshViews: () => host.refreshViews(),
         openDesktopIntegrations: () => host.desktopIntegrations().open(),
         activateChat: () => { void host.views().activateView(); },
@@ -139,7 +140,7 @@ export function buildShell(host: ShellHost): CompanionShell {
 
 export type ResearchHost = Pick<
   ClaudeCompanionPlugin,
-  "activity" | "app" | "claudeModels" | "lastMarkdownFile" | "router" | "settings" | "shell" | "views"
+  "activity" | "app" | "lastMarkdownFile" | "modelCatalogs" | "router" | "settings" | "shell" | "views"
 >;
 
 export interface ResearchWiring {
@@ -152,7 +153,7 @@ export function buildResearch(host: ResearchHost, wiring: ResearchWiring): Resea
     settings: () => host.settings,
     activity: () => host.activity,
     router: () => host.router(),
-    claudeModels: () => host.claudeModels().models(),
+    listedModels: () => Object.values(host.modelCatalogs()).flatMap((catalog) => catalog.models()),
     build: wiring.build,
     activateView: () => host.views().activateView(),
     lastMarkdownFile: () => host.lastMarkdownFile,

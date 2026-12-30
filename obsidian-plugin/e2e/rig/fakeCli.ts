@@ -3,6 +3,12 @@
 
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { REPORTED_MODELS } from "./models.ts";
+
+const INITIALIZE_REPLY = JSON.stringify({
+  type: "control_response",
+  response: { subtype: "success", request_id: "models", response: { models: REPORTED_MODELS.map(({ id, label }) => ({ value: id, displayName: label })) } },
+});
 
 const FAKE_CLAUDE = `#!/bin/sh
 log="$(dirname "$0")/claude-argv.log"
@@ -12,8 +18,14 @@ case "$*" in
   *"plugin marketplace list --json"*) printf '[{"name":"cavi-ai","repo":"cavi-ai/plugins"}]\\n' ;;
   *"plugin list --json"*) printf '[{"id":"obsidian-agent@cavi-ai","enabled":true}]\\n' ;;
   *"--input-format stream-json"*)
-    printf 'ARGV %s\\n' "$*" >> "$log"
+    # The log records turns only, so a model-list handshake leaves no ARGV or STDIN line.
+    logged=
     while IFS= read -r line; do
+      case "$line" in
+        *'"type":"control_request"'*) printf '%s\\n' '${INITIALIZE_REPLY}'; continue ;;
+      esac
+      [ -n "$logged" ] || printf 'ARGV %s\\n' "$*" >> "$log"
+      logged=1
       printf 'STDIN %s\\n' "$line" >> "$log"
       case "$line" in
         *'"text":"make it fail"'*|*'"text":"please make it fail"'*)

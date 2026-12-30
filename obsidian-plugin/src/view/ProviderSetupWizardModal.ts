@@ -2,10 +2,10 @@
 
 import { App, Modal } from "obsidian";
 import { deviceModelCached } from "../device/models";
-import { ollamaKey } from "../providers/localModels";
-import { DEVICE_MODELS } from "../device/models";
+import { distinctModels, mergeDetectedModels, ollamaKey } from "../providers/localModels";
 import {
   cliModelSettingKey,
+  commitSettingsWithRollback,
   connectCliProvider,
   testAndCommitProvider,
   type ProviderSetupControllerDeps,
@@ -26,8 +26,12 @@ import type { ProviderRouter, CliBackendId } from "../providers/router";
 import type { ProviderStatus } from "../providers/types";
 import { sanitizeEndpointForDisplay } from "../providers/endpointPolicy";
 import { OllamaProvider } from "../providers/ollama";
+import { ollamaModelSource } from "../providers/ollamaModels";
 import type { SecretStore } from "../secrets/store";
 import type { PluginSettings } from "../types";
+import { modelSelection, resolveModelId } from "../claude/models";
+import { ModelCatalog, type ModelCatalogs } from "../models/catalog";
+import { CHOOSE_MODEL } from "./chat/modelCatalog";
 import { cliModelChoices } from "./cliModelChoices";
 
 export interface ProviderSetupWizardDeps {
@@ -36,8 +40,9 @@ export interface ProviderSetupWizardDeps {
   router(): ProviderRouter;
   connection(): ConnectionController;
   secrets(): SecretStore;
+  modelCatalogs(): ModelCatalogs;
   testCandidate?(candidate: PluginSettings): Promise<ProviderStatus>;
-  detectOllamaModels?(host: string, model: string): Promise<string[]>;
+  detectOllamaModels?(host: string): Promise<string[]>;
   refreshViews?(): void;
   openDesktopIntegrations?(): void;
   activateChat?(): void;
@@ -60,6 +65,7 @@ interface WizardDrafts {
   epKey: string;
   deviceModel: string;
   cliModelDraft: Record<string, string>;
+  claudeModel: string;
   summary: string;
 }
 
@@ -67,6 +73,7 @@ const div = (p: HTMLElement, cls: string, attr?: Record<string, string>): HTMLEl
   p.createDiv({ cls, ...(attr ? { attr } : {}) });
 
 const fail = (el: HTMLElement, msg: string): void => {
+  el.removeClass("is-ok");
   el.addClass("is-err");
   el.setText(msg);
 };
@@ -113,16 +120,17 @@ export class ProviderSetupWizardModal extends Modal {
       oauth: s.oauthToken,
       authMode: s.authMode,
       ollamaHost: s.ollamaHost || "http://localhost:11434",
-      ollamaModel: s.ollamaModel || "llama3.1",
+      ollamaModel: s.ollamaModel,
       epHost: s.openaiCompatHost,
       epModel: s.openaiCompatModel,
       epKey: s.openaiCompatKey,
-      deviceModel: s.deviceChatModel || DEVICE_MODELS[0].id,
+      deviceModel: s.deviceChatModel,
       cliModelDraft: {
         "codex-cli": s.codexModel,
         "agy-cli": s.agyModel,
         "opencode-cli": s.opencodeModel,
       },
+      claudeModel: resolveModelId(s.model, s.customModel),
       summary: "",
     };
   }
@@ -279,14 +287,51 @@ export class ProviderSetupWizardModal extends Modal {
 
   private renderStepDone(): void {
     const { st, contentEl, deps } = this;
-    const summary = div(div(contentEl, "cc-wizard-body"), "cc-wizard-summary", { role: "status" });
-    summary.createEl("h3", { text: "✓ Connected and ready" });
+    const body = div(contentEl, "cc-wizard-body");
+    const summary = div(body, "cc-wizard-summary", { role: "status" });
+    const picksModel = st.selected === "claude" || st.selected === "claude-cli";
+    summary.createEl("h3", { text: picksModel && !st.claudeModel ? "✓ Connected" : "✓ Connected and ready" });
     summary.createEl("p", { text: st.summary || "Your chat provider is verified and active." });
     const footer = div(contentEl, "cc-wizard-footer");
     if (!(deps.isMobile?.() ?? false) && deps.openDesktopIntegrations) {
       makeBtn(footer, "cc-wizard-desktop-integrations", "Set up desktop & CLI vault tools…", () => { this.close(); deps.openDesktopIntegrations?.(); });
     }
-    makeBtn(footer, "mod-cta cc-wizard-finish", "Start chatting", () => { this.close(); deps.refreshViews?.(); deps.activateChat?.(); });
+    const start = (): void => { this.close(); deps.refreshViews?.(); deps.activateChat?.(); };
+    if (!picksModel) {
+      makeBtn(footer, "mod-cta cc-wizard-finish", "Start chatting", start);
+      return;
+    }
+    const finish = makeBtn(footer, "mod-cta cc-wizard-finish", "Start chatting", () => {
+      this.runStepAction(body, footer, status, "Saving…", async () => {
+        const id = st.claudeModel.trim();
+        const { model, customModel } = deps.settings();
+        if (id !== resolveModelId(model, customModel)) {
+          const saved = await commitSettingsWithRollback(this.controllerDeps(), modelSelection(id, catalog.models().some((listed) => listed.id === id)));
+          if (!saved.ok) { if (!saved.aborted) fail(status, saved.detail); return; }
+        }
+        start();
+      });
+    });
+    const catalog = deps.modelCatalogs()[st.selected === "claude-cli" ? "claude-cli" : "claude"];
+    const pick = (id: string): void => { st.claudeModel = id; finish.disabled = !id.trim(); };
+    const select = makeSel(body, "Model", "cc-wizard-model-select", [], "", (id) => { custom.value = ""; pick(id); });
+    const custom = makeInp(body, "Or enter a model id", "cc-wizard-model-input", "text", "Model id", "", (id) => { select.value = ""; pick(id); });
+    const status = div(body, "cc-wizard-status", { role: "status" });
+    const fill = (): void => {
+      select.empty();
+      select.createEl("option", { text: `${CHOOSE_MODEL}…`, attr: { value: "" } });
+      const chosen = custom.value ? "" : st.claudeModel;
+      for (const model of distinctModels([...catalog.models(), { id: chosen, label: catalog.label(chosen) ?? chosen }])) select.createEl("option", { text: model.label, attr: { value: model.id } });
+      select.value = chosen;
+    };
+    fill();
+    pick(st.claudeModel);
+    status.setText("Loading models…");
+    void catalog.refresh().then(() => {
+      if (st.closed || st.step !== 3) return;
+      fill();
+      status.setText(catalog.models().length ? "" : "The model list could not be loaded. Enter a model id to continue.");
+    });
   }
 
   private renderStepConfigureCli(ctx: Step2Context, id: CliBackendId): void {
@@ -402,39 +447,39 @@ export class ProviderSetupWizardModal extends Modal {
     const { body, footer, runAction, testAndCommit } = ctx;
     body.createEl("h3", { text: "Ollama (local)" });
     makeInp(body, "Ollama host", "cc-wizard-host-input", "text", "http://localhost:11434", st.ollamaHost, (v) => { st.ollamaHost = v; });
-    const modelInp = makeInp(body, "Ollama model", "cc-wizard-model-input", "text", "llama3.1", st.ollamaModel, (v) => { st.ollamaModel = v; });
+    const modelField = div(body, "cc-wizard-model-field");
+    const setModel = (v: string): void => { st.ollamaModel = v; };
+    const renderModel = (reported: string[]): void => {
+      modelField.empty();
+      if (!reported.length) { makeInp(modelField, "Ollama model", "cc-wizard-model-input", "text", "Model ID", st.ollamaModel, setModel); return; }
+      const choices = mergeDetectedModels(reported, st.ollamaModel, ollamaKey).map((id) => ({ id, label: id }));
+      makeSel(modelField, "Ollama model", "cc-wizard-model-select", st.ollamaModel.trim() ? choices : [{ id: "", label: `${CHOOSE_MODEL}…` }, ...choices], st.ollamaModel.trim(), setModel);
+    };
+    renderModel([]);
     const statusEl = div(body, "cc-wizard-status", { role: "status" });
+    const typedHost = (): string => st.ollamaHost.trim() || "http://localhost:11434";
     makeBtn(footer, "cc-wizard-detect", "Detect models", () => {
       runAction(statusEl, "Detecting Ollama models…", async () => {
-        const host = st.ollamaHost.trim() || "http://localhost:11434";
-        const model = st.ollamaModel.trim() || "llama3.1";
-        const models = deps.detectOllamaModels
-          ? await deps.detectOllamaModels(host, model)
-          : await new OllamaProvider(host, model).listChatModels();
-        if (st.closed || host !== (st.ollamaHost.trim() || "http://localhost:11434") || model !== (st.ollamaModel.trim() || "llama3.1")) return;
+        const host = typedHost();
+        const catalog = new ModelCatalog({ source: ollamaModelSource(() => host, () => deps.detectOllamaModels?.(host) ?? new OllamaProvider(host, "").listChatModels()) });
+        await catalog.refresh();
+        if (st.closed || host !== typedHost()) return;
+        const models = catalog.models().map(({ id }) => id);
+        renderModel(models);
         if (!models.length) {
           fail(statusEl, "No models detected. Start Ollama (`ollama serve`) and pull a chat model.");
           return;
-        }
-        if (!models.some(id => ollamaKey(id) === ollamaKey(st.ollamaModel))) {
-          st.ollamaModel = models[0]!;
-          modelInp.value = st.ollamaModel;
         }
         statusEl.addClass("is-ok");
         statusEl.setText(`Detected ${models.length} model(s): ${models.join(", ")}`);
       });
     });
     makeBtn(footer, "mod-cta cc-wizard-connect", "Test & connect", () => {
+      if (st.busy) return;
+      const model = st.ollamaModel.trim();
+      if (!model) { fail(statusEl, "Choose an Ollama model. Use Detect models to list what the server has pulled."); return; }
       runAction(statusEl, "Testing Ollama connection…", () =>
-        testAndCommit(
-          statusEl,
-          {
-            ollamaHost: st.ollamaHost.trim() || "http://localhost:11434",
-            ollamaModel: st.ollamaModel.trim() || "llama3.1",
-          },
-          "local",
-          `Ollama connected (${st.ollamaModel.trim() || "llama3.1"}).`,
-        ),
+        testAndCommit(statusEl, { ollamaHost: typedHost(), ollamaModel: model }, "local", `Ollama connected (${model}).`),
       );
     });
   }
@@ -468,7 +513,7 @@ export class ProviderSetupWizardModal extends Modal {
     const { st } = this;
     const { body, footer, runAction, testAndCommit } = ctx;
     body.createEl("h3", { text: "On-device GPU" });
-    makeSel(body, "On-device model", "cc-wizard-model-select", DEVICE_MODELS.map((m) => ({ id: m.id, label: m.label })), st.deviceModel, (v) => { st.deviceModel = v; });
+    makeSel(body, "On-device model", "cc-wizard-model-select", this.deps.modelCatalogs().device.setupChoices(), st.deviceModel, (v) => { st.deviceModel = v; });
     const statusEl = div(body, "cc-wizard-status", { role: "status" });
     makeBtn(footer, "mod-cta cc-wizard-connect", "Check GPU & connect", () => {
       runAction(statusEl, "Checking WebGPU support…", () =>

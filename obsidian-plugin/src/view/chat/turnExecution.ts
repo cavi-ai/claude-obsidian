@@ -64,6 +64,8 @@ export interface TurnExecutionDeps {
   agentTurn: TurnRunners["agentTurn"];
   streamTurn: TurnRunners["streamTurn"];
   refreshBackendPill(): void;
+  /** Open the model picker. */
+  chooseModel(): void;
   refreshTabTitle(): void;
   setSending(sending: boolean): void;
   clearInterruptedTurnRow(): void;
@@ -221,6 +223,7 @@ export class TurnExecution {
     const preflight = await preflightTurn({
       backend,
       hasMedia,
+      modelOverride,
       chatProvider: () => router.chatProvider(),
       chatCapabilities: () => router.chatCapabilities(),
       anthropicHasCredentials: () => router.anthropic.hasCredentials(),
@@ -234,6 +237,7 @@ export class TurnExecution {
     if (!isCurrent() || selection !== this.currentModelSelection()) return null;
     if (!preflight.ok) {
       new Notice(preflight.notice);
+      if (preflight.needsModel) this.deps.chooseModel();
       return null;
     }
     const { provider, model, caps } = preflight;
@@ -328,7 +332,7 @@ export class TurnExecution {
 
     this.deps.setSending(true);
     opts?.submission?.accepted();
-    this.chat.turn.turnUsage = null;
+    this.chat.turn.turnUsage = [];
     if (!started.regenerating) {
       this.deps.renderUserMessage(display ?? userText, { command: display !== undefined, prompt: userText });
     }
@@ -356,7 +360,7 @@ export class TurnExecution {
       new Notice(
         provider.id === "device"
           ? "On-device GPU models support text chat. Agent tools are off for this backend."
-          : "The selected local model doesn't support tools, so the agent is off. Pick a tool-capable model (e.g. llama3.1, qwen3) in settings → Local models.",
+          : "The selected local model doesn't support tools, so the agent is off. Pick a tool-capable model in settings → Local models.",
         8000,
       );
     }

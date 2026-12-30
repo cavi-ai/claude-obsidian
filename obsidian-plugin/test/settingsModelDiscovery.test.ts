@@ -2,10 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingGroupItem } from "obsidian";
 import { ButtonComponent, FakeElement, Setting } from "./fakes/obsidian";
 import { catalogOver } from "./fakes/modelsApi";
+import { catalogsOver, reportedCatalogs } from "./fakes/modelCatalogs";
 import { OllamaProvider } from "../src/providers/ollama";
+import { OpenAICompatProvider } from "../src/providers/openaiCompat";
 import { claudeModelItem } from "../src/settingsItems/cliModels";
 import type { ConnectionItemsContext } from "../src/settingsItems/connection";
 import { localModelsItems } from "../src/settingsItems/localModels";
+import { semanticItems, type SemanticItemsContext } from "../src/settingsItems/semantic";
+import { buildModelCatalogs } from "../src/composition/models";
 import { DEFAULT_SETTINGS } from "../src/types";
 
 const { requestUrlMock } = vi.hoisted(() => ({ requestUrlMock: vi.fn() }));
@@ -45,11 +49,9 @@ function deferred<T>() {
 }
 
 function renderOllama(host = settingsHost()) {
-  const plugin = {
-    ...host,
-    router: () => ({ ollama: new OllamaProvider(host.settings.ollamaHost, host.settings.ollamaModel) }) as never,
-    refreshViews: () => {},
-  };
+  const router = () => ({ ollama: new OllamaProvider(host.settings.ollamaHost, host.settings.ollamaModel) }) as never;
+  const catalogs = catalogsOver({ settings: host.settings, router });
+  const plugin = { ...host, router, modelCatalogs: () => catalogs, refreshViews: () => {} };
   const detected = { ollama: null, endpoint: null };
   const rows = localModelsItems({ plugin, detected, update: () => {}, renderStatus: () => {} });
   const row = render(rows.find(item => item.name === "Local chat model"));
@@ -70,7 +72,7 @@ describe("settings model discovery", () => {
     const plugin = { ...host, router: () => ({ openaiCompat: { listModels: () => {
       started.resolve();
       return reply.promise;
-    } } }) as never, refreshViews: vi.fn() };
+    } } }) as never, modelCatalogs: reportedCatalogs, refreshViews: vi.fn() };
     const detected = { ollama: null, endpoint: null };
     const rows = localModelsItems({ plugin, detected, update: vi.fn(), renderStatus: vi.fn() });
     const row = render(rows.find(item => item.name === "Endpoint model"));
@@ -84,6 +86,28 @@ describe("settings model discovery", () => {
     expect(host.settings.openaiCompatModel).toBe("");
     expect(detected.endpoint).toBeNull();
     expect(detect.buttonEl.textContent).toBe("Detect");
+  });
+
+  it("lists what the endpoint reports and saves only the model the user picks", async () => {
+    const host = settingsHost();
+    host.settings.openaiCompatHost = "http://endpoint.test";
+    requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ id: "served-a" }, { id: "served-b" }] } });
+    const updated = deferred<void>();
+    const plugin = { ...host, router: () => ({ openaiCompat: new OpenAICompatProvider(host.settings.openaiCompatHost, host.settings.openaiCompatModel, "") }) as never, modelCatalogs: reportedCatalogs, refreshViews: () => {} };
+    const detected = { ollama: null, endpoint: null };
+    const row = () => render(localModelsItems({ plugin, detected, update: () => updated.resolve(), renderStatus: () => {} }).find(item => item.name === "Endpoint model"));
+    (row().components.find(component => component instanceof ButtonComponent) as ButtonComponent).simulateClick();
+    await updated.promise;
+    expect(host.settings.openaiCompatModel).toBe("");
+
+    const listed = row();
+    const select = listed.settingEl.querySelector("select")!;
+    expect(options(listed)).toEqual(["", "served-a", "served-b"]);
+    expect(select.value).toBe("");
+    select.value = "served-b";
+    select.dispatchEvent({ type: "change" });
+    await vi.waitFor(() => expect(host.settings.openaiCompatModel).toBe("served-b"));
+    expect(options(row())).toEqual(["served-a", "served-b"]);
   });
 
   it("ignores a delayed Ollama detection after the host changes", async () => {
@@ -105,20 +129,41 @@ describe("settings model discovery", () => {
     expect(detect.buttonEl.textContent).toBe("Detect");
   });
 
-  it("picks a completion model and clears the detected choices on a host change", async () => {
+  it("offers the server's chat models without picking one, and clears them on a host change", async () => {
     const { plugin, row, detect } = renderOllama();
     requestUrlMock.mockResolvedValueOnce(tags("nomic-embed-text:latest", "qwen2.5:latest"))
       .mockResolvedValueOnce(embedding).mockResolvedValueOnce(completion);
 
     detect.simulateClick();
-    await vi.waitFor(() => expect(plugin.settings.ollamaModel).toBe("qwen2.5:latest"));
-    expect(options(row)).toContain("qwen2.5:latest");
+    await vi.waitFor(() => expect(options(row)).toEqual(["", "qwen2.5:latest"]));
+    expect(plugin.settings.ollamaModel).toBe("");
+    const select = row.settingEl.querySelector("select")!;
+    select.value = "qwen2.5:latest";
+    select.dispatchEvent({ type: "change" });
+    expect(plugin.settings.ollamaModel).toBe("qwen2.5:latest");
     plugin.settings.ollamaHost = "http://ollama-b.test";
     await plugin.saveSettings();
 
     expect(options(row)).not.toContain("nomic-embed-text:latest");
     expect(row.settingEl.querySelector("select")).toBeNull();
     expect(row.settingEl.querySelector("input")?.value).toBe("qwen2.5:latest");
+  });
+
+  it("offers the Ollama server's models as embedding models and keeps the saved one", async () => {
+    const host = settingsHost();
+    Object.assign(host.settings, { embeddingEngine: "ollama", semanticEnabled: true });
+    requestUrlMock.mockResolvedValue(tags("embed-a:latest", "embed-b:latest"));
+    const catalogs = buildModelCatalogs({
+      app: { loadLocalStorage: () => null, saveLocalStorage: () => undefined }, settings: host.settings,
+      router: () => ({ ollama: new OllamaProvider(host.settings.ollamaHost, "") }),
+    } as never);
+    const embeddingRow = () => render(semanticItems({ plugin: { ...host, modelCatalogs: () => catalogs } } as unknown as SemanticItemsContext).find(item => item.name === "Ollama embedding model"));
+    const row = embeddingRow();
+    await vi.waitFor(() => expect(options(row)).toEqual(["", "embed-a:latest", "embed-b:latest"]));
+    expect(host.settings.embeddingModel).toBe("");
+    host.settings.embeddingModel = "saved-embed";
+    const saved = embeddingRow();
+    await vi.waitFor(() => expect(options(saved)).toEqual(["saved-embed", "embed-a:latest", "embed-b:latest"]));
   });
 
   it("keeps the saved Claude ID and updates the mounted picker when the gateway changes", async () => {
@@ -133,8 +178,8 @@ describe("settings model discovery", () => {
       ] };
     });
     await registry.refresh();
-    const plugin = { ...host, claudeModels: () => registry };
-    const row = render(claudeModelItem({ plugin } as ConnectionItemsContext));
+    const plugin = { ...host, modelCatalogs: () => ({ claude: registry, "claude-cli": registry }) };
+    const row = render(claudeModelItem({ plugin } as unknown as ConnectionItemsContext));
     expect(options(row)).toContain("claude-gateway-a");
 
     host.settings.baseUrl = "https://gateway-b.test";

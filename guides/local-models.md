@@ -78,10 +78,12 @@ Ollama server exposed at a valid LAN or remote HTTP(S) endpoint; do not expose
 an unauthenticated model server to the public internet.
 
 1. Install [Ollama](https://ollama.com) and start it.
-2. Pull a model: `ollama pull llama3.1` (any chat model works).
+2. Pull a chat model from the [Ollama library](https://ollama.com/library) with `ollama pull <model>`.
 3. In Obsidian, open *Settings → Companion for Claude → Local models (Ollama & endpoints)*.
 4. Check **Ollama host** — default `http://localhost:11434`.
-5. Pick a **Local chat model**. The field becomes a dropdown populated from your Ollama server once models are detected, and stays free text until then.
+5. Click **Detect** and pick a **Local chat model** from the models your server
+   has pulled. No model is preselected, and chat asks for one until you pick;
+   before detection the field takes a typed model id.
 6. Click **Test local connection**.
 
 ### Capability badges
@@ -89,8 +91,7 @@ an unauthenticated model server to the public internet.
 Companion reads each detected model's metadata (`/api/show`) and badges it in
 settings:
 
-- **tools ✓** — the model can drive **agent mode** locally (llama3.1, qwen3,
-  and similar tool-trained families). Without it the agent switches off for
+- **tools ✓** — the model can drive **agent mode** locally. Without it the agent switches off for
   that model with a notice, and chat continues as plain completions.
 - **thinking ✓** — the model reasons before answering; the composer's
   **reasoning indicator** lights up whenever the active backend thinks (this
@@ -115,7 +116,7 @@ don't need a frontier model, and a small local model is fine at them. It default
 to Claude.
 
 Structured utility work (source enrichment) requests JSON against a field-derived
-schema and turns thinking off, so reasoning models like qwen3 answer with the
+schema and turns thinking off, so reasoning models answer with the
 fields instead of spending the token budget on hidden reasoning.
 
 Routing checks that an Ollama host is configured, not that it's answering — so if
@@ -158,8 +159,8 @@ It needs one explicit download: ~24 MB of q8 weights and tokenizer/config files 
 **Download**; afterwards it's cached and runs fully on-device. A **Clear** button
 removes the cached model.
 
-**Ollama** — uses your local Ollama server for embeddings instead
-(`nomic-embed-text` by default). On mobile, use a reachable LAN or remote server; localhost points to the phone.
+**Ollama** — uses an embedding model your Ollama server has pulled. Pick it under
+**Ollama embedding model**; the index is not built until you do. On mobile, use a reachable LAN or remote server; localhost points to the phone.
 
 **OpenAI-compatible endpoint** — embeds against the endpoint configured under
 *Local models*, using its embedding model.

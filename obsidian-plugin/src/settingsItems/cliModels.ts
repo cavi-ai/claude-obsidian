@@ -2,27 +2,30 @@ import { Platform, type DropdownComponent, type SettingGroupItem, type TextCompo
 import { distinctModels } from "../providers/localModels";
 import type { CliBackend } from "../cli/backends/types";
 import type { CliModel } from "../cli/modelDiscovery";
+import { activeClaudeCatalog, CHOOSE_MODEL } from "../view/chat/modelCatalog";
 import { cliModelChoices } from "../view/cliModelChoices";
 import type { ConnectionItemsContext } from "./connection";
 
 const CUSTOM = "__companion_custom_model__";
 
-/** The Claude model dropdown: curated choices, extended with the Models API list once it loads. */
+/** The Claude model dropdown: the models the active chat connection reports, plus the chosen one. */
 export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
   const { plugin } = ctx;
   return {
     name: "Model",
-    desc: "Pick a default model. A custom id below overrides this.",
+    desc: "The default model, from the list your chat connection reports. A custom id below overrides this.",
     render: (setting) => {
-      const registry = plugin.claudeModels();
+      const catalog = () => activeClaudeCatalog(plugin.modelCatalogs(), plugin.settings.chatBackend, Platform.isMobile);
       let dropdown: DropdownComponent;
       let disposed = false;
+      const status = setting.descEl.createDiv({ cls: "cc-cli-model-status" });
       const fill = (): void => {
         const id = plugin.settings.model;
-        const choices = distinctModels([...registry.models(), { id, label: id }]);
         dropdown.selectEl.empty();
-        for (const model of choices) dropdown.addOption(model.id, model.label);
+        if (!id) dropdown.addOption("", plugin.settings.customModel.trim() ? "Custom model id" : `${CHOOSE_MODEL}…`);
+        for (const model of distinctModels([...catalog().models(), { id, label: catalog().label(id) ?? id }])) dropdown.addOption(model.id, model.label);
         dropdown.setValue(id);
+        status.setText(catalog().unavailable() ? "The model list could not be loaded. A custom model id works without it." : "");
       };
       setting.addDropdown((component) => {
         dropdown = component;
@@ -33,7 +36,7 @@ export function claudeModelItem(ctx: ConnectionItemsContext): SettingGroupItem {
         });
       });
       const refresh = (): void => {
-        void registry.refresh().then((changed) => { if (changed && !disposed) fill(); });
+        void catalog().refresh().then(() => { if (!disposed) fill(); });
       };
       const unsubscribe = plugin.onSettingsChanged(() => {
         fill();

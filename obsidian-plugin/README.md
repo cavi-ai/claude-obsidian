@@ -204,6 +204,11 @@ take or a backend you choose.
 - **The installed `claude` command:** a desktop Claude Code turn sends the
   prompt and attached vault context to the CLI, which owns authentication and
   service traffic.
+- **Price catalog:** showing a session cost downloads the public price list at
+  `https://models.dev/api.json` once a day, or again after ten minutes when a
+  lookup brought no prices. The request carries no credential and no vault or
+  usage data. **Price catalog URL** in provider settings changes the address; an
+  empty value turns the lookup off.
 - **Your Ollama host or OpenAI-compatible endpoint:** selecting that backend
   sends the request to the server you run.
 - **Tag classifier model:** **Check with model** in Optimize brain sends tag

@@ -1,7 +1,6 @@
-import { CLAUDE_MODELS } from "../claude/models";
 import { mergeDetectedModels, ollamaKey } from "../providers/localModels";
 import type { ProviderId } from "../providers/types";
-import type { ClaudeModel } from "../types";
+import type { ListedModel } from "../models/catalog";
 
 export interface MobileModelChoice {
   value: string;
@@ -26,10 +25,10 @@ export function mobileModelChoices(input: {
   openaiCompatModel: string;
   /** Models the endpoint reported; empty is fine (falls back to the configured id). */
   openaiCompatModels?: string[];
-  /** Claude models to offer; defaults to the curated list. */
-  claudeModels?: ClaudeModel[];
+  /** Claude models to offer, as the provider reported them. */
+  claudeModels: ListedModel[];
 }): MobileModelChoice[] {
-  const choices: MobileModelChoice[] = (input.claudeModels ?? CLAUDE_MODELS).map((model) => ({
+  const choices: MobileModelChoice[] = input.claudeModels.map((model) => ({
     value: model.id,
     label: model.label,
     provider: "claude",

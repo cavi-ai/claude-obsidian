@@ -77,7 +77,8 @@ An explicit setting wins over `ANTHROPIC_BASE_URL`.
 
 Click **Save & test connection**. It sends a one-token request to the model you
 selected, so a connection test costs almost nothing and proves that model is
-available to your credential. Failures come back as actionable messages rather than
+available to your credential. Before you choose a model, it requests the model
+list instead, which proves the credential. Failures come back as actionable messages rather than
 raw HTTP errors.
 
 ## Models
@@ -88,13 +89,16 @@ Configured Ollama and compatible endpoints include their discovered models, and
 the current configured model remains selectable. Wide panes repeat these choices
 in the composer.
 
-With an API key or OAuth token and the Claude API or Auto backend, the Claude
-choices also include the models the Models API (`GET /v1/models`) reports for
-that credential, listed after the built-in ones, newest first. The list loads
-once per credential and follows the base-URL override. Without a credential, on
-the Claude Code backend, or when the request fails, the built-in list is shown.
+No Claude, Ollama or endpoint model is preselected: after you connect, pick one
+from the list, and chat asks for a model until you do.
 
-**Custom model id** in provider settings selects a model not in the built-in
+With an API key or OAuth token, the Claude choices are the models the Models API
+(`GET /v1/models`) reports for that credential, newest first. The list follows
+the base-URL override. On the Claude Code backend they are the models the
+installed command reports. When a list cannot be loaded, only your chosen model
+is shown.
+
+**Custom model id** in provider settings selects a model not in the reported
 Claude list, such as a gateway-specific name. Selecting a model from another
 backend changes the chat route as well as the model.
 
@@ -113,9 +117,16 @@ Relative to the base input rate:
 | Cache write | 1.25× |
 | **Cache read** | **0.1×** |
 
-For direct API credentials, the context-window gauge and session cost estimate
-account for each bucket separately, so what you see reflects what caching
-actually saved rather than pricing every token as fresh input.
+For direct API credentials, the session cost estimate prices each bucket
+separately, so what you see reflects what caching actually saved rather than
+pricing every token as fresh input. Each request is priced on its own, at the
+higher rate some models charge once a request's input passes a set size, and the
+session shows the sum. Prices come from a public catalog,
+`https://models.dev/api.json` by default, requested when a cost is about to be
+shown: once a day, or again after ten minutes when a lookup brought no prices. A
+model the catalog does not list, or lists with a price Companion cannot read,
+shows token totals without a cost. Change the address in **Price catalog URL**, or empty it to turn
+the lookup off.
 
 CLI chat reports usage rather than an Anthropic API cost estimate; billing and
 limits belong to the provider account used by that CLI.

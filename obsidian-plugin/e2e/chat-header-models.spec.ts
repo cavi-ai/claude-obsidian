@@ -11,9 +11,8 @@ test("the model picker and composer each list a Claude model once and retain the
     const picker = page.locator(".cc-model-picker");
     const search = picker.getByRole("searchbox");
     await expect(search).toBeFocused();
+    await expect(picker.getByText("Claude Sonnet 5.5", { exact: true })).toHaveCount(1);
     await picker.screenshot({ path: info.outputPath("models.png"), animations: "disabled" });
-    const rows = picker.getByText("Claude Sonnet 5.5", { exact: true });
-    expect(await rows.count()).toBe(1);
     await search.fill("opus 4.6");
     await expect(picker.locator(".cc-model-option:visible")).toHaveCount(1);
     await search.press("Enter");

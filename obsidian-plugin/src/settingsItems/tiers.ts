@@ -19,6 +19,7 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   baseUrl: "advanced",
   model: "basic",
   customModel: "advanced",
+  priceCatalogUrl: "advanced",
   maxTokens: "advanced",
   systemPrompt: "advanced",
   artifactOpenTarget: "advanced",

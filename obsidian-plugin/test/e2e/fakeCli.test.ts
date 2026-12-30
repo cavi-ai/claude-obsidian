@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { installFakeCli } from "../../e2e/rig/fakeCli";
-import { listCodexModels } from "../../src/cli/modelDiscovery";
+import { listClaudeCodeModels, listCodexModels } from "../../src/cli/modelDiscovery";
 import { codexBackend } from "../../src/cli/backends/codex";
 import { CliSession } from "../../src/cli/session";
-import { mcpConfigJson } from "../../src/cli/argv";
+import { CLAUDE_MODELS_ARGV, mcpConfigJson } from "../../src/cli/argv";
 
 async function reply(text: string) {
   const root = await mkdtemp(join(tmpdir(), "companion-fake-cli-"));
@@ -66,6 +66,16 @@ describe.skipIf(process.platform === "win32")("fake CLI control requests", () =>
       const { bin } = await installFakeCli(root);
       const child = spawn(join(bin, "codex"), ["app-server"], { stdio: "pipe" });
       await expect(listCodexModels(() => child)).resolves.toEqual([{ id: "e2e-codex-model", label: "E2E Codex model" }]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("reports the fixture models in the Claude Code handshake without logging a turn", async () => {
+    const root = await mkdtemp(join(tmpdir(), "companion-fake-claude-models-"));
+    try {
+      const { bin, argvLog } = await installFakeCli(root);
+      const models = await listClaudeCodeModels(() => spawn(join(bin, "claude"), [...CLAUDE_MODELS_ARGV], { stdio: "pipe" }));
+      expect(models).toContainEqual({ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" });
+      expect(await readFile(argvLog, "utf8")).toBe("");
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 

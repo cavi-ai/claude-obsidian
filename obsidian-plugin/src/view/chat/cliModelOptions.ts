@@ -1,5 +1,5 @@
 import { Platform } from "obsidian";
-import { selectedModelValue, type ModelChoiceGroup } from "./modelCatalog";
+import { CHOOSE_MODEL, selectedModelValue, type ModelChoiceGroup } from "./modelCatalog";
 import type { ComposerHost } from "./hosts";
 
 /** Header and composer selections stay aligned without rebuilding the focused dropdown. */
@@ -26,5 +26,14 @@ export function reconcileModelOptions(select: HTMLSelectElement, groups: ModelCh
     for (const stale of oldOptions.values()) stale.remove();
   }
   for (const stale of oldGroups.values()) stale.remove();
+  const listed = groups.some(group => group.choices.some(choice => choice.value === selected));
+  let prompt = select.querySelector<HTMLOptionElement>(".cc-choose-model");
+  if (listed) prompt?.remove();
+  else {
+    prompt ??= select.createEl("option", { cls: "cc-choose-model" });
+    prompt.setText(`${CHOOSE_MODEL}…`);
+    prompt.setAttr("value", selected);
+    prompt.disabled = true;
+  }
   select.value = selected;
 }

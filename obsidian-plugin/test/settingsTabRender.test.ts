@@ -10,7 +10,7 @@ import type { McpServerConfig } from "../src/types";
 import type ClaudeCompanionPlugin from "../src/main";
 import { fakeSemantic } from "./fakes/semantic";
 import type { SemanticIndexProgress } from "../src/semantic/progress";
-import { curatedModels } from "./fakes/curatedModels";
+import { noPrices, reportedCatalogs } from "./fakes/modelCatalogs";
 
 function stubPlugin(): ClaudeCompanionPlugin & { settings: Record<string, unknown> } {
   const semantic = fakeSemantic();
@@ -18,7 +18,7 @@ function stubPlugin(): ClaudeCompanionPlugin & { settings: Record<string, unknow
     settings: structuredClone(DEFAULT_SETTINGS),
     saveSettings: async () => {},
     onSettingsChanged: () => () => {},
-    claudeModels: curatedModels,
+    modelCatalogs: reportedCatalogs, modelPrices: noPrices,
     router: () => ({
       chatProvider: () => ({ provider: { id: "anthropic", label: "Claude (Anthropic API)" }, model: "claude-test" }), providerLabel: () => "Claude API", 
       anthropic: { hasCredentials: () => true, test: async () => ({ ok: true, detail: "" }) },

@@ -17,6 +17,7 @@ import {
   type TurnExecutionHost,
 } from "../../src/view/chat/turnExecution";
 import { conversationFakes } from "../fakes/conversations";
+import { CHOSEN_MODEL } from "../fakes/modelCatalogs";
 
 interface HarnessOptions {
   settings?: Partial<PluginSettings>;
@@ -38,8 +39,10 @@ function createHarness(opts: HarnessOptions = {}) {
   (app.workspace as unknown as { getActiveViewOfType(): null; getActiveFile(): null }).getActiveViewOfType = () => null;
   (app.workspace as unknown as { getActiveFile(): null }).getActiveFile = () => null;
 
+  const chooseModel = vi.fn();
   const settings: PluginSettings = {
     ...structuredClone(DEFAULT_SETTINGS),
+    model: CHOSEN_MODEL,
     agentModeEnabled: false,
     agentAutoContinue: false,
     context: { activeNote: false, selection: false, linkedNotes: false, searchVault: false },
@@ -141,6 +144,7 @@ function createHarness(opts: HarnessOptions = {}) {
     agentTurn,
     streamTurn,
     refreshBackendPill: vi.fn(),
+    chooseModel,
     refreshTabTitle: vi.fn(),
     setSending,
     clearInterruptedTurnRow: vi.fn(),
@@ -164,6 +168,7 @@ function createHarness(opts: HarnessOptions = {}) {
     deps,
     execution,
     spies: {
+      chooseModel,
       agentTurn,
       streamTurn,
       beginAssistantRender,
@@ -189,6 +194,22 @@ function createHarness(opts: HarnessOptions = {}) {
 
 beforeEach(() => {
   clearNotices();
+});
+
+describe("a chat without a chosen model", () => {
+  it.each(["anthropic", "claude-cli", "openai-compat"] as const)("opens the model picker instead of sending on %s", async (providerId) => {
+    const h = createHarness({ settings: { model: "" }, providerId, caps: { cli: providerId === "claude-cli", local: false } });
+    expect(await h.execution.run("hello")).toBe(false);
+    expect(h.spies.chooseModel).toHaveBeenCalledOnce();
+    expect(getNoticeMessages()).toEqual(["Choose a model for this chat, then send again."]);
+    expect(h.fakes.conversations.list()).toEqual([]);
+  });
+
+  it("sends when the turn names its own model", async () => {
+    const h = createHarness({ settings: { model: "" } });
+    expect(await h.execution.run("hello", undefined, undefined, { model: CHOSEN_MODEL })).toBe(true);
+    expect(h.spies.chooseModel).not.toHaveBeenCalled();
+  });
 });
 
 describe("mergePinnedPaths", () => {
@@ -257,7 +278,7 @@ describe("resolveCappedTurnAction", () => {
       id: "turn-1",
       state,
       backend: "claude",
-      model: DEFAULT_SETTINGS.model,
+      model: CHOSEN_MODEL,
       mode: "act",
       createdAt: 1,
       updatedAt: 1,

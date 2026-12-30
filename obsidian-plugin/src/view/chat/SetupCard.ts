@@ -4,6 +4,7 @@ import type { SetupCardHost } from "./hosts";
 import type { CliBackend, CliSignInProvider } from "../../cli/backends/types";
 import type { ProviderRouter } from "../../providers/router";
 import { quickNotice } from "../../notice";
+import { modelMissing } from "../../claude/models";
 
 export interface SetupCardDeps {
   plugin: SetupCardHost;
@@ -12,6 +13,8 @@ export interface SetupCardDeps {
   hasMessages(): boolean;
   renderEmptyState(): void;
   refreshModelLabel(): void;
+  /** Open the model picker. */
+  chooseModel(): void;
   openSettings(): void;
   openWizard?(): void;
 }
@@ -165,6 +168,8 @@ export class SetupCard {
       if (!this.deps.hasMessages()) { this.deps.messagesEl().empty(); this.deps.renderEmptyState(); }
       else card.remove();
       this.deps.refreshModelLabel();
+      const { provider, model } = this.deps.plugin.router().chatProvider();
+      if (modelMissing(provider.id, model)) this.deps.chooseModel();
     } catch (error) {
       status.addClass("is-err");
       status.setText(error instanceof Error ? error.message : String(error));
