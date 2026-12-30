@@ -4,16 +4,52 @@ All notable changes to **Companion for Claude** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.53.0] — 2026-12-30
 
 ### Added
 - YouTube clips get summaries, chapter counts, and timestamped key moments from embedded transcripts or optional YouTube caption retrieval.
+- Desktop chat supports agents that speak version 1 of the Agent Client Protocol (ACP) over standard input and output. The agent command is saved on the device, with presets for Gemini CLI and OpenCode. Permission dialogs show available action details during chat.
+- **Claude utility model** setting, and optional **Batch runs** that send **Enrich all** and folder tidying as one lower-priced batch, apply the results when they arrive, and delete the batch at the provider afterwards.
+- A declined request shows a notice with the provider's category and explanation, saved with the conversation.
+- Two settings, off by default: progress notes between tool calls, and provider web tools, which run the enabled web tools on the provider's servers and render citations as links.
+- On desktop, chat with a long-term OAuth token streams, and Stop closes the connection.
+- Desktop integrations install `obsidian-agent` into Codex, OpenCode, and Antigravity through that project's installer and show where it is already installed; bridge settings add connection snippets for OpenCode and Gemini CLI.
+- Session memory imports Codex and OpenCode sessions of the open vault for the agents selected in settings, including sessions Codex has compressed.
+- The semantic index status names the embedding server in use and reports whether it is reachable.
 
 ### Changed
-- Thinking, effort, temperature, and context-window limits come from the provider's model list instead of a built-in table: Claude Haiku 5.5 and later models work once the API lists them, Claude Haiku 4.5 thinks with a token budget, and effort offers only the levels the model accepts.
+- The Claude API, Ollama, custom endpoint, and CLI model pickers list reported models and start without a preselected model. Claude Haiku 5.5 and later models are available once the API lists them. Companion uses Claude API metadata for model limits and request controls, applies a token budget for Haiku 4.5 extended thinking, and offers the effort levels each model accepts.
 - **Save & test connection** pings the selected model.
-- The session total shows tokens without a cost for a model that has no price on record.
+- Session cost comes from a price catalog that can be changed or turned off in settings; a model it does not list shows tokens without a cost.
+- The context gauge estimates from the characters per token in each model's reported usage.
 - The MCP bridge and the stdio connector serve MCP revision `2026-07-28` only, with no handshake or session. A client on another revision gets an error naming the supported one.
+- The OpenCode backend targets OpenCode 2 and blocks plugins that are not built in.
+- Connecting a CLI names a flag it lacks instead of reporting that it is signed out.
+- Keyword vault search keeps a word index and reads only the notes it returns; semantic index vectors are 32-bit floats.
+- Development and CI require Node 26.
+- CI caps jobs at 15 minutes and runs one critical end-to-end suite plus 12 regression shards. Runs routed as documentation-only use the Documentation validation job. Releases verify their tags and reuse CI results for the tagged commit when available.
+- Updated `defuddle`, the HTML parser dependencies, `@cavi-ai/mcp-eval`, development tooling, and the `agent-plugin` pin to `bf29984`.
+
+### Removed
+- Companion reads only its current data formats: settings saved in another layout and research documents in the draft format are not converted, a semantic index in another format is rebuilt, and the **Clean up format** action and the research MCP tool aliases are gone.
+- The Companion Local iPhone app under `native-ios/` and the plugin's import of its results.
+- The curated Claude model list, the built-in price table, and the default Ollama model ids.
+- The command line for OpenCode versions before 2, and the `claude-session` key on session notes, which are matched by `session_id`.
+- Desktop setup no longer edits the `mcp-remote` entry in the Claude Desktop config.
+
+### Fixed
+- Model-list requests, price lookups, and HTTP provider connection requests time out after 20 seconds. ACP connection checks give the agent 30 seconds to respond.
+- Semantic search on a custom endpoint sends nothing until an embedding model is chosen.
+- Model pickers list each model once per provider, follow the active host and credential, and keep a saved selection.
+- An HTTP error from the Claude API is shown once and the request is not sent again; an agent turn sends its thinking back unchanged between tool calls.
+- Research questions are validated before saving and show one title in Live Preview and Reading view.
+- Research keeps notes, quotations, interpretations, and edited triage boards intact, deduplicates imports, and asks for a fresh evidence review after a web capture is recovered.
+- Clips keep their authors, and enrichment that finishes after a clip's URL was edited is discarded.
+- Mobile chat stays within the viewport width.
+
+### Security
+- The Claude Desktop extension proxy rejects malformed requests before serving discovery or accepting subscriptions.
+- Updated `minimatch` to a patched release.
 
 ## [0.52.0] — 2026-12-20
 
