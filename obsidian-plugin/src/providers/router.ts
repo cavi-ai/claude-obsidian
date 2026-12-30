@@ -53,7 +53,7 @@ export interface UtilityFallbackConsentContext {
   fallbackEndpoint: string;
 }
 
-type BufferedCompletionInput = {
+export type BufferedCompletionInput = {
   system: string;
   user: string;
   maxTokens?: number;
@@ -63,6 +63,21 @@ type BufferedCompletionInput = {
   thinking?: CompletionRequest["thinking"];
   signal?: AbortSignal;
 };
+
+/** The provider request for a one-prompt completion. */
+export function completionRequest(model: string, req: BufferedCompletionInput): CompletionRequest {
+  return {
+    system: req.system,
+    model,
+    maxTokens: req.maxTokens ?? 1024,
+    temperature: req.temperature ?? 0,
+    messages: [{ role: "user", content: req.user }],
+    ...(req.responseFormat ? { responseFormat: req.responseFormat } : {}),
+    ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
+    ...(req.thinking ? { thinking: req.thinking } : {}),
+    ...(req.signal ? { signal: req.signal } : {}),
+  };
+}
 
 export type CliBackendId = "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
 
@@ -189,6 +204,11 @@ export class ProviderRouter {
     return this.anthropic;
   }
 
+  /** The utility model on the Claude backend; empty means the chat model. */
+  private claudeUtilityModel(): string {
+    return this.settings.utilityModel.trim() || resolveModelId(this.settings.model, this.settings.customModel);
+  }
+
   /** The utility model on the Ollama backend (falls back to the chat model). */
   private ollamaUtilityModel(): string {
     return this.settings.ollamaUtilityModel.trim() || this.settings.ollamaModel;
@@ -203,6 +223,7 @@ export class ProviderRouter {
       if (this.settings.utilityBackend === "custom") {
         return { provider: this.openaiCompat, model: this.settings.openaiCompatModel };
       }
+      return { provider: this.anthropic, model: this.claudeUtilityModel() };
     }
     // Chat honors the chosen backend: "local" forces Ollama, "custom" the
     // OpenAI-compatible endpoint; "claude"/"auto" start on Claude (auto
@@ -288,7 +309,7 @@ export class ProviderRouter {
       return {
         ...resolution,
         provider: this.anthropic,
-        model: resolveModelId(this.settings.model, this.settings.customModel),
+        model: this.claudeUtilityModel(),
         endpoint: sanitizeEndpointForDisplay(claudeEndpoint),
       };
     }
@@ -332,6 +353,12 @@ export class ProviderRouter {
       fallbackProvider: "anthropic",
       fallbackEndpoint,
     };
+  }
+
+  /** The provider that can read batches submitted to a scope, whichever backend answers utility work now. */
+  batchProvider(scope: string): Provider | null {
+    const providers: Provider[] = [this.anthropic, this.ollama, this.openaiCompat];
+    return providers.find((provider) => provider.batches?.scope === scope) ?? null;
   }
 
   /** Resolve utility network access through the plugin-owned runtime/privacy gate. */
@@ -426,17 +453,7 @@ export class ProviderRouter {
     req: BufferedCompletionInput,
   ): Promise<{ text: string; provider: Provider }> {
     const { provider, model } = selection;
-    const request: CompletionRequest = {
-      system: req.system,
-      model,
-      maxTokens: req.maxTokens ?? 1024,
-      temperature: req.temperature ?? 0,
-      messages: [{ role: "user", content: req.user }],
-      ...(req.responseFormat ? { responseFormat: req.responseFormat } : {}),
-      ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
-      ...(req.thinking ? { thinking: req.thinking } : {}),
-      ...(req.signal ? { signal: req.signal } : {}),
-    };
+    const request = completionRequest(model, req);
     try {
       const text = req.signal ? await streamUntilAbort(provider, request, req.signal) : await provider.complete(request);
       return { text, provider };

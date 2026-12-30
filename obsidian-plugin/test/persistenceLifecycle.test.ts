@@ -182,7 +182,7 @@ describe("data.json layout", () => {
     await (plugin as unknown as { persist(): Promise<void> }).persist();
     expect(Object.keys(JSON.parse(raw) as object)).toEqual([
       "settings", "conversations", "activeConversationId", "standingOrders", "orderEditQueue",
-      "published", "optimize", "buildRuns", "activeBuildRunId",
+      "published", "optimize", "utilityBatches", "buildRuns", "activeBuildRunId",
     ]);
   });
 });
