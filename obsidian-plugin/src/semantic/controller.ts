@@ -508,10 +508,15 @@ export class SemanticController {
         reach = backend ? `model ready (${backend === "webgpu" ? "WebGPU" : "WASM"})` : "model not downloaded — download it in settings";
       } else {
         const { ollama, openaiCompat } = this.deps.router();
-        const [label, server] = s.embeddingEngine === "ollama" ? ["Ollama", ollama] as const : ["Custom endpoint", openaiCompat] as const;
+        const isCustom = s.embeddingEngine === "custom";
+        const server = isCustom ? openaiCompat : ollama;
         const [st, { ok }] = await Promise.all([ix.stats(), server.test()]);
         stats = st;
-        reach = ok ? `${label} reachable` : `${label} unreachable — searches fall back to keyword`;
+        if (isCustom) {
+          reach = ok ? "Custom endpoint model list request succeeded" : "Custom endpoint model list request failed";
+        } else {
+          reach = ok ? "Ollama reachable" : "Ollama unreachable — searches fall back to keyword";
+        }
       }
       this.deps.notice(`Semantic index · ${stats.notes} notes, ${stats.chunks} chunks · "${this.embeddingLabel()}" · ${reach}`, 9000);
     } catch (e) {

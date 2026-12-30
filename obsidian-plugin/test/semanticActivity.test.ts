@@ -160,17 +160,17 @@ describe("semantic activity", () => {
   });
 
   it.each([
-    ["custom", true, false, "Custom endpoint reachable"],
-    ["custom", false, true, "Custom endpoint unreachable — searches fall back to keyword"],
+    ["custom", true, false, "Custom endpoint model list request succeeded"],
+    ["custom", false, true, "Custom endpoint model list request failed"],
     ["ollama", false, true, "Ollama reachable"],
     ["ollama", true, false, "Ollama unreachable — searches fall back to keyword"],
-  ] as const)("reports the %s engine's own server in the index status (endpoint up: %s, Ollama up: %s)", async (embeddingEngine, endpointUp, ollamaUp, expected) => {
+  ] as const)("reports the %s engine's own check in the index status (custom model list request succeeded: %s, Ollama reachable: %s)", async (embeddingEngine, customModelsOk, ollamaUp, expected) => {
     const notice = vi.fn();
     const server = (ok: boolean) => ({ hasCredentials: () => true, test: async () => ({ ok, detail: "" }) });
     const ctrl = new SemanticController(makeDeps({
       settings: () => ({ ...DEFAULT_SETTINGS, semanticEnabled: true, embeddingEngine, embeddingModel: "embed", openaiCompatEmbeddingModel: "embed" }),
       notice,
-      router: () => ({ ollama: server(ollamaUp), openaiCompat: server(endpointUp), localAvailable: async () => true }) as never,
+      router: () => ({ ollama: server(ollamaUp), openaiCompat: server(customModelsOk), localAvailable: async () => true }) as never,
     }));
     await ctrl.showSemanticIndexStatus();
     expect(notice).toHaveBeenCalledOnce();
