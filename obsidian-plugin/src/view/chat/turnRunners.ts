@@ -3,7 +3,7 @@ import { CompanionNotice as Notice } from "../../notice";
 import type { ChatViewHost } from "./hosts";
 import type { ChatSession } from "./chatSession";
 import { providerTurnRunner, type AgentTurnDeps, type AgentTurnHandlers, type AgentTurnResult, type AgentTurnRunner } from "../../agent/loop";
-import { toAnthropicTools, executeTool, PROPOSE_EDIT_TOOL, truncateResult } from "../../agent/tools";
+import { toAnthropicTools, executeTool, PROPOSE_EDIT_TOOL, truncateResult, withServerWebTools } from "../../agent/tools";
 import { toolAccess } from "../../agent/toolAccess";
 import { parseExternalToolName } from "../../mcp/external";
 import { WriteConfirmModal } from "../WriteConfirmModal";
@@ -72,6 +72,7 @@ export class TurnRunners {
       system: this.plugin.composeSystemPrompt({ project: this.chat.project, compact: provider.id === "device" }),
       messages: apiMessages,
       model,
+      ...(onClaude ? { modelCapabilities: caps } : {}),
       ...shape,
       signal,
     };
@@ -93,13 +94,18 @@ export class TurnRunners {
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
     const overrides = this.deps.turnOverrides();
     const model = overrides.model ?? providerModel;
-    const shapedFor = provider.id === "anthropic" ? model : this.chat.controls.model;
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.claudeModels().capabilities(shapedFor));
+    const onAnthropic = provider.id === "anthropic";
+    const shapedFor = onAnthropic ? model : this.chat.controls.model;
+    const caps = this.plugin.claudeModels().capabilities(shapedFor);
+    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps, {
+      progressNotes: onAnthropic && this.plugin.settings.agentProgressNotes,
+    });
     const run = this.chat.mode.run;
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };
     const vaultDefs = this.plugin.agentTools().definitions();
     const access = toolAccess(run, vaultDefs);
+    const offered = access.offered([...toAnthropicTools(vaultDefs), PROPOSE_EDIT_TOOL, ...externalTools]);
 
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ agent: true, plan: run === "plan", project: this.chat.project }),
@@ -107,7 +113,8 @@ export class TurnRunners {
       model,
       ...shape,
       signal,
-      tools: access.offered([...toAnthropicTools(vaultDefs), PROPOSE_EDIT_TOOL, ...externalTools]),
+      ...(onAnthropic ? { modelCapabilities: caps } : {}),
+      ...(onAnthropic && this.plugin.settings.serverWebTools ? withServerWebTools(offered, caps) : { tools: offered }),
     };
 
     const deps: AgentTurnDeps = {

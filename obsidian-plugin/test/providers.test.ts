@@ -142,6 +142,9 @@ describe("errorHint", () => {
   });
   it("suggests the model dropdown on not_found", () => {
     expect(errorHint("model: not_found")).toMatch(/model id/i);
+    expect(errorHint("Anthropic API 400: thinking.display: Input should be 'summarized' or 'omitted'")).toMatch(/Progress notes/);
+    expect(errorHint("Anthropic API 400: Web search is not enabled for this organization.")).toMatch(/Provider web tools/);
+    expect(errorHint("Anthropic API 400: tools.0.web_fetch_20260318: not supported")).toMatch(/Provider web tools/);
   });
   it("suggests ollama serve only for the ollama provider", () => {
     expect(errorHint("Ollama error 0 at http://localhost:11434", "ollama")).toMatch(/ollama serve/i);

@@ -95,6 +95,43 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe("TurnRunners.agentTurn progress notes", () => {
+  it.each([
+    [true, "anthropic", "updates"],
+    [false, "anthropic", undefined],
+    [true, "ollama", undefined],
+  ])("with the setting %s on %s asks for display %s", async (setting, id, display) => {
+    const { seam, plugin, chat } = rig();
+    plugin.settings.agentProgressNotes = setting;
+    plugin.chatProvider.mockReturnValue({ provider: { id, stream: vi.fn() }, model: "claude-opus-5-6" });
+    chat.controls = defaultChatControls("claude-opus-5-6");
+    const run = vi.fn(async (_request: CompletionRequest) => emptyResult);
+    vi.mocked(providerTurnRunner).mockReturnValue({ run });
+    await seam.agentTurn([], handlers, new AbortController().signal);
+    expect(run.mock.calls[0]![0].thinkingDisplay).toBe(display);
+  });
+});
+
+describe("TurnRunners.agentTurn web tools", () => {
+  it.each([
+    [true, "anthropic", []],
+    [false, "anthropic", ["web_search", "web_fetch"]],
+    [true, "ollama", ["web_search", "web_fetch"]],
+  ])("with provider web tools %s on %s offers the client tools %j", async (setting, id, client) => {
+    const { seam, plugin, chat } = rig();
+    chat.mode.setCapable(true);
+    plugin.settings.serverWebTools = setting;
+    plugin.definitions.mockReturnValue(["note_read", "web_search", "web_fetch"].map((name) => ({ name, description: name, inputSchema: {}, annotations: { readOnlyHint: true } })));
+    plugin.chatProvider.mockReturnValue({ provider: { id, stream: vi.fn() }, model: "claude-opus-5-6" });
+    const run = vi.fn(async (_request: CompletionRequest) => emptyResult);
+    vi.mocked(providerTurnRunner).mockReturnValue({ run });
+    await seam.agentTurn([], handlers, new AbortController().signal);
+    const request = run.mock.calls[0]![0];
+    expect(request.tools?.map((tool) => tool.name).filter((name) => name.startsWith("web_"))).toEqual(client);
+    expect(request.serverTools).toEqual(client.length ? undefined : ["web_search", "web_fetch"]);
+  });
+});
+
 describe("TurnRunners.streamTurn", () => {
   const sentRequest = () => vi.mocked(streamAttempt).mock.calls[0]![1];
 

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 const { requestUrlMock } = vi.hoisted(() => ({ requestUrlMock: vi.fn() }));
 
-vi.mock("obsidian", () => ({ requestUrl: requestUrlMock }));
+vi.mock("obsidian", () => ({ Platform: { isDesktop: false }, requestUrl: requestUrlMock }));
 import { AnthropicProvider, buildRequestBody } from "../src/providers/anthropic";
 import type { ResolvedAuth } from "../src/providers/auth";
 import type { AnthropicToolDef, CompletionRequest } from "../src/providers/types";
@@ -244,7 +244,7 @@ describe("AnthropicProvider auth transport consistency", () => {
     expect(chatHeaders).not.toHaveProperty("authorization");
   });
 
-  it("keeps a long-term OAuth token on the native bearer path for test and agent chat", async () => {
+  it("keeps a long-term OAuth token on the native bearer path for test and agent chat on mobile", async () => {
     requestUrlMock
       .mockResolvedValueOnce({ status: 200, text: "", json: {} })
       .mockResolvedValueOnce({
@@ -304,6 +304,25 @@ describe("AnthropicProvider.stream tool use", () => {
     expect(onDone).toHaveBeenCalledWith("Searching. ");
   });
 
+  it("reports the finished message once, before the turn is done", async () => {
+    const lines = [
+      evt({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } }),
+      evt({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig1" } }),
+      evt({ type: "content_block_stop", index: 0 }),
+      evt({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
+      evt({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Hi" } }),
+      evt({ type: "content_block_stop", index: 1 }),
+      evt({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }),
+    ];
+    vi.stubGlobal("window", { fetch: vi.fn().mockResolvedValue(sseResponse(lines)) });
+    const seen: unknown[] = [];
+    await provider().stream(baseReq, { onText: vi.fn(), onMessage: (message) => seen.push(message), onDone: (full) => seen.push(full) });
+    expect(seen).toEqual([
+      { content: [{ type: "thinking", thinking: "", signature: "sig1" }, { type: "text", text: "Hi" }], stopReason: "end_turn", usage: { output_tokens: 3 } },
+      "Hi",
+    ]);
+  });
+
   it("suppresses the buffered fallback when tools are set", async () => {
     vi.stubGlobal("window", { fetch: vi.fn().mockRejectedValue(new Error("boom")) });
     const onError = vi.fn();
@@ -316,6 +335,30 @@ describe("AnthropicProvider.stream tool use", () => {
 });
 
 describe("AnthropicProvider.stream error handling", () => {
+  it("surfaces an HTTP error once without sending a second request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: "slow down" } }), { status: 429 }));
+    vi.stubGlobal("window", { fetch: fetchMock });
+    requestUrlMock.mockResolvedValue({ status: 429, text: JSON.stringify({ error: { message: "second attempt" } }), json: {} });
+    const onError = vi.fn();
+    await provider().stream(baseReq, { onText: vi.fn(), onError });
+    expect(fetchMock.mock.calls.length + requestUrlMock.mock.calls.length).toBe(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ message: "Anthropic API 429: slow down", status: 429 });
+  });
+
+  it.each([
+    ["the connection fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a successful response has no readable body", () => Promise.resolve(new Response(null, { status: 200 }))],
+  ])("answers from the buffered request when %s", async (_name, respond) => {
+    vi.stubGlobal("window", { fetch: vi.fn(respond) });
+    requestUrlMock.mockResolvedValue({ status: 200, text: "", json: { content: [{ type: "text", text: "buffered" }] } });
+    const onError = vi.fn();
+    const onDone = vi.fn();
+    await provider().stream(baseReq, { onText: vi.fn(), onError, onDone });
+    expect(onDone).toHaveBeenCalledWith("buffered");
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("does NOT replay a buffered fallback once text has already streamed (no duplication)", async () => {
     // Partial text arrives, THEN the stream errors. Replaying the full reply on
     // top of the partial would duplicate it in the UI, so we surface the error.
@@ -332,6 +375,24 @@ describe("AnthropicProvider.stream error handling", () => {
     expect(onText).toHaveBeenCalledWith("Partial answer");
     expect(onError.mock.calls[0]?.[0]?.message).toBe("mid-stream boom");
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["with details", { type: "refusal", category: "cyber", explanation: "Declined." }, { category: "cyber", explanation: "Declined." }],
+    ["without details", null, { category: null, explanation: null }],
+  ])("reports a refusal %s before the turn is done and keeps the streamed text", async (_name, stop_details, expected) => {
+    const lines = [
+      evt({ type: "content_block_delta", delta: { type: "text_delta", text: "Partial" } }),
+      evt({ type: "message_delta", delta: { stop_reason: "refusal", stop_details } }),
+    ];
+    vi.stubGlobal("window", { fetch: vi.fn().mockResolvedValue(sseResponse(lines)) });
+    const events: unknown[] = [];
+    await provider().stream(baseReq, {
+      onText: vi.fn(),
+      onRefusal: (details) => events.push(details),
+      onDone: (full) => events.push(full),
+    });
+    expect(events).toEqual([expected, "Partial"]);
   });
 
   it("flushes a final event that arrives without a trailing newline", async () => {

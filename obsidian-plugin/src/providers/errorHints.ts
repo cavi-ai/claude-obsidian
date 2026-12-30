@@ -1,6 +1,7 @@
 // Map a raw provider error message to an actionable hint. Pure + testable.
 
 import { sanitizeEndpointForDisplay } from "./endpointPolicy";
+import { DECLINED } from "./refusal";
 
 export type ErrorHintProvider = "anthropic" | "ollama" | "openai-compat" | "device" | "claude-cli" | "codex-cli" | "opencode-cli" | "agy-cli";
 
@@ -28,12 +29,19 @@ function endpointName(provider: ErrorHintProvider, endpoint?: string): string {
 
 export function errorHint(message: string, provider: ErrorHintProvider = "anthropic", endpoint?: string): string | null {
   if (provider === "device") return null; // bounded worker failures already include a recovery action
+  if (message.startsWith(DECLINED)) return null; // the provider's explanation can hold any of the words matched below
   const m = message.toLowerCase();
   if (isCliHintProvider(provider)) {
     const label = CLI_LABELS[provider];
     const signIn = CLI_SIGN_IN[provider];
     if (m.includes("not found")) return `${label} was not found on this machine. Install it, then ${signIn}, or pick another chat backend in Companion settings.`;
     if (m.includes("not signed in") || m.includes("not logged in") || m.includes("authentication")) return `${label} is not signed in. ${signIn[0]!.toUpperCase()}${signIn.slice(1)} in a terminal, then send again.`;
+  }
+  if (provider === "anthropic" && /\b400\b/.test(m) && /web[ _](?:search|fetch)/.test(m)) {
+    return "The provider did not accept its web tools for this model or account. Turn off “Provider web tools” in Companion settings → Web tools, or pick another model.";
+  }
+  if (provider === "anthropic" && /\b400\b/.test(m) && m.includes("thinking") && m.includes("display")) {
+    return "The selected model does not accept progress notes. Turn off “Progress notes between tool calls” in Companion settings → Agent behavior, or pick another model.";
   }
   if (m.includes("401") || m.includes("invalid api key") || m.includes("authentication")) {
     if (provider !== "anthropic") {

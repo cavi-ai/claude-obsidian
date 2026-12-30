@@ -1,12 +1,28 @@
-import { requestUrl } from "obsidian";
-import type { StreamHandlers } from "../types";
-import { parseSseChunk, extractApiError, type SseBlockState, type SseParseResult } from "../claude/sse";
+import { Platform, requestUrl } from "obsidian";
+import type { RefusalDetails, StreamHandlers } from "../types";
+import { requestDocuments } from "../claude/citations";
+import { MessageAccumulator, refusalDetails } from "../claude/messageAccumulator";
+import { parseSseChunk, extractApiError, type SseParseResult } from "../claude/sse";
 import { withCacheControl } from "../claude/cache";
 import { effortWithThinkingOff, UNREPORTED, type ModelCapabilities } from "../models/catalog";
-import { type CompletionRequest, type Provider, type ProviderStatus, ProviderError, isAbort } from "./types";
+import { type CompletionRequest, type Provider, type ProviderStatus, type ServerToolName, ProviderError, isAbort } from "./types";
+import { RefusalError } from "./refusal";
 import { systemWithSchema } from "./schemaPrompt";
 import { readStreamBody } from "./streamBody";
+import type { StreamTransport } from "./nodeStream";
 import { type AuthInputs, type AuthMode, type ResolvedAuth, resolveAuth, resolveAuthBaseUrl, authHeaders, messagesUrl, modelsUrl, buildSystem } from "./auth";
+
+/** The API accepts `thinking.display: "updates"` only with this beta. */
+const PROGRESS_NOTES_BETA = "thinking-display-updates-2026-08-18";
+
+/**
+ * The web tools the API runs. Direct calls only: that works on every model that has the tools and starts
+ * no code execution container. Fetched pages are cited only when asked for.
+ */
+const SERVER_TOOLS: Record<ServerToolName, object> = {
+  web_search: { type: "web_search_20260318", name: "web_search", allowed_callers: ["direct"] },
+  web_fetch: { type: "web_fetch_20260318", name: "web_fetch", allowed_callers: ["direct"], citations: { enabled: true } },
+};
 
 export interface AnthropicConsentIdentity {
   /** Auth mode and credential shape affect which external account receives the request. */
@@ -46,10 +62,13 @@ export function buildRequestBody(req: CompletionRequest, stream: boolean, auth: 
     system: buildSystem(auth, systemWithSchema(req)),
     ...(req.tools
       ? {
-          tools: req.tools.map((tool) => ({
-            ...tool,
-            input_schema: compatibleToolSchema(tool.input_schema),
-          })),
+          tools: [
+            ...(req.serverTools ?? []).map((name) => SERVER_TOOLS[name]),
+            ...req.tools.map((tool) => ({
+              ...tool,
+              input_schema: compatibleToolSchema(tool.input_schema),
+            })),
+          ],
         }
       : {}),
     messages: req.messages,
@@ -89,6 +108,8 @@ export interface AnthropicProviderOptions {
   refreshModelCatalog?: () => Promise<unknown> | undefined;
   /** The model the connection test sends its ping to. */
   testModel?: () => string;
+  /** Streams OAuth turns; defaults to the Node transport on desktop. */
+  streamTransport?: StreamTransport;
 }
 
 export class AnthropicProvider implements Provider {
@@ -133,8 +154,45 @@ export class AnthropicProvider implements Provider {
     return authHeaders(auth);
   }
 
+  /** Request headers for a completion: the credential's own, plus the beta its body needs. */
+  private requestHeaders(req: CompletionRequest, auth: ResolvedAuth): Record<string, string> {
+    const headers = this.headers(auth);
+    if (req.thinkingDisplay !== "updates" || acceptedThinking(req.thinking, this.modelCapabilities(req))?.type !== "adaptive") return headers;
+    return { ...headers, "anthropic-beta": [headers["anthropic-beta"], PROGRESS_NOTES_BETA].filter(Boolean).join(",") };
+  }
+
+  private modelCapabilities(req: CompletionRequest): ModelCapabilities {
+    return req.modelCapabilities ?? this.options.capabilities?.(req.model) ?? UNREPORTED;
+  }
+
+  /** The transport for OAuth turns, or null where only the buffered requestUrl path exists (mobile). */
+  private async oauthTransport(): Promise<StreamTransport | null> {
+    if (this.options.streamTransport) return this.options.streamTransport;
+    return Platform.isDesktop ? (await import("./nodeStream")).nodeStreamTransport : null;
+  }
+
+  /**
+   * Stream an OAuth turn over the desktop transport. False when there is none, or when it failed before
+   * any response arrived: a network that only Obsidian's own request path crosses is answered through that path.
+   */
+  private async streamOverTransport(req: CompletionRequest, auth: ResolvedAuth, consume: (chunk: string) => void): Promise<boolean> {
+    let responded = false;
+    try {
+      const transport = await this.oauthTransport();
+      if (!transport) return false;
+      const onChunk = (chunk: string): void => { responded = true; consume(chunk); };
+      const { status, errorBody } = await transport.stream(messagesUrl(auth), this.requestHeaders(req, auth), this.body(req, true, auth), req.signal, onChunk, () => { responded = true; });
+      responded = true;
+      if (status < 200 || status >= 300) throw new ProviderError(extractApiError(errorBody, status), status);
+      return true;
+    } catch (error) {
+      if (responded || isAbort(error) || req.signal?.aborted) throw error;
+      return false;
+    }
+  }
+
   private body(req: CompletionRequest, stream: boolean, auth: ResolvedAuth): string {
-    return buildRequestBody(req, stream, auth, this.options.capabilities?.(req.model));
+    return buildRequestBody(req, stream, auth, this.modelCapabilities(req));
   }
 
   async stream(req: CompletionRequest, handlers: StreamHandlers): Promise<void> {
@@ -150,39 +208,42 @@ export class AnthropicProvider implements Provider {
       if (req.signal?.aborted) return;
       let buffer = "";
       let full = "";
-      let stopReason: string | undefined;
-      let blockState: SseBlockState = { open: {} };
+      const accumulator = new MessageAccumulator(requestDocuments(req.messages));
       const apply = (r: SseParseResult): void => {
         if (r.error) throw new ProviderError(r.error);
-        if (r.thinking) handlers.onThinking?.(r.thinking);
+        if (req.thinkingDisplay === "updates") {
+          for (const note of r.thinkingBlocks) handlers.onProgress?.(note);
+        } else if (r.thinking) handlers.onThinking?.(r.thinking);
         if (r.text) {
           full += r.text;
           emitted = true;
           handlers.onText(r.text);
         }
+        for (const step of r.serverTools) handlers.onServerTool?.(step);
         for (const block of r.toolUses) handlers.onToolUse?.(block);
         if (r.usage) handlers.onUsage?.(r.usage);
-        if (r.stopReason) stopReason = r.stopReason;
       };
 
       const consume = (chunk: string): void => {
         buffer += chunk;
-        const r = parseSseChunk(buffer, blockState);
-        buffer = r.remainder;
-        blockState = r.state;
-        apply(r);
+        // One line at a time, so text, notes and tool steps reach the handlers in the order they were sent.
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) apply(parseSseChunk(`${line}\n`, accumulator));
       };
 
-      if (auth.isOAuth) {
-        // Obsidian's native request path is the same path used by test(). In
-        // particular, it preserves Authorization: Bearer on mobile/webviews,
-        // where browser fetch can reject or strip subscription OAuth auth. The
-        // response is buffered by requestUrl, then fed through the same SSE
+      // Browser fetch can reject or strip subscription OAuth auth, so OAuth turns
+      // use Node's client on desktop, and Obsidian's native request path on mobile
+      // or when Node's client reaches no server.
+      if (auth.isOAuth && (await this.streamOverTransport(req, auth, consume))) {
+        if (req.signal?.aborted) return;
+      } else if (auth.isOAuth) {
+        // requestUrl buffers the response; it is fed through the same SSE
         // parser so agent tool calls and stop reasons retain their semantics.
         const res = await requestUrl({
           url: messagesUrl(auth),
           method: "POST",
-          headers: this.headers(auth),
+          headers: this.requestHeaders(req, auth),
           body: this.body(req, true, auth),
           throw: false,
         });
@@ -194,21 +255,26 @@ export class AnthropicProvider implements Provider {
       } else {
         const init: RequestInit = {
           method: "POST",
-          headers: this.headers(auth),
+          headers: this.requestHeaders(req, auth),
           body: this.body(req, true, auth),
         };
         if (req.signal) init.signal = req.signal;
         const res = await window.fetch(messagesUrl(auth), init);
         if (!res.ok || !res.body) {
           const text = await res.text().catch(() => "");
-          throw new ProviderError(extractApiError(text, res.status), res.status);
+          // Only an HTTP error carries its status; a bodyless success may still be answered buffered.
+          throw new ProviderError(extractApiError(text, res.status), res.ok ? undefined : res.status);
         }
         await readStreamBody(res.body, consume);
       }
       // Flush a final complete event that arrived in the last chunk without a
       // trailing newline (otherwise its stop_reason/usage would be dropped).
-      if (buffer.trim().length > 0) apply(parseSseChunk(buffer + "\n", blockState));
+      if (buffer.trim().length > 0) apply(parseSseChunk(buffer + "\n", accumulator));
+      const message = accumulator.message();
+      const { stopReason, stopDetails } = message;
       if (stopReason === "max_tokens") handlers.onTruncated?.();
+      if (stopDetails) handlers.onRefusal?.(stopDetails);
+      handlers.onMessage?.(message);
       if (stopReason) handlers.onStopReason?.(stopReason);
       handlers.onDone?.(full);
     } catch (err) {
@@ -216,8 +282,9 @@ export class AnthropicProvider implements Provider {
       // Surface the error instead of silently degrading when a buffered fallback
       // can't safely replace what streamed: agent turns own their retry semantics
       // (tool_use blocks can't ride a buffered reply), and once any text has been
-      // emitted, replaying the full reply would duplicate it in the UI.
-      if (req.tools || emitted) {
+      // emitted, replaying the full reply would duplicate it in the UI. An HTTP
+      // error is the API's answer; sending the request again would repeat it.
+      if (req.tools || emitted || (err instanceof ProviderError && err.status !== undefined)) {
         handlers.onError?.(err instanceof Error ? err : new ProviderError(String(err)));
         return;
       }
@@ -226,6 +293,12 @@ export class AnthropicProvider implements Provider {
         handlers.onText(full);
         handlers.onDone?.(full);
       } catch (err2) {
+        if (err2 instanceof RefusalError) {
+          handlers.onRefusal?.(err2.refusal);
+          handlers.onStopReason?.("refusal");
+          handlers.onDone?.("");
+          return;
+        }
         handlers.onError?.(err2 instanceof Error ? err2 : new ProviderError(String(err2)));
       }
     }
@@ -237,11 +310,12 @@ export class AnthropicProvider implements Provider {
     req.signal?.throwIfAborted();
     await this.options.refreshModelCatalog?.();
     req.signal?.throwIfAborted();
-    const res = await requestUrl({ url: messagesUrl(auth), method: "POST", headers: this.headers(auth), body: this.body(req, false, auth), throw: false });
+    const res = await requestUrl({ url: messagesUrl(auth), method: "POST", headers: this.requestHeaders(req, auth), body: this.body(req, false, auth), throw: false });
     if (res.status < 200 || res.status >= 300) {
       throw new ProviderError(extractApiError(res.text, res.status), res.status);
     }
-    const data = res.json as { content?: Array<{ type: string; text?: string }> };
+    const data = res.json as { content?: Array<{ type: string; text?: string }>; stop_reason?: string | null; stop_details?: Partial<RefusalDetails> | null };
+    if (data.stop_reason === "refusal") throw new RefusalError(refusalDetails(data.stop_details));
     return (data.content ?? [])
       .filter((b) => b.type === "text")
       .map((b) => b.text ?? "")

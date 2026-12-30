@@ -43,6 +43,13 @@ describe("agent mode defaults", () => {
   });
 });
 
+describe("provider features that are asked for", () => {
+  it("ships progress notes and provider web tools off", () => {
+    expect(DEFAULT_SETTINGS.agentProgressNotes).toBe(false);
+    expect(DEFAULT_SETTINGS.serverWebTools).toBe(false);
+  });
+});
+
 describe("standing orders defaults", () => {
   it("ships on", () => {
     expect(DEFAULT_SETTINGS.standingOrdersEnabled).toBe(true);
