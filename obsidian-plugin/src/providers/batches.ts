@@ -19,7 +19,7 @@ export interface BatchCapability {
   /** Names the endpoint without a credential; a batch is read back from the scope that accepted it. */
   readonly scope: string;
   /** Submits every entry in as many batches as the provider's size limits need, reporting each accepted batch. */
-  submit(entries: readonly BatchEntry[], accepted: (batchId: string, entries: readonly BatchEntry[]) => Promise<void>): Promise<void>;
+  submit(entries: readonly BatchEntry[], accepted: (batchId: string, entries: readonly BatchEntry[]) => Promise<void>, signal?: AbortSignal): Promise<void>;
   status(batchId: string): Promise<BatchStatus>;
   /** In any order; an entry the provider returned nothing for is absent. */
   results(batchId: string): Promise<BatchResult[]>;

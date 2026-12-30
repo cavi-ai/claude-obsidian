@@ -1,6 +1,6 @@
 // Wires batch runs: whole-inbox enrichment and folder tagging submitted through the utility provider.
 
-import { TFile } from "obsidian";
+import { TFile, type App } from "obsidian";
 import type { EnrichOptions } from "../view/EnrichModal";
 import type ClaudeCompanionPlugin from "../main";
 import { BatchRuns, type BatchJob, type BatchOptions } from "../providers/batchRuns";
@@ -15,6 +15,14 @@ export type BatchRunsHost = Pick<
 
 const UTILITY_SETTINGS = { id: "utility-settings", label: "Open utility settings", kind: "settings" } as const;
 const notes = (count: number): string => `${count} note${count === 1 ? "" : "s"}`;
+
+// Obsidian may reload the plugin module while a Create request is still in flight.
+const SUBMISSIONS = Symbol.for("claude-companion.batch-submissions");
+
+function pendingSubmissions(app: App): Set<Promise<void>> {
+  const owner = app as App & { [SUBMISSIONS]?: Set<Promise<void>> };
+  return (owner[SUBMISSIONS] ??= new Set());
+}
 
 export function buildBatchRuns(host: BatchRunsHost): BatchRuns {
   const noteFile = (path: string): TFile => {
@@ -39,13 +47,14 @@ export function buildBatchRuns(host: BatchRunsHost): BatchRuns {
       if (tooLarge) throw new Error(enrichOutcome(tooLarge).message);
       return read(path);
     },
-    prepare: async (path, _content, _options, selection) => {
-      const step = await host.enrichment().firstEnrichRequest(noteFile(path), selection);
+    prepare: async (path, content, _options, selection) => {
+      const step = await host.enrichment().firstEnrichRequest(noteFile(path), content, selection);
       return "request" in step ? step : { outcome: enrichOutcome(step) };
     },
     finished: (content) => isSourceEnriched(content),
     needsReview: () => false,
-    apply: async (path, reply, _options, selection) => enrichOutcome(await host.enrichment().enrichWithReply(noteFile(path), reply, selection)),
+    apply: async (path, reply, _options, selection, content, inputHash) =>
+      enrichOutcome(await host.enrichment().enrichWithReply(noteFile(path), reply, selection, content, inputHash)),
   };
 
   const tag: BatchJob = {
@@ -60,7 +69,8 @@ export function buildBatchRuns(host: BatchRunsHost): BatchRuns {
     },
     finished: (content, options) => host.noteFlows().tagRequestFor(content, tidyOptions(options)) === null,
     needsReview: (options) => !options.autoApply,
-    apply: (path, text, options, { provider }) => host.noteFlows().tidyWithTagReply(noteFile(path), tidyOptions(options), { text, via: provider.label }),
+    apply: (path, text, options, { provider }, content) =>
+      host.noteFlows().tidyWithTagReply(noteFile(path), tidyOptions(options), { text, via: provider.label }, content),
   };
 
   return new BatchRuns({
@@ -70,7 +80,7 @@ export function buildBatchRuns(host: BatchRunsHost): BatchRuns {
     providerFor: (scope) => host.router().batchProvider(scope),
     activity: () => host.activity,
     persist: () => host.persist(),
-  });
+  }, pendingSubmissions(host.app));
 }
 
 function enrichOutcome(outcome: EnrichRunOutcome): { ok: boolean; message: string } {

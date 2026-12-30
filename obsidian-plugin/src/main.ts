@@ -645,6 +645,7 @@ export default class ClaudeCompanionPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
+    await this.batchRuns().waitForSubmissions();
     const raw = (await this.loadData()) as PersistedData | Partial<PluginSettings> | null;
     const loaded = resolveSettings(raw);
     this.convState = isNamespacedData(raw)

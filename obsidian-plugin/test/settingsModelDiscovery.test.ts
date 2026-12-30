@@ -5,6 +5,7 @@ import { catalogOver } from "./fakes/modelsApi";
 import { catalogsListing, catalogsOver, reportedCatalogs } from "./fakes/modelCatalogs";
 import { OllamaProvider } from "../src/providers/ollama";
 import { OpenAICompatProvider } from "../src/providers/openaiCompat";
+import { ProviderRouter } from "../src/providers/router";
 import { claudeModelItem } from "../src/settingsItems/cliModels";
 import type { ConnectionItemsContext } from "../src/settingsItems/connection";
 import { localModelsItems } from "../src/settingsItems/localModels";
@@ -191,14 +192,20 @@ describe("settings model discovery", () => {
     expect(row.settingEl.querySelector("select")?.value).toBe("claude-saved");
   });
 
-  it("offers the API's models for utility work, with the chat model as the empty choice", async () => {
+  it("offers the API's utility models when Claude Code answers chat", async () => {
     const host = settingsHost();
-    host.settings.utilityModel = "saved-utility";
-    const catalogs = await catalogsListing({ claude: [{ id: "listed-model", label: "Listed model" }] });
-    const plugin = { ...host, router: () => ({}) as never, modelCatalogs: () => catalogs, refreshViews: () => {} };
+    Object.assign(host.settings, { chatBackend: "claude-cli", apiKey: "sk-ant-test", utilityModel: "saved-utility" });
+    const router = new ProviderRouter(host.settings);
+    requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ type: "model", id: "listed-model", display_name: "Listed model" }] } });
+    const catalogs = buildModelCatalogs({
+      app: { loadLocalStorage: () => null, saveLocalStorage: () => undefined }, settings: host.settings, router: () => router,
+    } as never);
+    const plugin = { ...host, router: () => router, modelCatalogs: () => catalogs, refreshViews: () => {} };
     const row = render(localModelsItems({ plugin, detected: { ollama: null, endpoint: null }, update: () => {}, renderStatus: () => {} }).find(item => item.name === "Claude utility model"));
     const select = row.settingEl.querySelector("select")!;
-    expect(options(row)).toEqual(["", "listed-model", "saved-utility"]);
+    await vi.waitFor(() => expect(options(row)).toEqual(["", "listed-model", "saved-utility"]));
+    expect(requestUrlMock).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("/v1/models") }));
+    expect(catalogs.claude.models()).toEqual([]);
     expect(select.value).toBe("saved-utility");
     select.value = "listed-model";
     select.dispatchEvent({ type: "change" });

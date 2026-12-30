@@ -3,6 +3,7 @@ import { UtilityUnavailableError } from "../providers/endpointPolicy";
 // Every flow proposes first and writes only what the user accepts.
 
 import { TFile, TFolder, parseYaml, type App } from "obsidian";
+import { parseDocument } from "yaml";
 import { CompanionNotice as Notice } from "../notice";
 import type { ActivityStore } from "../activity/store";
 import { beginActivity } from "../activity/progress";
@@ -16,7 +17,7 @@ import { reviewInboxBatchLinks } from "../links/inboxBatchReview";
 import { mentionEdits } from "../links/suggest";
 import { findUnlinkedMentions, linkMention, withLinktext, type LinkCandidate } from "../links/unlinkedMentions";
 import type { OntologyRegistry } from "../ontology/registry";
-import type { BatchOutcome, BatchRuns } from "../providers/batchRuns";
+import { BATCH_NOTE_CHANGED, type BatchOutcome, type BatchRuns } from "../providers/batchRuns";
 import type { BufferedCompletionInput, ProviderRouter } from "../providers/router";
 import { resolveTags } from "../tags/resolve";
 import { selectPromptTags } from "../tags/vocabulary";
@@ -27,7 +28,8 @@ import { createBatchDiffState } from "../view/batchDiffState";
 import { DiffModal } from "../view/DiffModal";
 import { EnrichOptionsModal, EnrichReviewModal, type EnrichDecision, type EnrichOptions, type EnrichProposal } from "../view/EnrichModal";
 import { FrontmatterModal } from "../view/FrontmatterModal";
-import { stripFrontmatter } from "../markdown/frontmatter";
+import { frontmatterBlock, stripFrontmatter } from "../markdown/frontmatter";
+import { saveEditedNote } from "../view/saveEditedNote";
 import { errorMessage } from "../records";
 import { LINT_SYSTEM, buildLintUser, lintMaxTokens, parseLintResponse } from "./noteEnrich";
 import { TIDY_HASH_KEY, TIDY_STEPS, TIDY_STEPS_KEY, planTidy, tidyBodyHash, type TidyStep } from "./tidyMarker";
@@ -45,6 +47,10 @@ export interface NoteFlowsDeps {
 interface TagReply {
   text: string;
   via: string;
+}
+
+interface SubmittedTagReply extends TagReply {
+  content: string;
 }
 
 function frontmatterTags(value: unknown): string[] {
@@ -214,11 +220,11 @@ export class NoteFlows {
   }
 
   /** Runs Tidy on a note with its tag reply already in hand. */
-  tidyWithTagReply(file: TFile, options: EnrichOptions, reply: TagReply): Promise<BatchOutcome> {
-    return this.tidyNote(file, options, reply);
+  tidyWithTagReply(file: TFile, options: EnrichOptions, reply: TagReply, content: string): Promise<BatchOutcome> {
+    return this.tidyNote(file, options, { ...reply, content });
   }
 
-  private async tidyNote(file: TFile, presetOptions?: EnrichOptions, reply?: TagReply): Promise<BatchOutcome> {
+  private async tidyNote(file: TFile, presetOptions?: EnrichOptions, reply?: SubmittedTagReply): Promise<BatchOutcome> {
     const stopped: BatchOutcome = { ok: false, message: "Tidy stopped." };
     const options =
       presetOptions ?? (await this.choose<EnrichOptions>((resolve) => new EnrichOptionsModal(this.app, 1, resolve, this.settings.tidyAutoApply)));
@@ -230,7 +236,7 @@ export class NoteFlows {
     this.activity.update(progress.id, { recovery: [{ id: "stop-tidy", label: "Stop", kind: "stop" }] });
     try {
       this.assertActive(abort.signal);
-      const content = await this.app.vault.cachedRead(file);
+      const content = reply?.content ?? await this.app.vault.cachedRead(file);
       if (!stripFrontmatter(content).trim()) {
         new Notice(`${file.basename} is empty.`);
         return { ok: true, message: "Empty" };
@@ -246,7 +252,10 @@ export class NoteFlows {
       if (failures) progress.fail(failures);
       const finished = TIDY_STEPS.filter((step) => tidy.finished.includes(step) || (tidy.pending[step] && !failed.has(step)));
       if (!proposal.rename && !proposal.frontmatter && !proposal.plan) {
-        if (finished.length > tidy.finished.length) await this.recordTidy(file, finished, content, abort.signal);
+        if (finished.length > tidy.finished.length) {
+          if (reply) await this.applyBatchTidy(file, content, proposal, acceptAll(proposal), finished, abort.signal);
+          else await this.recordTidy(file, finished, content, abort.signal);
+        }
         new Notice(failures ? `Tidy couldn't finish ${file.basename}.\n${failures}\nRun Tidy again to retry.` : `${file.basename} is already in good shape.`, failures ? 12000 : 6000);
         return failures ? { ok: false, message: failures } : { ok: true, message: "Already in good shape" };
       }
@@ -256,7 +265,8 @@ export class NoteFlows {
         : await this.choose<EnrichDecision>((resolve) => new EnrichReviewModal(this.app, proposal, resolve));
       if (!decision) return { ok: true, message: "Reviewed, no changes applied" };
       this.assertActive(abort.signal);
-      await this.applyEnrichDecision(file, content, proposal, decision, finished, abort.signal);
+      if (reply) await this.applyBatchTidy(file, content, proposal, decision, finished, abort.signal);
+      else await this.applyEnrichDecision(file, content, proposal, decision, finished, abort.signal);
       new Notice(failures ? `Applied selected changes to ${file.basename}. Some Tidy steps failed; run Tidy again to retry.` : `Tidied ${file.basename}.`, failures ? 12000 : 6000);
       return failures ? { ok: false, message: failures } : { ok: true, message: "Tidied" };
     } catch (e) {
@@ -267,6 +277,42 @@ export class NoteFlows {
     } finally {
       this.pending.delete(progress.id);
       progress.finish();
+    }
+  }
+
+  /** Check the submitted content and apply the accepted body and property changes in the same write. */
+  private async applyBatchTidy(file: TFile, content: string, proposal: EnrichProposal, decision: EnrichDecision, finished: TidyStep[], signal: AbortSignal): Promise<void> {
+    await saveEditedNote(this.app, file);
+    const updated = await this.app.vault.process(file, (current) => {
+      this.assertActive(signal);
+      this.ensureCurrentNote(file);
+      if (current !== content) throw new Error(BATCH_NOTE_CHANGED);
+      const reviewed = proposal.plan && decision.accepted.some(Boolean) ? applyPlan(current, proposal.plan, decision.accepted) : current;
+      const frontmatter = decision.frontmatter ? proposal.frontmatter : undefined;
+      if (!frontmatter && finished.length === 0) return reviewed;
+      const block = frontmatterBlock(reviewed);
+      const bom = reviewed.startsWith("\uFEFF") ? "\uFEFF" : "";
+      const eol = block?.eol ?? (reviewed.includes("\r\n") ? "\r\n" : "\n");
+      const yaml = parseDocument(block?.yaml ?? "");
+      if (yaml.errors.length > 0) throw new Error(yaml.errors[0]!.message);
+      if (frontmatter) {
+        const existing = yaml.toJS() as Record<string, unknown> | null;
+        yaml.set("tags", normalizeTags([...frontmatterTags(existing?.tags), ...frontmatter.addedTags]));
+        if (frontmatter.summary && !existing?.summary) yaml.set("summary", frontmatter.summary);
+      }
+      if (finished.length > 0) {
+        yaml.set(TIDY_STEPS_KEY, finished);
+        yaml.set(TIDY_HASH_KEY, tidyBodyHash(reviewed));
+      }
+      const properties = yaml.toString().replace(/\r?\n/g, eol);
+      return `${bom}---${eol}${properties}---${eol}${reviewed.slice(block?.end ?? bom.length)}`;
+    });
+    if (proposal.rename && decision.rename) {
+      const current = await this.app.vault.read(file);
+      this.assertActive(signal);
+      this.ensureCurrentNote(file);
+      if (current !== updated) throw new Error("This note changed before it could be renamed.");
+      await this.app.fileManager.renameFile(file, proposal.rename.to);
     }
   }
 

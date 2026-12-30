@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { requestUrlMock } = vi.hoisted(() => ({ requestUrlMock: vi.fn() }));
 vi.mock("obsidian", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), requestUrl: requestUrlMock }));
 
-import { App, clearNotices, getLastOpenedModal, getNoticeMessages, TFolder, type FakeElement } from "obsidian";
+import { App, clearNotices, getLastOpenedModal, getNoticeMessages, Platform, TFolder, type FakeElement } from "obsidian";
 import type ClaudeCompanionPlugin from "../../src/main";
+import * as webCapture from "../../src/research/webCapture";
 import { DEFAULT_SETTINGS, type PluginSettings } from "../../src/types";
 import { errored, MessageBatchesServer, succeeded, type SubmittedRequest } from "../fakes/messageBatches";
 import { buildPlugin } from "../fakes/plugin";
@@ -15,16 +16,16 @@ const BATCH = "utility-batch:msgbatch_1";
 const OPTIONS = { rename: false, frontmatter: true, links: false, lint: false, autoApply: true };
 const plugins: ClaudeCompanionPlugin[] = [];
 
-function rig(settings: Partial<PluginSettings> = {}, app = new App()) {
-  let saved = "";
+function rig(settings: Partial<PluginSettings> = {}, app = new App(), storage = { raw: "null" }) {
   Object.assign(app, { loadLocalStorage: () => null, saveLocalStorage: () => undefined });
   const plugin = buildPlugin({
     settings: { ...structuredClone(DEFAULT_SETTINGS), apiKey: KEY, model: "chat-model", utilityModel: "small-model", utilityBatchRuns: true, sourceInboxFolder: "Clippings", ...settings },
-    saveData: async (data: unknown) => { saved = JSON.stringify(data); },
+    loadData: async () => JSON.parse(storage.raw) as unknown,
+    saveData: async (data: unknown) => { storage.raw = JSON.stringify(data); },
   }, app);
   plugins.push(plugin);
   const record = () => plugin.activity.snapshot().records.find(({ id }) => id === BATCH);
-  return { app, plugin, record, saved: () => saved };
+  return { app, plugin, record, saved: () => storage.raw };
 }
 
 let server: MessageBatchesServer;
@@ -33,7 +34,13 @@ beforeEach(() => {
   requestUrlMock.mockReset().mockImplementation(server.handle);
   clearNotices();
 });
-afterEach(() => { for (const plugin of plugins.splice(0)) plugin.batchRuns().dispose(); });
+afterEach(() => {
+  for (const plugin of plugins.splice(0)) plugin.batchRuns().dispose();
+  Platform.isMobile = false;
+  Platform.isDesktop = true;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const about = (request: SubmittedRequest, text: string): boolean => JSON.stringify(request.params.messages).includes(text);
 const extracted = (title: string): string => JSON.stringify({ title, site: "Example", summary: `About ${title}.` });
@@ -43,6 +50,9 @@ const posts = (): number => server.calls.filter(({ method }) => method === "POST
 function clippings(app: App) {
   return ["First", "Second", "Third"].map((name) => app.vault.seed(`Clippings/${name}.md`, `${name} clip body.`));
 }
+
+const modalButton = (label: string) => (getLastOpenedModal()?.contentEl as unknown as FakeElement | undefined)
+  ?.querySelectorAll("button").find((button) => button.textContent === label);
 
 async function enrichAll(plugin: ClaudeCompanionPlugin): Promise<FakeElement> {
   const view = inboxView(plugin);
@@ -95,6 +105,91 @@ describe("whole-inbox enrichment in a batch", () => {
     expect(server.batches.size).toBe(0);
     expect((JSON.parse(second.saved()) as { utilityBatches: unknown }).utilityBatches).toEqual([]);
   });
+
+  it("restores a batch accepted during reload before saving new settings", async () => {
+    const storage = { raw: "null" };
+    const first = rig({}, new App(), storage);
+    const paths = clippings(first.app).map(({ path }) => path);
+    let markSent!: () => void;
+    let respond!: () => void;
+    const sent = new Promise<void>((resolve) => { markSent = resolve; });
+    const response = new Promise<void>((resolve) => { respond = resolve; });
+    requestUrlMock.mockImplementation(async (request: Parameters<typeof server.handle>[0]) => {
+      const reply = await server.handle(request);
+      if (typeof request !== "string" && request.method === "POST" && request.url.endsWith("/batches")) {
+        markSent();
+        await response;
+      }
+      return reply;
+    });
+    const submitting = first.plugin.batchRuns().start("enrich", paths);
+    await sent;
+    first.plugin.onunload();
+    const second = rig({}, first.app, storage);
+    const readData = vi.spyOn(second.plugin, "loadData");
+    const loading = second.plugin.loadSettings();
+    await Promise.resolve();
+    expect(readData).not.toHaveBeenCalled();
+    respond();
+    await Promise.all([submitting, loading]);
+    expect(second.plugin.batchRuns().waiting("enrich")).toEqual(new Set(paths));
+    second.plugin.settings.utilityModel = "new-model";
+    await second.plugin.persist();
+    expect(JSON.parse(storage.raw)).toMatchObject({ settings: { utilityModel: "new-model" }, utilityBatches: [{ id: "msgbatch_1" }] });
+  });
+
+  it.each(["Don't send", "Use Claude this session"])("reauthorizes malformed batch replies on mobile after restart (%s)", async (choice) => {
+    Platform.isMobile = true;
+    Platform.isDesktop = false;
+    const settings: Partial<PluginSettings> = { utilityBackend: "ollama", ollamaHost: "http://127.0.0.1:11434" };
+    const first = rig(settings);
+    const files = clippings(first.app);
+    const submitting = first.plugin.batchRuns().start("enrich", files.map(({ path }) => path));
+    await vi.waitFor(() => expect(modalButton("Use Claude this session")).toBeDefined());
+    modalButton("Use Claude this session")!.dispatchEvent({ type: "click" });
+    await submitting;
+    first.plugin.onunload();
+    server.finish("msgbatch_1", (entry) => succeeded(about(entry, "First clip body") ? "malformed" : extracted("Garden notes")));
+    const second = rig(settings, first.app);
+    second.plugin.batchRuns().restore((JSON.parse(first.saved()) as { utilityBatches: unknown }).utilityBatches);
+    const repaired = succeeded(extracted("Repaired clip")) as { message: object };
+    const repairs = vi.fn(async () => ({ status: 200, json: repaired.message }));
+    requestUrlMock.mockImplementation((request: Parameters<typeof server.handle>[0]) =>
+      typeof request !== "string" && request.url.endsWith("/v1/messages") ? repairs() : server.handle(request));
+
+    const checking = second.plugin.batchRuns().check();
+    await vi.waitFor(() => expect(modalButton("Don't send")).toBeDefined());
+    expect(repairs).not.toHaveBeenCalled();
+    modalButton(choice)!.dispatchEvent({ type: "click" });
+    await checking;
+    if (choice === "Don't send") {
+      expect(repairs).not.toHaveBeenCalled();
+      expect(await first.app.vault.read(files[0]!)).toBe("First clip body.");
+    } else {
+      expect(repairs).toHaveBeenCalledTimes(1);
+      expect(await first.app.vault.read(files[0]!)).toContain("Repaired clip");
+    }
+    expect(await first.app.vault.read(files[1]!)).toContain("source_enriched: true");
+  });
+
+  it("rejects a batch reply when the page read for a URL-only clip changes", async () => {
+    vi.stubGlobal("DOMParser", class {});
+    const capture = vi.spyOn(webCapture, "captureWebSource").mockResolvedValue({ markdown: "The original article." });
+    const { app, plugin, record } = rig();
+    const clipUrl = "https://example.com/garden";
+    const clip = app.vault.seed("Clippings/Garden.md", clipUrl);
+    const other = app.vault.seed("Clippings/Notes.md", "Notes about gardening.");
+    await plugin.batchRuns().start("enrich", [clip.path, other.path]);
+    expect(server.batches.get("msgbatch_1")?.some((entry) => about(entry, "The original article."))).toBe(true);
+
+    capture.mockResolvedValue({ markdown: "An unrelated replacement article." });
+    server.finish("msgbatch_1", () => succeeded(extracted("Original article notes")));
+    await plugin.batchRuns().check();
+
+    expect(await app.vault.read(clip)).toBe(clipUrl);
+    expect(await app.vault.read(other)).toContain("source_enriched: true");
+    expect(record()?.details[0]?.message).toContain("source content changed");
+  });
 });
 
 describe("folder tagging in a batch", () => {
@@ -134,5 +229,22 @@ describe("folder tagging in a batch", () => {
     await plugin.batchRuns().check();
     expect(await app.vault.read(notes[0]!)).toBe("Garden a.");
     expect(record()?.recovery.map(({ label }) => label)).toEqual(["Review results", "Discard batch"]);
+  });
+
+  it("leaves a note untouched if it changes while the batch review is open", async () => {
+    const { app, plugin, record } = rig();
+    const notes = ["a", "b"].map((name) => app.vault.seed(`Notes/${name}.md`, `Garden ${name}.`));
+    await tidyFolder(plugin, folder(notes), { ...OPTIONS, autoApply: false });
+    server.finish("msgbatch_1", () => succeeded(tagged));
+    const reviewing = plugin.batchRuns().recover(BATCH, "review-batch");
+    await vi.waitFor(() => expect(modalButton("Apply selected")).toBeDefined());
+    await app.vault.modify(notes[0]!, "A different body, from sync.");
+    modalButton("Apply selected")!.dispatchEvent({ type: "click" });
+    await vi.waitFor(() => expect(modalButton("Apply selected")).toBeDefined());
+    modalButton("Apply selected")!.dispatchEvent({ type: "click" });
+    await reviewing;
+    expect(await app.vault.read(notes[0]!)).toBe("A different body, from sync.");
+    expect(await app.vault.read(notes[1]!)).toContain("gardening");
+    expect(record()).toMatchObject({ failed: 1, succeeded: 1 });
   });
 });

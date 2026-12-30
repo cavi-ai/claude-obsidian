@@ -16,6 +16,7 @@ import { prepareSourceMarkdown } from "./sourceMarkdown";
 import type { WebCapture, WebCaptureResult } from "../research/webCapture";
 import { analyzeVideo, CHAPTER_MAP_SCHEMA, videoFields } from "../living/chapterMap";
 import { parseTranscript, transcriptLines, youtubeId, type Transcript } from "../living/transcript";
+import { fnv1aFingerprint, stableSerialize } from "../hashing";
 
 export interface EnrichDeps {
   app: App;
@@ -27,6 +28,9 @@ export interface EnrichDeps {
   now: () => string;
   /** Last-moment lifecycle gate: a completed model result may outlive the plugin. */
   assertActive?: () => void;
+  /** Batch checks on the prepared inputs and on the note inside the atomic write. */
+  inspectInputs?: (hash: string) => void;
+  assertOriginal?: (current: string) => void;
   /** Reads the source page when the shared note contains no article text. */
   captureWeb?: WebCapture | undefined;
   fetchTranscript?: ((url: string) => Promise<Transcript | null>) | undefined;
@@ -238,6 +242,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const author = byline ?? authorText(prefilled.channel) ?? account ?? authorText(page?.author);
   if (hasAuthor && author) prefilled.author = author;
   if (type === "video" && author) prefilled.channel ??= author;
+  deps.inspectInputs?.(fnv1aFingerprint(stableSerialize({ schema, content, pageBody, transcript, prefilled, derived })));
   if (transcript) {
     const title = typeof prefilled.title === "string" ? prefilled.title : capture.basename;
     const video = await enrichVideo(deps, transcript, title);
@@ -277,6 +282,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
       sourceFrontmatter(record, deps.baseTags, deps.resolveTags),
       (frontmatter, current) => {
         deps.assertActive?.();
+        deps.assertOriginal?.(current);
         const provenance = validateMergedSourceProvenance(frontmatter);
         const live = prepareSourceMarkdown(current);
         // Check the pre-merge note, including a changed url masked by source.

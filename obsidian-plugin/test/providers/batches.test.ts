@@ -254,6 +254,28 @@ describe("batch runs on the Message Batches endpoints", () => {
     runs.dispose();
   });
 
+  it("reserves overlapping notes before the first Create response", async () => {
+    const r = rig();
+    const runs = r.build();
+    let markStarted!: () => void;
+    let respond!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const response = new Promise<void>((resolve) => { respond = resolve; });
+    requestUrlMock.mockImplementationOnce(async (request: Parameters<typeof r.server.handle>[0]) => {
+      markStarted();
+      await response;
+      return r.server.handle(request);
+    });
+    const first = runs.start("tag", PATHS.slice(0, 2));
+    await started;
+    const second = await runs.start("tag", PATHS.slice(1));
+    respond();
+    expect((await first).waiting).toEqual(PATHS.slice(0, 2));
+    expect(second).toEqual({ handled: new Map(), waiting: [PATHS[1]], rest: [PATHS[2]] });
+    expect(r.server.batches.size).toBe(1);
+    runs.dispose();
+  });
+
   it.each<[string, Partial<PluginSettings>]>([
     ["the setting is off", { utilityBatchRuns: false }],
     ["the provider has no batches", { utilityBackend: "ollama", ollamaModel: "local" }],
@@ -276,7 +298,7 @@ describe("batch runs on the Message Batches endpoints", () => {
     const refused = await runs.start("enrich", PATHS);
     expect(refused).toMatchObject({ waiting: [], rest: [] });
     expect(refused.handled.get(PATHS[0]!)).toEqual({ ok: false, message: expect.stringContaining("Status 400") });
-    expect(r.record("utility-batch:submit:enrich")).toMatchObject({ state: "needs-attention", failed: 3 });
+    expect(r.activity.snapshot().records).toEqual([expect.objectContaining({ state: "needs-attention", failed: 3 })]);
     runs.dispose();
   });
 

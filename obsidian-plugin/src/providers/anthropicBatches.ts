@@ -60,8 +60,10 @@ export function anthropicBatches(io: AnthropicBatchIo): BatchCapability {
   const batchPath = (id: string): string => `/v1/messages/batches/${encodeURIComponent(id)}`;
   return {
     scope: io.scope,
-    submit: async (entries, accepted) => {
+    submit: async (entries, accepted, signal) => {
       for (const { group, body } of await createBodies(entries, io)) {
+        // A request already sent must still report its accepted ID after unload.
+        signal?.throwIfAborted();
         const batch = JSON.parse(await io.send("POST", "/v1/messages/batches", body)) as WireBatch;
         await accepted(batch.id, group);
       }

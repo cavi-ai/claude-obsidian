@@ -20,7 +20,7 @@ export function utilityModelItems(plugin: UtilityModelPlugin): SettingGroupItem[
           const id = plugin.settings.utilityModel;
           dropdown.selectEl.empty();
           dropdown.addOption("", "Same as chat model");
-          for (const model of distinctModels([...catalog().models(), { id, label: catalog().label(id) ?? id }])) dropdown.addOption(model.id, model.label);
+          for (const model of distinctModels([...catalog().models(true), { id, label: catalog().label(id) ?? id }])) dropdown.addOption(model.id, model.label);
           dropdown.setValue(id);
           status.setText(catalog().unavailable() ? "The model list could not be loaded." : "");
         };
@@ -33,7 +33,7 @@ export function utilityModelItems(plugin: UtilityModelPlugin): SettingGroupItem[
           });
         });
         const refresh = (): void => {
-          void catalog().refresh().then(() => { if (!disposed) fill(); });
+          void catalog().refresh(true).then(() => { if (!disposed) fill(); });
         };
         const unsubscribe = plugin.onSettingsChanged(() => {
           fill();

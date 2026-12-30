@@ -12,6 +12,14 @@ import { ProviderError, type Provider } from "./types";
 export type BatchJobId = "enrich" | "tag";
 export type BatchOptions = Record<string, boolean>;
 export type BatchOutcome = { ok: boolean; message: string };
+export const BATCH_NOTE_CHANGED = "This note changed after it was submitted. The result was not applied.";
+
+interface BatchNote {
+  path: string;
+  hash: string;
+  /** Includes inputs from outside the note, such as the page read for an empty clip. */
+  inputHash?: string;
+}
 
 /** The work one batch does for each of its notes. */
 export interface BatchJob {
@@ -22,13 +30,13 @@ export interface BatchJob {
   /** The note's current text; rejects when it cannot be read. */
   read(path: string): Promise<string>;
   /** The request a note needs, or its outcome when it needs none. */
-  prepare(path: string, content: string, options: BatchOptions, selection: ProviderSelection): Promise<{ request: BufferedCompletionInput } | { outcome: BatchOutcome }>;
+  prepare(path: string, content: string, options: BatchOptions, selection: ProviderSelection): Promise<{ request: BufferedCompletionInput; inputHash?: string } | { outcome: BatchOutcome }>;
   /** The note already carries this work. */
   finished(content: string, options: BatchOptions): boolean;
   /** Applying asks the user, so it waits until they open the review. */
   needsReview(options: BatchOptions): boolean;
   /** Writes the reply to the note. `selection` is the provider and model that answered. */
-  apply(path: string, reply: string, options: BatchOptions, selection: ProviderSelection): Promise<BatchOutcome>;
+  apply(path: string, reply: string, options: BatchOptions, selection: ProviderSelection, content: string, inputHash?: string): Promise<BatchOutcome>;
   /** Called before results are applied; the returned function runs after the last one. */
   begin?(): () => void;
 }
@@ -41,7 +49,7 @@ export interface BatchRun {
   job: BatchJobId;
   options: BatchOptions;
   /** By custom id: the note and a fingerprint of the text that was sent. */
-  notes: Record<string, { path: string; hash: string }>;
+  notes: Record<string, BatchNote>;
   /** Set once its results are no longer needed; the record stays until the provider confirmed the delete. */
   closing?: "discard" | "applied";
 }
@@ -89,10 +97,18 @@ export class BatchRuns {
   /** The provider instance that last reported a batch; a later 404 from the same one means the batch is gone. */
   private readonly seenBy = new Map<string, Provider>();
   private readonly failures: Record<BatchJobId, Map<string, string>> = { enrich: new Map(), tag: new Map() };
+  private readonly preparing: Record<BatchJobId, Set<string>> = { enrich: new Set(), tag: new Set() };
+  private readonly shutdown = new AbortController();
   private timer: number | null = null;
-  private disposed = false;
 
-  constructor(private deps: BatchRunsDeps) {}
+  constructor(private deps: BatchRunsDeps, private readonly submissions = new Set<Promise<void>>()) {}
+
+  private get disposed(): boolean { return this.shutdown.signal.aborted; }
+
+  /** A new instance loads data only after the previous instance has recorded in-flight acceptances. */
+  async waitForSubmissions(): Promise<void> {
+    await Promise.allSettled(this.submissions);
+  }
 
   enabled(): boolean {
     return this.deps.enabled();
@@ -100,7 +116,10 @@ export class BatchRuns {
 
   /** Notes of a job whose results have not been applied yet. */
   waiting(job: BatchJobId): Set<string> {
-    return new Set(this.runs.filter((run) => run.job === job && !run.closing).flatMap((run) => Object.values(run.notes).map(({ path }) => path)));
+    return new Set([
+      ...this.preparing[job],
+      ...this.runs.filter((run) => run.job === job && !run.closing).flatMap((run) => Object.values(run.notes).map(({ path }) => path)),
+    ]);
   }
 
   /** Why the last batch of a job in this session left a note as it was. */
@@ -124,7 +143,7 @@ export class BatchRuns {
   }
 
   dispose(): void {
-    this.disposed = true;
+    this.shutdown.abort();
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
   }
@@ -132,21 +151,33 @@ export class BatchRuns {
   /** Submits the notes as a batch when the setting is on and the utility provider offers batches. */
   async start(jobId: BatchJobId, paths: string[], options: BatchOptions = {}): Promise<BatchStart> {
     const handled = new Map<string, BatchOutcome>();
+    if (this.disposed) return { handled, waiting: [], rest: [] };
     if (!this.enabled()) return { handled, waiting: [], rest: paths };
     const pending = this.waiting(jobId);
     const waiting = paths.filter((path) => pending.has(path));
-    const fresh = paths.filter((path) => !pending.has(path));
+    const fresh = [...new Set(paths)].filter((path) => !pending.has(path));
     for (const path of fresh) this.failures[jobId].delete(path);
+    if (fresh.length < 2) return { handled, waiting, rest: fresh };
+    const reserved = this.preparing[jobId];
+    for (const path of fresh) reserved.add(path);
+    try {
+      return await this.submit(jobId, options, fresh, handled, waiting);
+    } finally {
+      for (const path of fresh) reserved.delete(path);
+    }
+  }
+
+  private async submit(jobId: BatchJobId, options: BatchOptions, fresh: string[], handled: BatchStart["handled"], waiting: string[]): Promise<BatchStart> {
     const oneAtATime = (rest: string[]): BatchStart => ({ handled, waiting, rest });
-    if (fresh.length < 2) return oneAtATime(fresh);
     // Without a usable provider the one-at-a-time run reports the reason for each note.
     const selection = await this.deps.selection().catch(() => null);
+    if (this.disposed) return oneAtATime([]);
     const batches = selection?.provider.batches;
     if (!selection || !batches) return oneAtATime(fresh);
 
     const job = this.deps.jobs[jobId];
     const activity = this.deps.activity();
-    const activityId = activity.start({ id: `${ACTIVITY_PREFIX}submit:${jobId}`, kind: job.kind, title: `${job.title(fresh.length)}: preparing`, total: fresh.length });
+    const activityId = activity.start({ kind: job.kind, title: `${job.title(fresh.length)}: preparing`, total: fresh.length });
     const entries: BatchEntry[] = [];
     const notes: BatchRun["notes"] = {};
     for (const [index, path] of fresh.entries()) {
@@ -154,6 +185,7 @@ export class BatchRuns {
       activity.update(activityId, { currentItem: path, completed: index });
       try {
         const content = await job.read(path);
+        if (this.disposed) return oneAtATime([]);
         const step = await job.prepare(path, content, options, selection);
         if ("outcome" in step) {
           handled.set(path, step.outcome);
@@ -161,7 +193,7 @@ export class BatchRuns {
         }
         const customId = `note-${index + 1}`;
         entries.push({ customId, request: completionRequest(selection.model, step.request) });
-        notes[customId] = { path, hash: fnv1aFingerprint(content) };
+        notes[customId] = { path, hash: fnv1aFingerprint(content), ...(step.inputHash !== undefined ? { inputHash: step.inputHash } : {}) };
       } catch (error) {
         handled.set(path, { ok: false, message: errorMessage(error) });
       }
@@ -173,20 +205,22 @@ export class BatchRuns {
     if (entries.length < 2) {
       rest = [...unsent.values()];
     } else {
+      const submission = batches.submit(entries, async (id, accepted) => {
+        const run: BatchRun = {
+          id, scope: batches.scope, model: selection.model, job: jobId, options,
+          notes: Object.fromEntries(accepted.map(({ customId }) => [customId, notes[customId]!])),
+        };
+        for (const { customId } of accepted) {
+          waiting.push(notes[customId]!.path);
+          unsent.delete(customId);
+        }
+        this.runs.push(run);
+        if (!this.disposed) this.show(run);
+        await this.deps.persist();
+      }, this.shutdown.signal);
+      this.submissions.add(submission);
       try {
-        await batches.submit(entries, async (id, accepted) => {
-          const run: BatchRun = {
-            id, scope: batches.scope, model: selection.model, job: jobId, options,
-            notes: Object.fromEntries(accepted.map(({ customId }) => [customId, notes[customId]!])),
-          };
-          for (const { customId } of accepted) {
-            waiting.push(notes[customId]!.path);
-            unsent.delete(customId);
-          }
-          this.runs.push(run);
-          this.show(run);
-          await this.deps.persist();
-        });
+        await submission;
       } catch (error) {
         const status = statusOf(error);
         if (unsent.size === entries.length && (status === 404 || status === 405)) rest = [...unsent.values()];
@@ -194,8 +228,11 @@ export class BatchRuns {
           const message = providerFailureMessage(errorMessage(error), selection.provider.id, selection.endpoint);
           for (const path of unsent.values()) handled.set(path, { ok: false, message });
         }
+      } finally {
+        this.submissions.delete(submission);
       }
     }
+    if (this.disposed) return oneAtATime([]);
     for (const [path, { ok, message }] of handled) if (!ok) this.failures[jobId].set(path, message);
     this.reportHandled(activityId, job, handled);
     this.schedule();
@@ -211,6 +248,7 @@ export class BatchRuns {
 
   /** Runs a batch activity's action; false when the action is not a batch's own. */
   async recover(activityId: string, actionId: string): Promise<boolean> {
+    if (this.disposed) return false;
     const run = this.runs.find(({ id }) => activityId === ACTIVITY_PREFIX + id);
     if (!run || ![CHECK.id, REVIEW.id, DISCARD.id, DELETE.id, REMOVE.id].includes(actionId)) return false;
     if (actionId === REMOVE.id) {
@@ -288,11 +326,13 @@ export class BatchRuns {
 
   /** Deletes a batch at the provider, canceling it first while it is processing, and then drops its record. */
   private async close(run: BatchRun, provider: Provider, batches: BatchCapability): Promise<void> {
+    if (this.disposed) return;
     const activity = this.deps.activity();
     const activityId = this.show(run, "Deleting the batch at the provider", []);
     let canceling = false;
     try {
       const status = await batches.status(run.id);
+      if (this.disposed) return;
       this.seenBy.set(run.id, provider);
       if (status !== "ended") {
         canceling = true;
@@ -300,7 +340,6 @@ export class BatchRuns {
         this.show(run, "Stopping the batch. It is deleted at the provider once it has ended.");
         return;
       }
-      if (this.disposed) return;
       await batches.delete(run.id);
     } catch (error) {
       if (statusOf(error) === 404 && this.seenBy.get(run.id) !== provider) {
@@ -316,7 +355,7 @@ export class BatchRuns {
         return;
       }
     }
-    // An unloaded instance must not write its state over the next one's.
+    // A new instance can reconcile an in-flight delete when it checks the batch.
     if (this.disposed) return;
     await this.drop(run);
   }
@@ -372,14 +411,15 @@ export class BatchRuns {
     return true;
   }
 
-  private async applyOne(run: BatchRun, job: BatchJob, note: { path: string; hash: string }, result: { text: string } | { error: string } | undefined, selection: ProviderSelection): Promise<BatchOutcome> {
+  private async applyOne(run: BatchRun, job: BatchJob, note: BatchNote, result: { text: string } | { error: string } | undefined, selection: ProviderSelection): Promise<BatchOutcome> {
     try {
       const content = await job.read(note.path);
+      this.shutdown.signal.throwIfAborted();
       if (job.finished(content, run.options)) return { ok: true, message: "Already done" };
       if (!result) return { ok: false, message: "The batch returned no result for this note." };
       if ("error" in result) return { ok: false, message: result.error };
-      if (fnv1aFingerprint(content) !== note.hash) return { ok: false, message: "This note changed after it was submitted. The result was not applied." };
-      return await job.apply(note.path, result.text, run.options, selection);
+      if (fnv1aFingerprint(content) !== note.hash) return { ok: false, message: BATCH_NOTE_CHANGED };
+      return await job.apply(note.path, result.text, run.options, selection, content, note.inputHash);
     } catch (error) {
       return { ok: false, message: errorMessage(error) };
     }
@@ -447,5 +487,6 @@ function isBatchRun(raw: unknown): raw is BatchRun {
     && (raw.job === "enrich" || raw.job === "tag")
     && (raw.closing === undefined || raw.closing === "discard" || raw.closing === "applied")
     && isRecord(raw.options) && Object.values(raw.options).every((value) => typeof value === "boolean")
-    && isRecord(raw.notes) && Object.values(raw.notes).every((note) => isRecord(note) && typeof note.path === "string" && typeof note.hash === "string");
+    && isRecord(raw.notes) && Object.values(raw.notes).every((note) => isRecord(note) && typeof note.path === "string" && typeof note.hash === "string"
+      && (note.inputHash === undefined || typeof note.inputHash === "string"));
 }

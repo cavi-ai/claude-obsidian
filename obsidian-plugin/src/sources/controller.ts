@@ -12,7 +12,8 @@ import { applySourceFrontmatter } from "./frontmatterMerge";
 import { prepareSourceMarkdown, SourcePropertiesError } from "./sourceMarkdown";
 import { extractResearchSourceEnrichment } from "../research/enrichSource";
 import type { WebCapture } from "../research/webCapture";
-import type { BufferedCompletionInput } from "../providers/router";
+import { BATCH_NOTE_CHANGED } from "../providers/batchRuns";
+import type { BufferedCompletionInput, ProviderSelection as ResolvedSelection } from "../providers/router";
 
 export interface FileRef {
   path: string;
@@ -31,10 +32,12 @@ interface ProviderSelection {
   endpoint?: string;
 }
 
-/** Runs enrichment on a chosen selection with its model calls routed through `answer`; `send` makes the call. */
+/** Runs enrichment against the submitted note and inspects its prepared model inputs. */
 interface EnrichVia {
   selection: ProviderSelection;
-  answer: (input: BufferedCompletionInput, send: () => Promise<string>) => Promise<string>;
+  original: string;
+  inspectInputs: (hash: string) => void;
+  answer: (input: BufferedCompletionInput) => Promise<string>;
 }
 
 /** Stops an enrichment at its first model call, before anything is written. */
@@ -202,24 +205,43 @@ export class SourceEnrichmentController {
   }
 
   /** The first model request enriching a file would send, or the outcome when the file needs none. */
-  async firstEnrichRequest(file: FileRef, selection: ProviderSelection): Promise<{ request: BufferedCompletionInput } | EnrichRunOutcome> {
+  async firstEnrichRequest(file: FileRef, original: string, selection: ProviderSelection): Promise<{ request: BufferedCompletionInput; inputHash: string } | EnrichRunOutcome> {
+    let inputHash: string | undefined;
     try {
-      return await this.enrichFile(file, false, "manual", { selection, answer: (input) => Promise.reject(new FirstRequest(input)) }, `first-request:${file.path}`);
+      return await this.enrichFile(file, false, "manual", {
+        selection,
+        original,
+        inspectInputs: (hash) => { inputHash = hash; },
+        answer: (input) => Promise.reject(new FirstRequest(input)),
+      }, `first-request:${file.path}`);
     } catch (error) {
-      if (error instanceof FirstRequest) return { request: error.input };
+      if (error instanceof FirstRequest && inputHash !== undefined) return { request: error.input, inputHash };
       throw error;
     }
   }
 
-  /** Enriches a file with the reply to its first request; any later request goes to the selection now. */
-  enrichWithReply(file: FileRef, reply: string, selection: ProviderSelection): Promise<EnrichRunOutcome> {
+  /** Replays the batch reply and gets current-session approval for any follow-up. */
+  enrichWithReply(file: FileRef, reply: string, selection: ResolvedSelection, original: string, inputHash: string | undefined): Promise<EnrichRunOutcome> {
+    const generation = this.deps.utilityLifecycleGeneration();
     let first = true;
     return this.enrichFile(file, false, "manual", {
       selection,
-      answer: (_input, send) => {
-        if (!first) return send();
-        first = false;
-        return Promise.resolve(reply);
+      original,
+      inspectInputs: (hash) => {
+        if (hash !== inputHash) throw new Error("The source content changed after submission. Retry enrichment from the Source Inbox.");
+      },
+      answer: async (input) => {
+        if (first) {
+          first = false;
+          return reply;
+        }
+        const approved = await this.deps.router().utilitySelection();
+        this.deps.assertUtilityLifecycleActive(generation);
+        if (approved.provider.id !== selection.provider.id || approved.endpoint !== selection.endpoint) {
+          throw new Error("The batch provider is no longer selected for utility work. Retry enrichment from the Source Inbox.");
+        }
+        const repairSelection = { ...approved, model: selection.model };
+        return (await this.deps.router().completeResolved(repairSelection, input)).text;
       },
     });
   }
@@ -330,7 +352,7 @@ export class SourceEnrichmentController {
   private async performEnrichFile(file: FileRef, notify = true, trigger: "manual" | "automatic" = "manual", via?: EnrichVia): Promise<EnrichRunOutcome> {
     const sizeFailure = this.mobileSourceSizeFailure(file);
     if (sizeFailure) return sizeFailure;
-    const content = file.extension === "md" ? await this.deps.vault.cachedRead(file.path) : "";
+    const content = via?.original ?? (file.extension === "md" ? await this.deps.vault.cachedRead(file.path) : "");
     if (!shouldEnrich({ path: file.path, ext: file.extension, content, inboxFolder: this.deps.settings().sourceInboxFolder, recentlyWritten: this.enrichRecentlyWritten })) {
       return { status: "skipped", reason: `${file.basename} is not eligible for source enrichment.` };
     }
@@ -453,6 +475,12 @@ export class SourceEnrichmentController {
           : { kind: "datafile" as const, path: file.path, basename: file.basename, ext: file.extension, content: raw };
       selection = via?.selection ?? await this.deps.router().utilitySelection();
       const enrichDeps = this.buildEnrichDeps(selection, lifecycleGeneration, via?.answer);
+      if (via) {
+        enrichDeps.inspectInputs = via.inspectInputs;
+        enrichDeps.assertOriginal = (current) => {
+          if (current !== via.original) throw new Error(BATCH_NOTE_CHANGED);
+        };
+      }
       const res = await enrichCapture(enrichDeps, capture);
       this.deps.enrichDiagnostics().log("write-done", { path: res.file.path });
       this.deps.assertUtilityLifecycleActive(lifecycleGeneration);
@@ -533,8 +561,7 @@ export class SourceEnrichmentController {
           ...(opts?.responseSchema ? { responseFormat: "json" as const, responseSchema: opts.responseSchema } : {}),
           ...(opts?.disableThinking ? { thinking: { type: "disabled" as const } } : {}),
         };
-        const send = async (): Promise<string> => (await router.completeResolved(selection, input)).text;
-        const text = await (answer ? answer(input, send) : send());
+        const text = answer ? await answer(input) : (await router.completeResolved(selection, input)).text;
         this.deps.enrichDiagnostics().log("response-received", { chars: text.length });
         return text;
       },
