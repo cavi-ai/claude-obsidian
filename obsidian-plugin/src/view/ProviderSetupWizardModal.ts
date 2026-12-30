@@ -27,11 +27,10 @@ import type { ProviderRouter, CliBackendId } from "../providers/router";
 import type { ProviderStatus } from "../providers/types";
 import { sanitizeEndpointForDisplay } from "../providers/endpointPolicy";
 import { OllamaProvider } from "../providers/ollama";
-import { ollamaModelSource } from "../providers/ollamaModels";
 import type { SecretStore } from "../secrets/store";
 import type { PluginSettings } from "../types";
 import { modelSelection, resolveModelId } from "../claude/models";
-import { ModelCatalog, type ModelCatalogs } from "../models/catalog";
+import type { ModelCatalogs } from "../models/catalog";
 import { CHOOSE_MODEL } from "./chat/modelCatalog";
 import { cliModelChoices } from "./cliModelChoices";
 
@@ -356,13 +355,14 @@ export class ProviderSetupWizardModal extends Modal {
         const key = cliModelSettingKey(id);
         const currentVal = st.cliModelDraft[id] ?? deps.settings()[key];
         const sel = makeSel(body, `${b.label} model`, "cc-wizard-model-select", cliModelChoices([], currentVal, b.label), currentVal, (v) => { st.cliModelDraft[id] = v; });
-        void p?.listModels?.().then((m) => {
+        const catalog = deps.modelCatalogs()[id];
+        void catalog.refresh().then(() => {
           if (st.closed || st.step !== 2 || st.selected !== id) return;
           sel.empty();
           const valNow = st.cliModelDraft[id] ?? deps.settings()[key];
-          for (const ch of cliModelChoices(m, valNow, b.label)) sel.createEl("option", { text: ch.label, attr: { value: ch.id } });
+          for (const ch of cliModelChoices(catalog.models(), valNow, b.label)) sel.createEl("option", { text: ch.label, attr: { value: ch.id } });
           sel.value = valNow;
-        }).catch(() => undefined);
+        });
       }
     } else if (probe?.problem) {
       statusEl.setText(cliNotReadyText(b, probe));
@@ -469,10 +469,8 @@ export class ProviderSetupWizardModal extends Modal {
     makeBtn(footer, "cc-wizard-detect", "Detect models", () => {
       runAction(statusEl, "Detecting Ollama models…", async () => {
         const host = typedHost();
-        const catalog = new ModelCatalog({ source: ollamaModelSource(() => host, () => deps.detectOllamaModels?.(host) ?? new OllamaProvider(host, "").listChatModels()) });
-        await catalog.refresh();
+        const models = await (deps.detectOllamaModels?.(host) ?? new OllamaProvider(host, "").listChatModels()).catch((): string[] => []);
         if (st.closed || host !== typedHost()) return;
-        const models = catalog.models().map(({ id }) => id);
         renderModel(models);
         if (!models.length) {
           fail(statusEl, "No models detected. Start Ollama (`ollama serve`) and pull a chat model.");

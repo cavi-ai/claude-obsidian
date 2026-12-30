@@ -121,6 +121,12 @@ describe("OpenAICompatProvider — stream", () => {
 });
 
 describe("OpenAICompatProvider — embed + models", () => {
+  it("asks for an embedding model instead of sending a request without one", async () => {
+    requestUrlMock.mockReset();
+    await expect(new OpenAICompatProvider("http://x", "m", "").embed(" ", ["a"])).rejects.toThrow(/^No embedding model selected/);
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
   it("returns one vector per input", async () => {
     requestUrlMock.mockResolvedValue({ status: 200, json: { data: [{ embedding: [0.1] }, { embedding: [0.2] }] } });
     const out = await new OpenAICompatProvider("http://x", "m", "").embed("emb-model", ["a", "b"]);

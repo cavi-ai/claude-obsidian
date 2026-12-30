@@ -161,7 +161,7 @@ removes the cached model.
 **Ollama embedding model**; the index is not built until you do. On mobile, use a reachable LAN or remote server; localhost points to the phone.
 
 **OpenAI-compatible endpoint** — embeds against the endpoint configured under
-*Local models*, using its embedding model.
+*Local models*. Pick the model under **Endpoint embedding model**; the index is not built until you do.
 
 The built-in embedding worker uses WASM on mobile to limit peak memory use, and WebGPU or WASM on desktop. On-device chat uses WebGPU with quantized ONNX exports; neither worker uses native MLX or Android LiteRT. Arctic XS is the mobile recommendation because it has the smallest download and vector dimensions in this catalog. Download size is not peak runtime memory, and retrieval quality depends on the vault.
 

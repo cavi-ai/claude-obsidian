@@ -184,22 +184,16 @@ export function semanticItems(ctx: SemanticItemsContext): SettingGroupItem[] {
           const cur = plugin.settings.openaiCompatEmbeddingModel;
           // Always show the current selection; the endpoint's models are added
           // asynchronously below.
-          if (cur) dd.addOption(cur, cur);
-          else dd.addOption("", "Not set — pick one once detected");
+          dd.addOption(cur, cur || `${CHOOSE_MODEL}…`);
           dd.setValue(cur).onChange(async (v) => {
             plugin.settings.openaiCompatEmbeddingModel = v.trim();
             await plugin.saveSettings();
             plugin.semantic().invalidateIndexer();
           });
-          void plugin
-            .router()
-            .openaiCompat.listModels()
-            .then((models) => {
-              for (const m of models) if (m !== cur) dd.addOption(m, m);
-            })
-            .catch(() => {
-              /* Endpoint not reachable — leave just the current value. */
-            });
+          const catalog = plugin.modelCatalogs().custom;
+          void catalog.refresh().then(() => {
+            for (const { id, label } of catalog.models()) if (id !== cur) dd.addOption(id, label);
+          });
         });
       },
     },

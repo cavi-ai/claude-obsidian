@@ -4,6 +4,7 @@ import { MessageAccumulator, refusalDetails } from "../claude/messageAccumulator
 import { parseSseChunk, extractApiError, type SseParseResult } from "../claude/sse";
 import { withCacheControl } from "../claude/cache";
 import { effortWithThinkingOff, UNREPORTED, type ModelCapabilities } from "../models/catalog";
+import { withinRequestLimit } from "../models/requestLimit";
 import { type CompletionRequest, type Provider, type ProviderStatus, type ServerToolName, ProviderError, RequestNotSentError, isAbort } from "./types";
 import { RefusalError } from "./refusal";
 import { systemWithSchema } from "./schemaPrompt";
@@ -342,7 +343,7 @@ export class AnthropicProvider implements Provider {
   async listModels(): Promise<unknown> {
     const auth = this.auth();
     if (!auth) throw new ProviderError("No Anthropic credential set.");
-    const res = await requestUrl({ url: modelsUrl(auth), method: "GET", headers: this.headers(auth), throw: false });
+    const res = await withinRequestLimit(requestUrl({ url: modelsUrl(auth), method: "GET", headers: this.headers(auth), throw: false }));
     if (res.status < 200 || res.status >= 300) throw new ProviderError(extractApiError(res.text, res.status), res.status);
     return res.json;
   }
@@ -366,7 +367,7 @@ export class AnthropicProvider implements Provider {
     }
     try {
       // Minimal 1-token ping to the selected model.
-      const res = await requestUrl({
+      const res = await withinRequestLimit(requestUrl({
         url: messagesUrl(auth),
         method: "POST",
         headers: this.headers(auth),
@@ -384,7 +385,7 @@ export class AnthropicProvider implements Provider {
           auth,
         ),
         throw: false,
-      });
+      }));
       if (res.status >= 200 && res.status < 300) return { ok: true, detail: `Connected — ${how} works${billing}.` };
       return { ok: false, detail: extractApiError(res.text, res.status) };
     } catch (err) {

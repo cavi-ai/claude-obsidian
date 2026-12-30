@@ -142,7 +142,7 @@ describe("OllamaProvider without a chosen model", () => {
   });
 
   it("asks for an embedding model", async () => {
-    await expect(provider().embed(" ", ["text"])).rejects.toThrow(/^No Ollama embedding model selected/);
+    await expect(provider().embed(" ", ["text"])).rejects.toThrow(/^No embedding model selected/);
     expect(requestUrlMock).not.toHaveBeenCalled();
   });
 
