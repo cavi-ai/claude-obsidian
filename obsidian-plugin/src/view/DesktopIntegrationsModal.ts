@@ -189,10 +189,9 @@ export class DesktopIntegrationsModal extends Modal {
       if (!node) install.createDiv({ cls: "cc-desktop-integration-state is-needed", text: NODE_MISSING });
       for (const record of installerHosts()) {
         const { host } = record.install;
-        const version = detected.find((entry) => entry.host === host)?.version;
-        const release = state.agentInstalled?.[host];
+        const { version, installed, agentVersion } = detected.find((entry) => entry.host === host) ?? {};
         const cliStatus = version ? `CLI ${version}` : "CLI not found";
-        const done = release ? ` · obsidian-agent ${release} ${record.install.note ? "staged" : "installed"}` : "";
+        const done = installed ? ` · obsidian-agent ${agentVersion ? `${agentVersion} ` : ""}${record.install.note ? "staged" : "installed"}` : "";
         install.createDiv({
           cls: `cc-desktop-integration-state ${done ? "is-ready" : ""}`.trim(),
           text: `${record.label} installer · ${cliStatus}${done}`,

@@ -15,8 +15,8 @@ import {
   type DesktopPlatform,
   type ProbeResult,
 } from "./desktop";
-import { NODE_MISSING, parseInstallPreview, releaseFilePath, type AgentInstallInspection, type AgentInstallPreview, type AgentRelease, type AgentReleaseRevision, type InstallerHost } from "./agentInstaller";
-import { hostInstall, installerHost, installerHosts } from "./hosts";
+import { INSTALL_RECORD, NODE_MISSING, isManifest, manifestVersion, parseInstallPreview, recordedFiles, releaseFilePath, type AgentHostInspection, type AgentInstallInspection, type AgentInstallPreview, type AgentRelease, type AgentReleaseRevision, type InstallerHost } from "./agentInstaller";
+import { hostInstall, installerHost, installerHosts, type InstallerInstall } from "./hosts";
 import type { ManagedProcessPort } from "../build/desktopExecutor";
 import { createNodeCliRuntime, type CliRuntime } from "../cli/runtime";
 import {
@@ -432,9 +432,29 @@ export class DesktopRuntime {
     const find = async (binary: string) => (await this.options.locate?.(binary)) ?? null;
     const [node, hosts] = await Promise.all([
       find("node"),
-      Promise.all(installerHosts().map(async ({ chat, install }) => ({ host: install.host, version: (await find(chat.binary))?.version ?? null }))),
+      Promise.all(installerHosts().map(async ({ chat, install }) => {
+        const [found, agent] = await Promise.all([find(chat.binary), this.inspectAgentFolder(install)]);
+        return { host: install.host, version: found?.version ?? null, ...agent };
+      })),
     ]);
     return { node: node !== null, hosts };
+  }
+
+  /** Installed means the host's folder holds the installer's record and every file it names. */
+  private async inspectAgentFolder({ host, folder }: InstallerInstall): Promise<Pick<AgentHostInspection, "installed" | "agentVersion">> {
+    const read = (path: string) => this.options.fs.read([this.options.homeDir.replace(/[\\/]+$/, ""), ...folder, ...path.split("/")].join(this.separator()));
+    try {
+      const record = await read(INSTALL_RECORD);
+      const files = record === null ? [] : recordedFiles(host, record);
+      const bodies = await Promise.all(files.map(read));
+      if (files.length === 0 || bodies.includes(null)) return { installed: false };
+      const manifest = bodies[files.findIndex(isManifest)];
+      const agentVersion = manifest ? manifestVersion(manifest) : undefined;
+      return { installed: true, ...(agentVersion ? { agentVersion } : {}) };
+    } catch (e) {
+      console.debug("Claude Companion: obsidian-agent install record read failed", e);
+      return { installed: false };
+    }
   }
 
   async previewAgentInstall(host: InstallerHost, approve: (release: AgentReleaseRevision) => Promise<boolean>, signal: AbortSignal): Promise<AgentInstallPreview | null> {

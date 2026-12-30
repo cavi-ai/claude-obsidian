@@ -37,7 +37,7 @@ export interface SessionMeta extends Omit<SessionFile, "path"> {
 
 /** One host's sessions: which ones ran in a vault, and what happened in each. */
 export interface SessionReader {
-  list(vaultPath: string): Promise<SessionMeta[]>;
+  list(vaultPath: string, onWarning?: (message: string) => void): Promise<SessionMeta[]>;
   read(session: SessionMeta): Promise<SessionDigest>;
 }
 

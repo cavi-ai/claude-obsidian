@@ -41,6 +41,8 @@ export interface MarketplaceInstall {
 export interface InstallerInstall {
   route: "installer";
   host: InstallerHost;
+  /** The folder the installer writes to, as path segments under the home folder. */
+  folder: readonly string[];
   plan(input: InstallerInput): CommandSpec[];
   /** Set when the installer only stages the package: what activates it. */
   note?: string;
@@ -98,6 +100,7 @@ export const AGENT_HOSTS: readonly HostRecord[] = [
     install: {
       route: "installer",
       host: "codex",
+      folder: ["plugins", "obsidian-agent"],
       plan: installerPlan("codex", codexBackend.label),
       note: "Staging does not activate the plugin: install it in Codex from the CAVI marketplace or a Codex marketplace you configured.",
     },
@@ -118,7 +121,7 @@ export const AGENT_HOSTS: readonly HostRecord[] = [
       build: opencodeConfig,
       instructions: "Merge into ~/.config/opencode/opencode.json. Replace any existing obsidian-vault entry.",
     },
-    install: { route: "installer", host: "opencode", plan: installerPlan("opencode", opencodeBackend.label) },
+    install: { route: "installer", host: "opencode", folder: [".config", "opencode"], plan: installerPlan("opencode", opencodeBackend.label) },
     sessions: {
       source: "Asks the installed OpenCode for its sessions.",
       async open({ vaultPath, cliRuntime }) {
@@ -134,7 +137,7 @@ export const AGENT_HOSTS: readonly HostRecord[] = [
     chat: agyBackend,
     bridge: { host: "agy", configFile: CLI_HOST_CONFIG_FILES.agy },
     snippet: { position: 3, build: antigravityCommand },
-    install: { route: "installer", host: "agy", plan: installerPlan("agy", agyBackend.label) },
+    install: { route: "installer", host: "agy", folder: [".gemini", "config", "plugins", "obsidian-agent"], plan: installerPlan("agy", agyBackend.label) },
   },
   {
     id: "gemini-cli",
