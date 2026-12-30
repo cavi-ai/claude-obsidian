@@ -18,6 +18,14 @@ describe("resolveSettings", () => {
     expect(resolveSettings({ utilityBackend: "ollama", ollamaModel: "mistral" } as never)).toEqual(DEFAULT_SETTINGS);
   });
 
+  it("asks for automatic enrichment approval if its utility backend was never saved", () => {
+    const settings = { sourceCaptureConsent: "allow", sourceEnrichOnCreate: true } as const;
+    expect(resolveSettings({ settings }).sourceCaptureConsent).toBe("ask");
+    expect(resolveSettings({ settings: { ...settings, utilityBackend: "ollama" } }).sourceCaptureConsent).toBe("allow");
+    expect(resolveSettings({ settings: { ...settings, utilityBackend: "claude" } }).sourceCaptureConsent).toBe("allow");
+    expect(resolveSettings({ settings: { ...settings, sourceCaptureConsent: "deny" } }).sourceCaptureConsent).toBe("deny");
+  });
+
   it("takes every value from its own key", () => {
     const s = resolveSettings({ settings: { semanticEnabled: true, context: { activeNote: false } } as never });
     expect(s.semanticEnabled).toBe(true);

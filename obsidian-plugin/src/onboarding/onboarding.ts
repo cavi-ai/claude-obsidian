@@ -51,7 +51,9 @@ export class Onboarding {
     const pathOf = (fileName: string): string => normalizePath(`${folder}/${fileName}`);
     let created = 0;
     for (const w of planSeed((fileName) => this.app.vault.getAbstractFileByPath(pathOf(fileName)) !== null)) {
-      await this.app.vault.create(pathOf(w.fileName), w.content);
+      const path = pathOf(w.fileName);
+      if (this.app.vault.getAbstractFileByPath(path)) continue;
+      await this.app.vault.create(path, w.content);
       created++;
     }
     const result = await this.deps.ontology()?.load();

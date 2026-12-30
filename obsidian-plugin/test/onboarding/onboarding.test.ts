@@ -162,6 +162,25 @@ describe("Onboarding ontology", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it("continues seeding when a schema arrives during an earlier write", async () => {
+    const { onboarding, app, settings, ontology } = setup();
+    const sourcePath = `${settings.ontologyFolder}/source.md`;
+    const sourceContent = seedFiles().find((file) => file.fileName === "source.md")!.content + "\nSynced notes\n";
+    const create = app.vault.create.bind(app.vault);
+    vi.spyOn(app.vault, "create").mockImplementationOnce(async (path, content) => {
+      const file = await create(path, content);
+      await create(sourcePath, sourceContent);
+      return file;
+    });
+
+    await onboarding.seedOntology();
+
+    const source = app.vault.getFiles().find((file) => file.path === sourcePath)!;
+    expect(await app.vault.read(source)).toBe(sourceContent);
+    expect(app.vault.getFiles()).toHaveLength(seedFiles().length);
+    expect(ontology!.load).toHaveBeenCalledTimes(1);
+  });
+
   it("debounces reloads and drops the pending one on dispose", async () => {
     vi.useFakeTimers();
     const { onboarding, ontology } = setup();

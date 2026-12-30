@@ -20,6 +20,14 @@ const records: ResearchRecord[] = [
 ];
 
 describe("renderResearchRecord", () => {
+  it("ignores capture-like comments and fenced examples in source notes", () => {
+    const source = { path: "Sources/Vault.md", title: "Vault", type: "research-source", project: "Projects/P", sourceKind: "vault" } as const;
+    const note = renderResearchRecord(source) + "\n<!-- cavi:capture-review -->\n\n" +
+      "```md\n<!-- cavi:capture version=1 chars=4 -->\ntext\n<!-- cavi:capture:end -->\n```\n";
+    expect(parseRendered(source.path, note)).toEqual({ record: source, issues: [] });
+    expect(parseRendered(source.path, renderResearchRecord(source) + "\n<!-- cavi:capture-review -->\n").issues).toEqual([]);
+  });
+
   it("treats captures outside the canonical encoding as explicitly untrusted", () => {
     const common = { title: "S", type: "research-source", project: "[[Projects/P]]", source_kind: "vault", content_fingerprint: "sha256:spoofed" };
     const unencoded = parseResearchRecord({ path: "Sources/Unencoded.md", frontmatter: common, body: "# Research source\n\n<!-- cavi:capture:start -->\nprefix <!-- cavi:capture:end --> suffix\n<!-- cavi:capture:end -->" });
