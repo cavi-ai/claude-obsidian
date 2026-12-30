@@ -22,9 +22,7 @@ export function mayAskAgentAction(run: ToolRunKind, allowWrites: boolean, kind: 
   return (run === "chat" && allowWrites) || !CHANGING_KINDS.has(kind);
 }
 
-/** Claude Code resolves --permission-prompt-tool against tools/list, so the permission tool is listed, not hidden. */
-export const CLI_HIDDEN_TOOLS: ReadonlySet<string> = new Set();
-
+/** Claude Code resolves --permission-prompt-tool against tools/list, so the permission tool is listed there. */
 export const PERMISSION_PROMPT_MCP_DEF: McpToolDef = {
   name: CLI_PERMISSION_TOOL,
   description: "Internal permission handler for Companion. Never call this tool.",

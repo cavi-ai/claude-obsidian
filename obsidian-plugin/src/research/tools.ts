@@ -11,14 +11,6 @@ import type { AdapterWork } from "../discovery/types";
 /** Resolve a Zotero item key into bibliographic metadata (undefined when unconfigured or missing). */
 export type ZoteroResolve = (itemKey: string) => Promise<AdapterWork | undefined>;
 
-/** Legacy call names accepted by MCP dispatch, each running its canonical tool, but omitted from discovery. */
-export const RESEARCH_TOOL_ALIASES: Readonly<Record<string, string>> = {
-  research_evidence_create: "research_evidence_capture",
-  research_outline_create: "research_outline_generate",
-};
-
-export const HIDDEN_RESEARCH_TOOL_ALIASES: ReadonlySet<string> = new Set(Object.keys(RESEARCH_TOOL_ALIASES));
-
 type Repository = Pick<ResearchRepository, "loadProject" | "createProject" | "importSource" | "createEvidence" | "reviewEvidence" | "updateEvidenceLocator" | "reviewClaim" | "createClaim" | "linkClaimEvidence" | "createOutline" | "loadDraftSections">;
 type Args = Record<string, unknown>;
 
@@ -90,10 +82,9 @@ export class ResearchTools {
     return this.records().map(advertise);
   }
 
-  /** The record a call name runs, resolving legacy aliases; undefined for an unknown name. */
+  /** The record a call name runs; undefined for an unknown name. */
   record(name: string): ToolRecord | undefined {
-    const canonical = RESEARCH_TOOL_ALIASES[name] ?? name;
-    return this.records().find((record) => record.def.name === canonical);
+    return this.records().find((record) => record.def.name === name);
   }
 
   async call(name: string, args: Args): Promise<string> {

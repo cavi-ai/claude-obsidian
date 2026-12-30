@@ -12,8 +12,8 @@ const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(
 /** Only a private server reads this process's environment, which carries the vault server config. */
 const RUN = ["run", "--format", "json", "--standalone"];
 
-/** Later entries win: every plugin off, then OpenCode's own back on. */
-const BUILT_IN_PLUGINS = ["-*", "opencode.*"];
+/** Blocks every plugin that is not built in; the user's choice of built-in plugins stands. */
+const PLUGIN_POLICY = [{ action: "plugin.use", resource: "*", effect: "deny" }];
 
 const TOOL_PREFIX = `${CLI_MCP_SERVER}_`;
 
@@ -41,7 +41,7 @@ function opencodePrompt(input: CliArgvInput | CliCompletionArgvInput): string {
 export function opencodeEnv(input: CliArgvInput): Record<string, string> {
   const { url, token } = parseMcpConfig(input.mcpConfigJson);
   return configEnv({
-    plugins: BUILT_IN_PLUGINS,
+    policies: PLUGIN_POLICY,
     mcp: { servers: { [CLI_MCP_SERVER]: { type: "remote", url, headers: { Authorization: `Bearer ${token}` }, oauth: false, codemode: false } } },
     // A non-interactive run rejects any call that asks; the bridge confirms writes itself (bridgeTools).
     permissions: [{ action: `${TOOL_PREFIX}*`, resource: "*", effect: "allow" }],
@@ -129,6 +129,6 @@ export const opencodeBackend: CliBackend = {
   stdinPrompt: (input) => (input.message !== undefined ? opencodePrompt(input) : null),
   completionStdinPrompt: opencodePrompt,
   env: opencodeEnv,
-  completionEnv: () => configEnv({ plugins: BUILT_IN_PLUGINS }),
+  completionEnv: () => configEnv({ policies: PLUGIN_POLICY }),
   parseLine: parseOpencodeLine,
 };

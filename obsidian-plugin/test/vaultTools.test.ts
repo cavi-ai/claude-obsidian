@@ -53,10 +53,6 @@ describe("research tools", () => {
       "research_claim_link",
       "research_outline_generate",
     ]);
-    for (const name of ["research_evidence_create", "research_outline_create"]) {
-      expect(readNames).not.toContain(name);
-      expect(writeNames).not.toContain(name);
-    }
   });
 
   it("creates a project and imports a metadata-only source through the public route", async () => {
@@ -80,7 +76,7 @@ describe("research tools", () => {
 
   it("rejects research mutations when MCP writes are disabled", async () => {
     await expect(tools(false).vt.call("research_claim_create", { project: "P/Project.md", title: "C", proposition: "x" })).rejects.toThrow(/disabled/);
-    for (const name of ["research_evidence_create", "research_outline_create"]) {
+    for (const name of ["research_evidence_capture", "research_outline_generate"]) {
       await expect(tools(false).vt.call(name, {})).rejects.toThrow(/disabled/);
     }
   });
@@ -656,7 +652,7 @@ describe("note_create with ontology", () => {
     expect(props).not.toHaveProperty("properties");
   });
 
-  it("keeps legacy behavior when no ontology is wired", async () => {
+  it("creates untyped notes when no ontology is wired", async () => {
     const app = new App();
     const vt = new VaultTools(app as never, { allowWrites: true, defaultFolder: "Claude", ontology: () => null });
     const msg = await vt.call("note_create", {
@@ -1139,7 +1135,7 @@ describe("PR-5.1 bounded reads, slicing, schema fix, and profiles", () => {
     const app = new App();
     app.vault.seed("Clips/New.md", "# New\nagentic memory\n", { frontmatter: { curation_status: "inbox" } });
     app.vault.seed("Clips/Good.md", "# Good\nagentic memory\n", { frontmatter: { curation_status: "promoted" } });
-    app.vault.seed("Clips/Legacy.md", "# Legacy\nagentic memory\n");
+    app.vault.seed("Clips/Untyped.md", "# Untyped\nagentic memory\n");
     const vt = new VaultTools(app as never, { allowWrites: false, defaultFolder: "Claude" });
 
     const def = vt.definitions().find((d) => d.name === "vault_search");

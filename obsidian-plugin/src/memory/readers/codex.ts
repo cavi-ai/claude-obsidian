@@ -1,5 +1,6 @@
 // Sessions recorded by Codex: one rollout JSONL file per thread under
-// <Codex home>/sessions/YYYY/MM/DD. Pure: the file system is injected.
+// <Codex home>/sessions/YYYY/MM/DD, which Codex later compresses to .jsonl.zst.
+// Pure: the file system is injected.
 
 import { isRecord } from "../../records";
 import type { SessionMeta, SessionReader } from "../sessions";
@@ -11,6 +12,8 @@ export interface RolloutFiles {
   firstLine(path: string): Promise<string>;
   read(path: string): Promise<string>;
   mtimeMs(path: string): Promise<number>;
+  /** Why the file cannot be read on this computer; null when it can. */
+  unreadable(path: string): string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -110,12 +113,18 @@ export function digestCodexRollout(jsonl: string): SessionDigest {
 
 export function codexSessionReader(files: RolloutFiles, root: string): SessionReader {
   return {
-    async list(vaultPath) {
+    async list(vaultPath, onWarning) {
       const paths = await files.list(root);
       const newest = new Map<string, SessionMeta>();
+      let warning: string | null = null;
       for (let i = 0; i < paths.length; i += SCAN_BATCH) {
         // Rollouts can disappear or become unreadable after enumeration.
         await Promise.allSettled(paths.slice(i, i + SCAN_BATCH).map(async (path) => {
+          const unreadable = files.unreadable(path);
+          if (unreadable) {
+            warning ??= unreadable;
+            return;
+          }
           if (!vaultThread(await files.firstLine(path), vaultPath)) return;
           const [text, mtimeMs] = await Promise.all([files.read(path), files.mtimeMs(path)]);
           const { sessionId: id = path, model, gitBranch, cwd, startedAt, prose } = digestCodexRollout(text);
@@ -127,6 +136,7 @@ export function codexSessionReader(files: RolloutFiles, root: string): SessionRe
           });
         }));
       }
+      if (warning) onWarning?.(warning);
       return [...newest.values()];
     },
     async read(session) {

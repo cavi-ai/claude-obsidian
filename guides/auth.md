@@ -150,33 +150,30 @@ running when usage runs out — see [local-models.md](local-models.md).
 
 ## Where credentials are stored
 
-The CLI backends keep their sign-in credentials outside Companion. On **Obsidian
-1.11.5 and later**, every credential Companion does hold — the API key,
-the OAuth token, the custom-endpoint key, the Zotero and Brave Search keys, the
-MCP bridge token, and the two cloud tokens — goes into your device's encrypted
-secret storage. None of them is written to the vault, so none of them rides vault
-sync. Obsidian's store relies on the operating system for that encryption; on
-Linux it needs kwallet, kwallet5, kwallet6, or gnome-libsecret installed.
+The CLI backends keep their sign-in credentials outside Companion. Every
+credential Companion does hold — the API key, the OAuth token, the custom-endpoint
+key, the Zotero and Brave Search keys, the MCP bridge token, and the two cloud
+tokens — goes into your device's encrypted secret storage. None of them is written
+to the vault, so none of them rides vault sync. Obsidian's store relies on the
+operating system for that encryption; on Linux it needs kwallet, kwallet5,
+kwallet6, or gnome-libsecret installed.
 
-On **earlier versions** there is no encrypted store, so credentials stay in this
-vault's plugin data (`data.json`) and sync wherever the vault syncs.
-
-On 1.11.5 and later, Companion confirms each credential by reading it back before
-removing it from `data.json`. A store that refuses the write — no keyring on
-Linux, or any backend failure — leaves the credential in `data.json` rather than
-dropping it from both places, and settings says so in a callout at the top of the
+Companion confirms each credential by reading it back before removing it from
+`data.json`. A store that refuses the write — no keyring on Linux, or any backend
+failure — leaves the credential in `data.json` rather than dropping it from both
+places, and settings says so in a callout at the top of the
 tab. You never lose a key to a storage backend that isn't there.
 
-Updating to 1.11.5 or later moves any credential already sitting in `data.json` into
-secret storage and blanks it there. That move does not un-leak a copy that
-already synced or was committed — **rotate anything that was in a synced vault**.
-Companion says the same thing once, after the migration runs.
+A credential held in `data.json` moves into secret storage, and is blanked in the
+file, the next time Companion loads and the store accepts it. That move does not
+un-leak a copy that already synced or was committed — **rotate anything that was
+in a synced vault**. Companion says the same thing once, after the move.
 
 ## Key safety
 
 - Credentials are never logged.
 - They leave your device only in requests to Anthropic, or to the gateway you configured.
 - The API-key and token fields render as password inputs, so the settings tab is safe to screen-share.
-- The [MCP bridge](claude-code-bridge.md) token also honours `OBSIDIAN_COMPANION_MCP_TOKEN`, which keeps it out of plugin data on any Obsidian version.
+- The [MCP bridge](claude-code-bridge.md) token also honours `OBSIDIAN_COMPANION_MCP_TOKEN`, which keeps it out of plugin data.
 
 See [faq.md](faq.md) for what else does and doesn't leave your machine.

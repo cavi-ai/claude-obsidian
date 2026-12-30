@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bridgeTools, CLI_HIDDEN_TOOLS, cliAllowedTools, mayAskAgentAction, parsePermissionPromptArgs, permissionPromptResult, WRITE_DECLINED_RESULT } from "../../src/cli/bridgeTools";
+import { bridgeTools, cliAllowedTools, mayAskAgentAction, parsePermissionPromptArgs, permissionPromptResult, WRITE_DECLINED_RESULT } from "../../src/cli/bridgeTools";
 import { toolAccess, type ToolRunKind } from "../../src/agent/toolAccess";
 import type { McpToolDef } from "../../src/mcp/protocol";
 import type { ToolUseBlock } from "../../src/providers/types";
@@ -68,7 +68,6 @@ describe("bridgeTools with a permission prompt (Claude Code)", () => {
     expect(harness("plan", true).names()).toEqual(["vault_search", "note_read", "permission_prompt"]);
     expect(harness("propose", true).names()).toEqual(["vault_search", "note_read", "propose_note_edit", "permission_prompt"]);
     expect(harness("off", true).names()).toEqual(["permission_prompt"]);
-    expect(CLI_HIDDEN_TOOLS.size).toBe(0);
   });
 
   it("routes the permission prompt to confirmWrite, propose_note_edit to review, and a chat write to the vault", async () => {

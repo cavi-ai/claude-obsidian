@@ -22,7 +22,6 @@ describe("ResearchTools", () => {
   it("defines compact read/audit tools and write-gated research mutations", () => {
     const names = new ResearchTools(repository() as never).definitions().map(({ name }) => name);
     expect(names).toEqual(expect.arrayContaining(["research_project_create", "research_source_import", "research_project_read", "research_evidence_capture", "research_evidence_review", "research_claim_create", "research_claim_link", "research_audit", "research_outline_generate"]));
-    expect(names).not.toEqual(expect.arrayContaining(["research_evidence_create", "research_outline_create"]));
   });
 
   it("declares the conditional title requirement of research_source_import in its schema", () => {
@@ -34,15 +33,15 @@ describe("ResearchTools", () => {
     ]);
   });
 
-  it.each(["research_evidence_capture", "research_evidence_create"])("dispatches %s to evidence creation", async (name) => {
+  it("dispatches research_evidence_capture to evidence creation", async () => {
     const repo = repository();
-    await new ResearchTools(repo as never).call(name, { project: "P/Project.md", source: "P/Sources/S.md", title: "E", excerpt: "x" });
+    await new ResearchTools(repo as never).call("research_evidence_capture", { project: "P/Project.md", source: "P/Sources/S.md", title: "E", excerpt: "x" });
     expect(repo.createEvidence).toHaveBeenCalledWith(expect.objectContaining({ reviewState: "proposed" }));
   });
 
-  it.each(["research_outline_generate", "research_outline_create"])("dispatches %s to outline creation", async (name) => {
+  it("dispatches research_outline_generate to outline creation", async () => {
     const repo = repository();
-    await new ResearchTools(repo as never).call(name, { project: "P/Project.md", claims: ["P/Claims/C.md"] });
+    await new ResearchTools(repo as never).call("research_outline_generate", { project: "P/Project.md", claims: ["P/Claims/C.md"] });
     expect(repo.createOutline).toHaveBeenCalledWith("P/Project.md", ["P/Claims/C.md"]);
   });
 
@@ -235,18 +234,18 @@ describe("ResearchTools", () => {
     [{ project: "P/Project.md", source: "P/Sources/S.md", title: "E", excerpt: "x", review_state: "invented" }, "review state"],
   ])("refuses invalid evidence input before repository mutation", async (args, message) => {
     const repo = repository();
-    await expect(new ResearchTools(repo as never).call("research_evidence_create", args)).rejects.toThrow(new RegExp(message, "i"));
+    await expect(new ResearchTools(repo as never).call("research_evidence_capture", args)).rejects.toThrow(new RegExp(message, "i"));
     expect(repo.createEvidence).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["research_evidence_create", { project: " ", source: "S", title: "E", excerpt: "x" }],
-    ["research_evidence_create", { project: "P", source: "S", title: "E", excerpt: "x", locator_kind: "line" }],
+    ["research_evidence_capture", { project: " ", source: "S", title: "E", excerpt: "x" }],
+    ["research_evidence_capture", { project: "P", source: "S", title: "E", excerpt: "x", locator_kind: "line" }],
     ["research_claim_create", { project: "P", title: "C", proposition: "x", confidence: "certain" }],
     ["research_claim_create", { project: "P", title: "C", proposition: "x", supports: "E" }],
     ["research_claim_create", { project: "P", title: "C", proposition: "x", supports: [" "] }],
     ["research_claim_link", { project: "P", claim: "C", evidence: "E", relation: "mentions" }],
-    ["research_outline_create", { project: "P", claims: ["C", 4] }],
+    ["research_outline_generate", { project: "P", claims: ["C", 4] }],
   ])("rejects malformed %s input before any repository mutation", async (name, args) => {
     const repo = repository();
     await expect(new ResearchTools(repo as never).call(name, args)).rejects.toThrow();
@@ -258,7 +257,7 @@ describe("ResearchTools", () => {
 
   it("delegates evidence creation and lets the repository enforce project source membership", async () => {
     const repo = repository();
-    await new ResearchTools(repo as never).call("research_evidence_create", { project: "P/Project.md", source: "Other/S.md", title: "E", excerpt: "x" });
+    await new ResearchTools(repo as never).call("research_evidence_capture", { project: "P/Project.md", source: "Other/S.md", title: "E", excerpt: "x" });
     expect(repo.createEvidence).toHaveBeenCalledWith(expect.objectContaining({ source: "Other/S.md", reviewState: "proposed" }));
   });
 

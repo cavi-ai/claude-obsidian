@@ -219,7 +219,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mobile built-in embeddings use WASM to reduce memory pressure during indexing.
 - Mobile index capacity includes vectors, note text, and metadata; oversized rebuilds retain the saved index.
 - Repeated rebuild requests share the active run.
-- Local-model documentation directs users to inference inside Obsidian and identifies the separate native app as legacy.
+- Local-model documentation directs users to inference inside Obsidian instead of the separate native app.
 
 ## [0.45.0] — 2026-10-13
 
@@ -1095,9 +1095,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Settings loading is covered.** The `data.json` merge moved out of `main.ts`
-  into `resolveSettings()`, with tests for the legacy flat shape, the
+  into `resolveSettings()`, with tests for the flat shape, the
   pre-`utilityBackend` and pre-engine migrations, and a full settings-tab render
-  against a migrated legacy config.
+  against a migrated config.
 - **End-to-end settings coverage.** A Playwright suite drives real Obsidian
   through the settings tab, and the harness can seed a real `data.json` instead
   of only the pristine one a fresh install writes.
@@ -1198,7 +1198,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   acted as few-shot examples, so one artifact made every later turn an artifact;
   older assistant turns now send an elided placeholder while the latest stays
   intact for edit follow-ups. Settings saved before 0.12.1 that still carry the
-  legacy "prefer producing an artifact" system prompt are migrated to the
+  "prefer producing an artifact" system prompt are migrated to the
   current default; customized prompts are untouched.
 
 ## [0.20.0] — 2026-07-28
@@ -1662,7 +1662,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Built-in embeddings — semantic search everywhere.** A bundled
   transformers.js worker embeds notes locally on desktop *and* mobile (no
-  Ollama required; Ollama remains available as an engine choice, with legacy
+  Ollama required; Ollama remains available as an engine choice, with
   index migration and an explicit model download step). Semantic + keyword
   hybrid search now works cross-platform.
 - **Vault ontology (phase 1, dormant by default).** Schema notes define typed
@@ -1910,7 +1910,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Session-memory frontmatter** uses a snake_case schema (`session_id`, `source`,
   `git_branch`, `started_at`, `input_tokens`, …). Notes captured by 0.6.0 are migrated
-  in place on re-capture (the writer still matches the legacy `claude-session` key).
+  in place on re-capture (the writer still matches the `claude-session` key).
 
 ## [0.6.0] — 2026-06-03
 
