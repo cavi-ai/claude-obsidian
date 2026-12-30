@@ -69,11 +69,13 @@ const SETTING_TIERS: Record<keyof PluginSettings, SettingsTier> = {
   selectionActionEnabled: "advanced",
   agentMaxIterations: "advanced",
   agentAutoContinue: "advanced",
+  agentProgressNotes: "advanced",
   standingOrdersEnabled: "basic",
   webSearchEnabled: "advanced",
   webSearchEngine: "advanced",
   braveSearchApiKey: "advanced",
   webFetchEnabled: "advanced",
+  serverWebTools: "advanced",
   // The bridge's own page calls it an "optional advanced bridge" — "vault
   // tools connect" for a first-week user means the desktop-integrations flow.
   mcpEnabled: "advanced",

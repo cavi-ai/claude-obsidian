@@ -68,6 +68,13 @@ describe("requestChars", () => {
     const image: ApiMessage = { role: "user", content: [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }] };
     expect(requestChars({ system: "system", messages: [image] })).toBeNull();
   });
+
+  it("counts provider tool calls and skips samples with opaque tool results", () => {
+    const call: ApiMessage = { role: "assistant", content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: { query: "notes" } }] };
+    const result: ApiMessage = { role: "assistant", content: [{ type: "web_search_tool_result", tool_use_id: "s1", content: [{ encrypted_content: "opaque" }] }] };
+    expect(requestChars({ system: "", messages: [call] })).toBe("web_search".length + '{"query":"notes"}'.length);
+    expect(requestChars({ system: "", messages: [call, result] })).toBeNull();
+  });
 });
 
 describe("estimateTokensForChars", () => {

@@ -21,6 +21,8 @@ export interface ModelCapabilities {
   effortLevels: readonly string[];
   /** The request value that turns adaptive thinking off. */
   thinkingOff?: "disabled" | "between_tools";
+  /** Whether the provider can run web searches for the model itself; unset when it did not say. */
+  serverWebSearch?: boolean;
 }
 
 /** A model no provider described is sent the required fields only. */
@@ -165,6 +167,12 @@ export class ModelCatalog {
     return this.info(modelId)?.capabilities ?? UNREPORTED;
   }
 
+  /** Discover capabilities before a caller snapshots the request fields for a turn. */
+  async capabilitiesForRequest(modelId: string): Promise<ModelCapabilities> {
+    await this.refresh(true);
+    return this.capabilities(modelId);
+  }
+
   contextWindow(modelId: string): number | undefined {
     return this.info(modelId)?.contextWindow;
   }
@@ -266,7 +274,7 @@ function isStrings(value: unknown): value is string[] {
 
 function readCapabilities(raw: unknown): ModelCapabilities | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const { temperature, thinking, effortLevels, thinkingOff, alsoSupportsThinkingBudget } = raw as Record<string, unknown>;
+  const { temperature, thinking, effortLevels, thinkingOff, alsoSupportsThinkingBudget, serverWebSearch } = raw as Record<string, unknown>;
   if (typeof temperature !== "boolean" || typeof thinking !== "string" || !THINKING_MODES.includes(thinking)) return undefined;
   if (!isStrings(effortLevels)) return undefined;
   return {
@@ -275,6 +283,7 @@ function readCapabilities(raw: unknown): ModelCapabilities | undefined {
     effortLevels,
     ...(thinking === "adaptive" && alsoSupportsThinkingBudget === true ? { alsoSupportsThinkingBudget: true } : {}),
     ...(typeof thinkingOff === "string" && THINKING_OFF.includes(thinkingOff) ? { thinkingOff: thinkingOff as "disabled" | "between_tools" } : {}),
+    ...(typeof serverWebSearch === "boolean" ? { serverWebSearch } : {}),
   };
 }
 

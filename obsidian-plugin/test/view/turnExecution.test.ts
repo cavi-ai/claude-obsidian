@@ -382,6 +382,25 @@ describe("TurnExecution", () => {
     expect(prompt).toContain("Pinned note body");
   });
 
+  it.each([
+    ["partial text on a direct turn", false, "Partial", "The model declined this request (category: reasoning extraction). Declined. Select Regenerate to try again, or rephrase the question."],
+    ["no text on an agent turn", true, "", "The model declined this request (category: reasoning extraction). Declined. Rephrase the question and send it again, or pick another model."],
+  ])("shows a refusal notice for %s", async (_name, agent, text, notice) => {
+    const result: AgentTurnResult = { text, trace: [], refusal: { category: "reasoning_extraction", explanation: "Declined." } };
+    const h = createHarness({ settings: { agentModeEnabled: agent }, toolCapable: agent, agentResult: result, streamResult: result });
+    const notices: string[] = [];
+    let settled: AgentTurnResult | undefined;
+    h.deps.beginAssistantRender = () => (conversationId, turnService) => turnService.subscribe(conversationId, (message) => {
+      for (const event of message.kind === "replay" ? message.events : [message]) {
+        if (event.kind === "notice") notices.push(event.text);
+        if (event.kind === "done") settled = event.result;
+      }
+    });
+    await h.execution.run("Question");
+    expect(notices).toEqual([notice]);
+    expect(settled?.text).toBe(text);
+  });
+
   it("rolls back currentTurn, unregisters, interrupts, and notifies when setTurnContext throws", async () => {
     const h = createHarness();
     const unregisterSpy = vi.fn();

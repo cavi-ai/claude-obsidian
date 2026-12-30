@@ -106,7 +106,10 @@ function rig() {
     cliTurnRunner: m.cliTurnRunner,
     registerEvent: m.registerEvent,
     registerInterval: m.registerInterval,
-    modelCatalogs: () => ({ claude: { models: () => [{ id: "m", label: "M" }] }, "claude-cli": { models: () => [{ id: "c", label: "C" }] } }),
+    modelCatalogs: () => ({
+      claude: { models: () => [{ id: "m", label: "M" }], capabilitiesForRequest: async (model: string) => `capabilities of ${model}` },
+      "claude-cli": { models: () => [{ id: "c", label: "C" }] },
+    }),
     desktopIntegrations: () => ({ open: m.open }),
     views: () => ({ activateView: m.activateView, syncInboxBadge: m.syncInboxBadge }),
     shell: () => ({
@@ -283,6 +286,7 @@ describe("buildOrders", () => {
     await call("orders", "persist");
     expect(m.persist).toHaveBeenCalledTimes(1);
     expect(call("orders", "router")).toBe("router");
+    expect(await call("orders", "modelCapabilitiesForRequest", "m")).toBe("capabilities of m");
     const promptOpts = { agent: true };
     expect(call("orders", "composeSystemPrompt", promptOpts)).toBe("prompt");
     expect(m.composeSystemPrompt).toHaveBeenCalledWith(promptOpts);

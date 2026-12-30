@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { defaultChatControls, knobVisibility, shapeRequest, type ChatControls } from "../src/claude/chatControls";
+import { AnthropicProvider } from "../src/providers/anthropic";
+import { parseModelList } from "../src/claude/modelList";
+import type { AuthMode } from "../src/providers/auth";
 import { capsOf } from "./fakes/modelsApi";
 
 const ctl = (over: Partial<ChatControls>): ChatControls => ({ ...defaultChatControls("claude-opus-4-8"), ...over });
@@ -8,6 +11,66 @@ const shape = (over: Partial<ChatControls>, fallbackMaxTokens = 4096) => {
   const controls = ctl(over);
   return shapeRequest(controls, fallbackMaxTokens, capsOf(controls.model));
 };
+
+describe("progress notes in agent mode", () => {
+  /** A recorded `GET /v1/models` entry, cut to the fields the plugin reads. */
+  const recorded = {
+    data: [{
+      type: "model", id: "claude-opus-5-6", display_name: "Claude Opus 5.6", created_at: "2026-01-01T00:00:00Z", max_input_tokens: 1_000_000, max_tokens: 128_000,
+      capabilities: {
+        effort: { supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, xhigh: { supported: true }, max: { supported: true } },
+        thinking: { supported: true, types: { adaptive: { supported: true }, between_tools: { supported: false }, disabled: { supported: false }, enabled: { supported: false } } },
+      },
+    }],
+    has_more: false,
+  };
+  const caps = parseModelList(recorded)[0]!.capabilities!;
+  const agentShape = (over: Partial<ChatControls>, progressNotes = true) => shapeRequest(ctl({ model: "claude-opus-5-6", ...over }), 4096, caps, { progressNotes });
+
+  const realFetch = window.fetch;
+  afterEach(() => { window.fetch = realFetch; });
+  async function sent(shape: ReturnType<typeof shapeRequest>, mode: AuthMode = "apiKey") {
+    const calls: Array<{ body: { thinking?: unknown }; beta: string | undefined }> = [];
+    window.fetch = (async (_url: unknown, init?: RequestInit) => {
+      calls.push({ body: JSON.parse(init?.body as string) as { thinking?: unknown }, beta: (init?.headers as Record<string, string>)["anthropic-beta"] });
+      return new Response("", { status: 200 });
+    }) as typeof window.fetch;
+    const stream = async (_url: string, headers: Record<string, string>, body: string) => {
+      calls.push({ body: JSON.parse(body) as { thinking?: unknown }, beta: headers["anthropic-beta"] });
+      return { status: 200, errorBody: "" };
+    };
+    const provider = new AnthropicProvider({ mode, apiKey: "sk-ant-api-test", oauthToken: "sk-ant-oat-test", baseUrl: "" }, { capabilities: () => caps, streamTransport: { stream } });
+    await provider.stream({ system: "s", messages: [{ role: "user", content: "hi" }], model: "claude-opus-5-6", tools: [], ...shape }, { onText: () => undefined });
+    return calls[0]!;
+  }
+
+  it("asks for updates with their beta when the setting is on", async () => {
+    const { body, beta } = await sent(agentShape({}));
+    expect(body.thinking).toEqual({ type: "adaptive", display: "updates" });
+    expect(beta?.split(",")).toContain("thinking-display-updates-2026-08-18");
+  });
+
+  it("sends the beta next to the OAuth one", async () => {
+    const { beta } = await sent(agentShape({}), "oauthToken");
+    expect(beta?.split(",")).toEqual(expect.arrayContaining(["oauth-2025-04-20", "thinking-display-updates-2026-08-18"]));
+  });
+
+  it("keeps summarized reasoning when the user shows it", async () => {
+    const { body, beta } = await sent(agentShape({ thinking: true, showThinking: true }));
+    expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
+    expect(beta).toBeUndefined();
+  });
+
+  it("sends neither with the setting off", async () => {
+    const { body, beta } = await sent(agentShape({ thinking: true, showThinking: false }, false));
+    expect(body.thinking).toEqual({ type: "adaptive", display: "omitted" });
+    expect(beta).toBeUndefined();
+  });
+
+  it("leaves thinking off where the user turned it off", () => {
+    expect(shapeRequest(ctl({ model: "claude-haiku-5-5", thinking: false }), 4096, capsOf("claude-haiku-5-5"), { progressNotes: true }).thinking).toEqual({ type: "disabled" });
+  });
+});
 
 describe("shapeRequest — max tokens", () => {
   it("uses the per-message override when set, else the fallback", () => {

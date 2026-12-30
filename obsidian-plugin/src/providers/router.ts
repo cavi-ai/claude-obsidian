@@ -26,6 +26,7 @@ import {
   type UtilityRuntimeResolution,
 } from "./endpointPolicy";
 import { providerFailureMessage } from "./errorHints";
+import { RefusalError } from "./refusal";
 import type { ResearchModelStatus } from "../research/researchModel";
 
 export interface ProviderSelection {
@@ -114,6 +115,7 @@ function streamUntilAbort(provider: Provider, req: CompletionRequest, signal: Ab
         },
         onDone: (full) => finish(() => resolve(typeof full === "string" ? full : text)),
         onError: (error) => finish(() => reject(error)),
+        onRefusal: (details) => finish(() => reject(new RefusalError(details))),
         onTruncated: () => finish(() => reject(new Error("The model reply was cut short. Retry with a smaller selection."))),
       })
       .then(

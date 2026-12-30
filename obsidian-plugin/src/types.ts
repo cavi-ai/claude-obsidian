@@ -34,6 +34,8 @@ export interface ChatMessage {
    * Used to re-render tool chips on conversation replay; never sent to the model.
    */
   toolTrace?: ToolTraceEntry[];
+  /** Set when the model declined this turn: the exchange stays visible and later requests leave it out. */
+  refusal?: RefusalDetails;
 }
 
 /** One tool call as shown in the chat UI (not the wire format). */
@@ -200,6 +202,8 @@ export interface PluginSettings {
   agentMaxIterations: number;
   /** When a turn hits the iteration cap, continue it automatically (bounded chain). */
   agentAutoContinue: boolean;
+  /** Ask the Anthropic API for short notes between the tool calls of an agent turn. */
+  agentProgressNotes: boolean;
   /** Run prompt-template notes that carry a schedule or on_note trigger while Obsidian is open. */
   standingOrdersEnabled: boolean;
   /** Show a Notice + status-bar item when a turn finishes while its chat view is closed. */
@@ -212,6 +216,8 @@ export interface PluginSettings {
   braveSearchApiKey: string;
   /** Offer the web_fetch agent tool (reads one public page per explicit call). */
   webFetchEnabled: boolean;
+  /** On the Anthropic API, the provider runs whichever of the two web tools above are on, in chat and in standing orders. */
+  serverWebTools: boolean;
 
   // ----- MCP bridge (vault-as-MCP-server) -----
   /** Run a local MCP server exposing vault tools to Claude Code / Desktop. */
@@ -388,12 +394,14 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   selectionActionEnabled: true,
   agentMaxIterations: 10,
   agentAutoContinue: false,
+  agentProgressNotes: false,
   standingOrdersEnabled: true,
   notifyOnTurnComplete: true,
   webSearchEnabled: false,
   webSearchEngine: "duckduckgo",
   braveSearchApiKey: "",
   webFetchEnabled: false,
+  serverWebTools: false,
 
   mcpEnabled: false,
   mcpPort: 22360,
@@ -460,6 +468,12 @@ export function migrateSystemPrompt(value: string | undefined): string | undefin
   return value !== undefined && value.trim() === LEGACY_DEFAULT_SYSTEM_PROMPT ? DEFAULT_SETTINGS.systemPrompt : undefined;
 }
 
+/** Why a model declined a request; either field is null when the provider names none. */
+export interface RefusalDetails {
+  category: string | null;
+  explanation: string | null;
+}
+
 /** Streaming callbacks for a single Claude request. */
 export interface StreamHandlers {
   onText: (delta: string) => void;
@@ -469,10 +483,18 @@ export interface StreamHandlers {
   onUsage?: (usage: import("./usage/tokens").ReportedUsage) => void;
   /** Incremental extended-thinking text (Anthropic, when thinking is on). */
   onThinking?: (delta: string) => void;
+  /** A short note on what an agent turn is doing, written between tool calls (requested with `thinkingDisplay: "updates"`). */
+  onProgress?: (note: string) => void;
   /** A completed `tool_use` block streamed by the model (agent mode, Anthropic only). */
   onToolUse?: (block: import("./providers/types").ToolUseBlock) => void;
+  /** A tool the provider runs itself started, or finished when `result` is set. */
+  onServerTool?: (step: import("./providers/types").ServerToolStep) => void;
+  /** The finished message, once a stream has ended and before `onDone`; a buffered reply has none. */
+  onMessage?: (message: import("./providers/types").AssistantMessage) => void;
   /** Called when generation stopped at the output-token limit (response truncated). */
   onTruncated?: () => void;
+  /** The model declined the request. Called before `onDone`; text already streamed stays valid. */
+  onRefusal?: (details: RefusalDetails) => void;
   /** Final stop reason when the stream ends (e.g. "end_turn", "tool_use"). */
   onStopReason?: (reason: string) => void;
 }

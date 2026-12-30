@@ -2,8 +2,8 @@ import { TFile, type App } from "obsidian";
 import { CompanionNotice as Notice } from "../../notice";
 import type { ChatViewHost } from "./hosts";
 import type { ChatSession } from "./chatSession";
-import { providerTurnRunner, type AgentTurnDeps, type AgentTurnHandlers, type AgentTurnResult, type AgentTurnRunner } from "../../agent/loop";
-import { toAnthropicTools, executeTool, PROPOSE_EDIT_TOOL, truncateResult } from "../../agent/tools";
+import { awaitOrAbort, providerTurnRunner, type AgentTurnDeps, type AgentTurnHandlers, type AgentTurnResult, type AgentTurnRunner } from "../../agent/loop";
+import { toAnthropicTools, executeTool, PROPOSE_EDIT_TOOL, truncateResult, withServerWebTools } from "../../agent/tools";
 import { toolAccess } from "../../agent/toolAccess";
 import { parseExternalToolName } from "../../mcp/external";
 import { WriteConfirmModal } from "../WriteConfirmModal";
@@ -49,13 +49,14 @@ export class TurnRunners {
    * the DOM, so the view (attached or not) renders from the ChatTurnService
    * event stream.
    */
-  streamTurn(
+  async streamTurn(
     target: "claude" | "local",
     apiMessages: ApiMessage[],
     handlers: AgentTurnHandlers,
     signal: AbortSignal,
     localOverride?: { provider: Provider; model: string },
   ): Promise<AgentTurnResult> {
+    if (signal.aborted) return { text: "", trace: [], aborted: true };
     const router = this.plugin.router();
     const overrides = this.deps.turnOverrides();
     const controls = this.chat.controls;
@@ -65,20 +66,24 @@ export class TurnRunners {
     // fallback attempt, whichever local backend the router found reachable.
     const local = onClaude ? undefined : localOverride ?? router.chatProvider();
     const provider = onClaude ? router.anthropic : local!.provider;
+    const recordUsage = this.usageRecorder(provider.id);
     const model = onClaude
       ? (overrides.model ?? (controls.model || resolveModelId(this.plugin.settings.model, this.plugin.settings.customModel)))
       : local!.model;
-    const caps = onClaude ? this.plugin.modelCatalogs().claude.capabilities(model) : UNREPORTED;
+    const reported = onClaude ? await awaitOrAbort(this.plugin.modelCatalogs().claude.capabilitiesForRequest(model), signal) : undefined;
+    if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
+    const caps = reported?.value ?? UNREPORTED;
     const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps);
 
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ project: this.chat.project, compact: provider.id === "device" }),
       messages: apiMessages,
       model,
+      ...(onClaude ? { modelCapabilities: caps } : {}),
       ...shape,
       signal,
     };
-    return streamAttempt(provider, request, this.measured(provider.id, request, handlers, this.usageRecorder(provider.id)), signal);
+    return streamAttempt(provider, request, this.measured(provider.id, request, handlers, recordUsage), signal);
   }
 
   private usageRecorder(providerId: Provider["id"]): UsageRecorder | undefined {
@@ -113,17 +118,26 @@ export class TurnRunners {
     signal: AbortSignal,
     conversationId?: string,
   ): Promise<AgentTurnResult> {
+    if (signal.aborted) return { text: "", trace: [], aborted: true };
     const { provider, model: providerModel } = this.plugin.router().chatProvider();
     const recordUsage = this.usageRecorder(provider.id);
     const overrides = this.deps.turnOverrides();
     const model = overrides.model ?? providerModel;
-    const shapedFor = provider.id === "anthropic" || provider.id === "claude-cli" ? model : this.chat.controls.model;
-    const shape = shapeRequest(this.chat.controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, this.plugin.modelCatalogs().claude.capabilities(shapedFor));
+    const onAnthropic = provider.id === "anthropic";
+    const controls = this.chat.controls;
     const run = this.chat.mode.run;
+    const catalog = this.plugin.modelCatalogs().claude;
+    const reported = onAnthropic ? await awaitOrAbort(catalog.capabilitiesForRequest(model), signal) : undefined;
+    if (reported?.aborted || signal.aborted) return { text: "", trace: [], aborted: true };
+    const caps = reported?.value ?? catalog.capabilities(provider.id === "claude-cli" ? model : controls.model);
+    const shape = shapeRequest(controls, overrides.maxTokens ?? this.plugin.settings.maxTokens, caps, {
+      progressNotes: onAnthropic && this.plugin.settings.agentProgressNotes,
+    });
     const externalTools = run === "chat" ? await this.plugin.externalMcpTools().catch(() => []) : [];
     if (signal.aborted) return { text: "", trace: [], aborted: true };
     const vaultDefs = this.plugin.agentTools().definitions();
     const access = toolAccess(run, vaultDefs);
+    const offered = access.offered([...toAnthropicTools(vaultDefs), PROPOSE_EDIT_TOOL, ...externalTools]);
 
     const request: CompletionRequest = {
       system: this.plugin.composeSystemPrompt({ agent: true, plan: run === "plan", project: this.chat.project }),
@@ -131,7 +145,8 @@ export class TurnRunners {
       model,
       ...shape,
       signal,
-      tools: access.offered([...toAnthropicTools(vaultDefs), PROPOSE_EDIT_TOOL, ...externalTools]),
+      ...(onAnthropic ? { modelCapabilities: caps } : {}),
+      ...(onAnthropic && this.plugin.settings.serverWebTools ? withServerWebTools(offered, caps) : { tools: offered }),
     };
 
     const deps: AgentTurnDeps = {

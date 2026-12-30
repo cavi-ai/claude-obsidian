@@ -25,7 +25,7 @@ export function estimateTokensForChars(charCount: number, charsPerToken = DEFAUL
   return Math.ceil(charCount / charsPerToken);
 }
 
-/** The characters a request sends as text; null when it carries media, whose tokens do not follow its characters. */
+/** The characters a request sends as text, or null when it includes media or opaque provider data. */
 export function requestChars({ system, messages, tools }: Pick<CompletionRequest, "system" | "messages" | "tools">): number | null {
   let chars = system.length + (tools?.length ? JSON.stringify(tools).length : 0);
   for (const { content } of messages) {
@@ -34,10 +34,20 @@ export function requestChars({ system, messages, tools }: Pick<CompletionRequest
       continue;
     }
     for (const block of content) {
-      if (block.type === "image" || block.type === "document") return null;
-      chars += block.type === "text" ? block.text.length
-        : block.type === "tool_result" ? block.content.length
-        : block.name.length + JSON.stringify(block.input).length;
+      switch (block.type) {
+        case "text":
+          chars += block.text.length;
+          break;
+        case "tool_result":
+          chars += block.content.length;
+          break;
+        case "tool_use":
+        case "server_tool_use":
+          chars += block.name.length + JSON.stringify(block.input).length;
+          break;
+        default:
+          return null;
+      }
     }
   }
   return chars;

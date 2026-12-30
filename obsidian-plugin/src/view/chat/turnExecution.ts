@@ -24,6 +24,7 @@ import type { Conversation } from "../../conversations/store";
 import { projectSearchScope } from "../../projects/model";
 import { routeTurn } from "../../providers/chatTurn";
 import type { ChatBackend } from "../../providers/fallback";
+import { refusalNotice } from "../../providers/refusal";
 import type { ContentBlock, Provider } from "../../providers/types";
 import { errorMessage } from "../../records";
 import type { ChatMessage, ContextToggles } from "../../types";
@@ -400,17 +401,21 @@ export class TurnExecution {
     });
     const attachRendering = this.deps.beginAssistantRender(wantThinking);
     // ChatTurnService owns routing and persistence after the view closes.
-    const coreRun = (handlers: AgentTurnHandlers, signal: AbortSignal): Promise<AgentTurnResult> => routeTurn(
-      { backend, agent: agentRoute, providerId: provider.id, hasMedia },
-      {
-        primary: () => agentRoute
-          ? this.deps.agentTurn(apiMessages, handlers, signal, turn.conversationId)
-          : this.deps.streamTurn(startedOnLocal ? "local" : "claude", apiMessages, handlers, signal),
-        localFallback: () => router.localFallback(),
-        local: (fallback) => this.deps.streamTurn("local", apiMessages, handlers, signal, fallback),
-      },
-      handlers,
-    );
+    const coreRun = async (handlers: AgentTurnHandlers, signal: AbortSignal): Promise<AgentTurnResult> => {
+      const result = await routeTurn(
+        { backend, agent: agentRoute, providerId: provider.id, hasMedia },
+        {
+          primary: () => agentRoute
+            ? this.deps.agentTurn(apiMessages, handlers, signal, turn.conversationId)
+            : this.deps.streamTurn(startedOnLocal ? "local" : "claude", apiMessages, handlers, signal),
+          localFallback: () => router.localFallback(),
+          local: (fallback) => this.deps.streamTurn("local", apiMessages, handlers, signal, fallback),
+        },
+        handlers,
+      );
+      if (result.refusal) handlers.onNotice?.(refusalNotice(result.refusal, result.text.trim().length > 0));
+      return result;
+    };
 
     // Starting and subscribing must use the same service instance.
     const turnService = this.plugin.turnService();
