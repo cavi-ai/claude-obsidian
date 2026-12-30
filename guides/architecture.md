@@ -63,8 +63,8 @@ More than 2,100 tests across 223 Vitest files cover the pure and Obsidian-backed
 (`test/research/`, `test/semantic/`, `test/discovery/`, `test/ontology/`,
 `test/sources/`, `test/mcp/`). CI runs version lockstep, typecheck, lint, test,
 the docs-artifact and generated-skill contracts, build, a production bundle
-budget, a production dependency audit and a real-Obsidian Playwright suite on
-Node 22.
+budget, a production dependency audit and a real-Obsidian Playwright suite, split
+into parallel jobs, on Node 26.
 
 ```bash
 pnpm run typecheck   # src, then tsconfig.test.json (src, test, e2e)
