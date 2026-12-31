@@ -4,6 +4,13 @@ All notable changes to **Companion for Claude** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.2] — 2026-12-31
+
+### Fixed
+
+- Tidy skips completed steps on repeat runs and offers **Reprocess completed steps** to run them again. Metadata changes can still be applied when the note text changes during review, and the updated text remains eligible for lint and link checks.
+- Source enrichment skips processed notes and unchanged CSVs. Use **Re-enrich current source** to run enrichment again on a note. When a CSV changes, enrichment refreshes its sidecar and preserves annotations.
+
 ## [0.53.1] — 2026-12-30
 
 ### Added
