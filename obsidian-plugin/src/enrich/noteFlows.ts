@@ -73,8 +73,8 @@ function tidyBody(content: string): string {
   return stripFrontmatter(content.startsWith("\uFEFF") ? content.slice(1) : content);
 }
 
-function writeTidyProperties(content: string, frontmatter: EnrichProposal["frontmatter"], finished: TidyStep[]): string {
-  if (!frontmatter && finished.length === 0) return content;
+function writeTidyProperties(content: string, frontmatter: EnrichProposal["frontmatter"], completed: TidyStep[]): string {
+  if (!frontmatter && completed.length === 0) return content;
   const block = frontmatterBlock(content);
   const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
   const eol = block?.eol ?? (content.includes("\r\n") ? "\r\n" : "\n");
@@ -87,8 +87,10 @@ function writeTidyProperties(content: string, frontmatter: EnrichProposal["front
     document.set("tags", normalizeTags([...frontmatterTags(properties.tags), ...frontmatter.addedTags]));
     if (frontmatter.summary && !hasSummary(properties.summary)) document.set("summary", frontmatter.summary);
   }
-  if (finished.length > 0) {
-    document.set(TIDY_STEPS_KEY, finished);
+  if (completed.length > 0) {
+    const recorded = properties[TIDY_STEPS_KEY];
+    const previous = Array.isArray(recorded) ? recorded : [];
+    document.set(TIDY_STEPS_KEY, TIDY_STEPS.filter((step) => completed.includes(step) || previous.includes(step)));
     document.set(TIDIED_AT_KEY, new Date().toISOString());
   }
   return renderSourceMarkdown({ properties, document, eol, bom, body: content.slice(block?.end ?? bom.length) });
@@ -285,11 +287,10 @@ export class NoteFlows {
       const failures = proposal.failures?.map(({ step, message }) => `${step}: ${message}`).join("\n");
       if (failures) progress.fail(failures);
       const completed = TIDY_STEPS.filter((step) => tidy.pending[step] && !failed.has(step));
-      const finished = TIDY_STEPS.filter((step) => tidy.finished.includes(step) || completed.includes(step));
       const changed = `${file.basename} changed during Tidy. Run Tidy again to review the latest text.`;
       if (!proposal.rename && !proposal.frontmatter && !proposal.plan) {
         if (completed.length > 0) {
-          const recorded = await this.applyTidyDecision(file, content, proposal, acceptAll(proposal), finished, abort.signal, !!reply);
+          const recorded = await this.applyTidyDecision(file, content, proposal, acceptAll(proposal), completed, abort.signal, !!reply);
           if (!recorded) throw new Error(changed);
         }
         new Notice(failures ? `Tidy couldn't finish ${file.basename}.\n${failures}\nRun Tidy again to retry.` : `${file.basename} is already in good shape.`, failures ? 12000 : 6000);
@@ -301,7 +302,7 @@ export class NoteFlows {
         : await this.choose<EnrichDecision>((resolve) => new EnrichReviewModal(this.app, proposal, resolve));
       if (!decision) return { ok: true, message: "Reviewed, no changes applied" };
       this.assertActive(abort.signal);
-      const recorded = await this.applyTidyDecision(file, content, proposal, decision, finished, abort.signal, !!reply);
+      const recorded = await this.applyTidyDecision(file, content, proposal, decision, completed, abort.signal, !!reply);
       if (!recorded) throw new Error(changed);
       new Notice(failures ? `Applied selected changes to ${file.basename}. Some Tidy steps failed; run Tidy again to retry.` : `Tidied ${file.basename}.`, failures ? 12000 : 6000);
       return failures ? { ok: false, message: failures } : { ok: true, message: "Tidied" };
@@ -317,40 +318,40 @@ export class NoteFlows {
     }
   }
 
-  /** Apply accepted changes, recording completion only for the body Tidy reviewed. */
-  private async applyTidyDecision(file: TFile, content: string, proposal: EnrichProposal, decision: EnrichDecision, finished: TidyStep[], signal: AbortSignal, batch: boolean): Promise<boolean> {
+  /** Record prose steps only for the body Tidy reviewed. */
+  private async applyTidyDecision(file: TFile, content: string, proposal: EnrichProposal, decision: EnrichDecision, completed: TidyStep[], signal: AbortSignal, batch: boolean): Promise<boolean> {
     this.assertActive(signal);
     this.ensureCurrentNote(file);
     await saveEditedNote(this.app, file);
     const rename = decision.rename ? proposal.rename : undefined;
-    const beforeRename = rename ? finished.filter((step) => step !== "rename") : finished;
+    const beforeRename = rename ? completed.filter((step) => step !== "rename") : completed;
     const plan = proposal.plan && decision.accepted.some(Boolean) ? proposal.plan : undefined;
     const reviewed = plan ? applyPlan(content, plan, decision.accepted) : content;
     const reviewedBody = tidyBody(reviewed);
-    let bodyMatches = false;
+    let needsBodyReview = false;
     const updated = await this.app.vault.process(file, (current) => {
       this.assertActive(signal);
       this.ensureCurrentNote(file);
       if (batch && current !== content) throw new Error(BATCH_NOTE_CHANGED);
       const applied = current === content ? reviewed : plan ? applyPlan(current, plan, decision.accepted) : current;
-      bodyMatches = tidyBody(applied) === reviewedBody;
-      return writeTidyProperties(applied, decision.frontmatter ? proposal.frontmatter : undefined, bodyMatches ? beforeRename : []);
+      const recordable = tidyBody(applied) === reviewedBody
+        ? beforeRename
+        : beforeRename.filter((step) => step === "rename" || step === "frontmatter");
+      needsBodyReview = recordable.length < beforeRename.length;
+      return writeTidyProperties(applied, decision.frontmatter ? proposal.frontmatter : undefined, recordable);
     });
     if (rename) {
       if (batch && await this.app.vault.read(file) !== updated) throw new Error("This note changed before it could be renamed.");
       this.assertActive(signal);
       this.ensureCurrentNote(file);
       await this.app.fileManager.renameFile(file, rename.to);
-      if (bodyMatches && finished.length > 0) {
-        await this.app.vault.process(file, (current) => {
-          this.assertActive(signal);
-          this.ensureCurrentNote(file);
-          bodyMatches = tidyBody(current) === reviewedBody;
-          return bodyMatches ? writeTidyProperties(current, undefined, finished) : current;
-        });
-      }
+      await this.app.vault.process(file, (current) => {
+        this.assertActive(signal);
+        this.ensureCurrentNote(file);
+        return writeTidyProperties(current, undefined, ["rename"]);
+      });
     }
-    return bodyMatches;
+    return !needsBodyReview;
   }
 
   /**

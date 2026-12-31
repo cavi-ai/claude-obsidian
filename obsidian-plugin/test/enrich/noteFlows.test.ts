@@ -239,6 +239,24 @@ describe("NoteFlows enrichNoteFlow", () => {
     expect(readFrontmatter(await app.vault.read(note), parseYaml)).toEqual({ tags: [...tags, "fresh"], summary: "My newer summary.", keep: true, tidied: ["frontmatter"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
   });
 
+  it("records reviewed metadata and leaves lint eligible when the body changes", async () => {
+    const { app, flows, complete } = rig();
+    const note = app.vault.seed("Doc.md", "Original body.");
+    tagger.summarizeAndTag.mockResolvedValue({ title: "Doc", tags: ["fresh"], newTags: [], summary: "Summary." });
+    ui.decision = { accepted: [], frontmatter: true, rename: false };
+    ui.onReview = () => { void app.vault.modify(note, "Original body.\n\nAdded while reviewing."); };
+    const options = { ...OPTIONS, frontmatter: true, lint: true };
+    await flows.enrichNoteFlow(note, options);
+    const content = await app.vault.read(note);
+    expect(stripFrontmatter(content)).toBe("Original body.\n\nAdded while reviewing.");
+    expect(readFrontmatter(content, parseYaml)).toMatchObject({ tags: ["fresh"], tidied: ["frontmatter"] });
+
+    await flows.enrichNoteFlow(note, options);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(tagger.summarizeAndTag).toHaveBeenCalledTimes(1);
+    expect(readFrontmatter(await app.vault.read(note), parseYaml)?.tidied).toEqual(["frontmatter", "lint"]);
+  });
+
   it("stops quietly when the step picker is dismissed", async () => {
     const { app, flows } = rig();
     const note = app.vault.seed("Notes/Doc.md", "text");
