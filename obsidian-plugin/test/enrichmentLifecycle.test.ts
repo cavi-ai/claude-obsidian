@@ -178,6 +178,12 @@ describe("explicit source enrichment", () => {
     expect(complete).toHaveBeenCalledTimes(1);
     expect(await app.vault.read(sidecar!)).toBe(before);
     expect(app.vault.getMarkdownFiles()).toEqual([sidecar]);
+
+    await app.vault.modify(file, "month,units\nMay,15\nJune,20");
+    expect(await controller.runEnrich(file, false)).toEqual({ status: "enriched" });
+    expect(await controller.runEnrich(file, false)).toMatchObject({ status: "skipped" });
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(app.vault.getMarkdownFiles()).toEqual([sidecar]);
   });
 });
 

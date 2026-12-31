@@ -7,7 +7,7 @@ import { parseCsvMeta } from "./csvMeta";
 import { extractFields, type ExtractCompletionOpts } from "./extract";
 import { sanitize } from "../memory/sanitize";
 import { clampSummary } from "../text";
-import { sourceFrontmatter, buildSidecarNote } from "./sourceNote";
+import { ASSET_FINGERPRINT_KEY, sourceFrontmatter, buildSidecarNote } from "./sourceNote";
 import { applySourceFrontmatter, clipBylineRepairs, mergeSourceMarkdown, sourceProperties } from "./frontmatterMerge";
 import { authorText, postAuthor, UNKNOWN_AUTHOR } from "./author";
 import { sanitizeFileName } from "../artifacts/parse";
@@ -106,18 +106,18 @@ function csvPreview(text: string): string {
   return text.replace(/\r\n/g, "\n").split("\n").slice(0, 6).join("\n");
 }
 
-function ownsSidecar(content: string, asset: string): boolean {
-  const properties = sourceProperties(content);
+function ownsSidecar(properties: Record<string, unknown>, asset: string): boolean {
   return properties.source_enriched === true && properties.asset === asset;
 }
 
-export async function findSourceSidecar(app: App, asset: string): Promise<TFile | undefined> {
+export async function findSourceSidecar(app: App, asset: string): Promise<{ file: TFile; fingerprint: unknown } | undefined> {
   const parent = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
   const dir = parent(asset);
   for (const file of app.vault.getMarkdownFiles()) {
     if (parent(file.path) !== dir && app.metadataCache.getFileCache(file)?.frontmatter?.asset !== asset) continue;
     try {
-      if (ownsSidecar(await app.vault.read(file), asset)) return file;
+      const properties = sourceProperties(await app.vault.read(file));
+      if (ownsSidecar(properties, asset)) return { file, fingerprint: properties[ASSET_FINGERPRINT_KEY] };
     } catch { /* Unrelated invalid YAML is not ours to repair. */ }
   }
   return undefined;
@@ -285,6 +285,7 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
       schemaVersion: schema.version,
       enrichedBy: deps.enrichedBy,
       assetPath: capture.kind === "datafile" ? capture.path : undefined,
+      assetFingerprint: capture.kind === "datafile" && capture.ext === "csv" ? fnv1aFingerprint(capture.content) : undefined,
     },
   };
   validateEnrichment(record, schema, { captureBasename: capture.basename });
@@ -331,14 +332,15 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   }
   const dir = capture.path.includes("/") ? capture.path.slice(0, capture.path.lastIndexOf("/")) : "";
   const fm = sourceFrontmatter(record, deps.baseTags, deps.resolveTags);
-  const derivedKeys = new Set(schema.fields.filter((field) => field.source === "derived").map((field) => field.key));
-  const sidecar = await findSourceSidecar(deps.app, capture.path);
+  const refreshKeys = new Set(schema.fields.filter((field) => field.source === "derived").map((field) => field.key));
+  refreshKeys.add(ASSET_FINGERPRINT_KEY);
+  const sidecar = (await findSourceSidecar(deps.app, capture.path))?.file;
   if (sidecar) {
     deps.assertActive?.();
     await deps.app.vault.process(sidecar, (current) => {
       deps.assertActive?.();
-      if (!ownsSidecar(current, capture.path)) throw new Error("The sidecar ownership changed. The note was not updated; retry enrichment.");
-      return mergeSourceMarkdown(current, fm, undefined, undefined, derivedKeys);
+      if (!ownsSidecar(sourceProperties(current), capture.path)) throw new Error("The sidecar ownership changed. The note was not updated; retry enrichment.");
+      return mergeSourceMarkdown(current, fm, undefined, undefined, refreshKeys);
     });
     return { file: sidecar, type, record, readFromPage: false };
   }

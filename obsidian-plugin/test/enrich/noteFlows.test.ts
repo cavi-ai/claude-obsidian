@@ -1,4 +1,4 @@
-import { App, TFile, TFolder, clearNotices, getNoticeMessages, parseYaml } from "obsidian";
+import { App, TFile, TFolder, clearNotices, getNoticeMessages, parseYaml, stringifyYaml } from "obsidian";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityStore } from "../../src/activity/store";
 import { NoteFlows } from "../../src/enrich/noteFlows";
@@ -219,7 +219,7 @@ describe("NoteFlows enrichNoteFlow", () => {
     let reviewState: string | undefined;
     ui.onReview = () => { reviewState = activity.snapshot().records[0]?.state; };
     ui.decision = { accepted: [], frontmatter: true, rename: false };
-    vi.spyOn(app.fileManager, "processFrontMatter").mockRejectedValue(new Error("vault locked"));
+    vi.spyOn(app.vault, "process").mockRejectedValue(new Error("vault locked"));
     await flows.enrichNoteFlow(note, { ...OPTIONS, frontmatter: true });
     expect(reviewState).toBe("running");
     expect(activity.snapshot().records[0]?.state).toBe("needs-attention");
@@ -233,10 +233,10 @@ describe("NoteFlows enrichNoteFlow", () => {
     tagger.summarizeAndTag.mockResolvedValue({ title: "Doc", tags: ["keep", "fresh"], newTags: ["fresh"], summary: "Generated summary." });
     ui.decision = { accepted: [], frontmatter: true, rename: false };
     const current = { tags: currentTags, summary: "My newer summary.", keep: true };
-    vi.spyOn(app.fileManager, "processFrontMatter").mockImplementation(async (_file, update) => { update(current); });
+    ui.onReview = () => { void app.vault.modify(note, `---\n${stringifyYaml(current)}---\nbody`); };
     await flows.enrichNoteFlow(note, { ...OPTIONS, frontmatter: true });
     const tags = typeof currentTags === "string" ? [currentTags] : currentTags;
-    expect(current).toEqual({ tags: [...tags, "fresh"], summary: "My newer summary.", keep: true, tidied: ["frontmatter"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+    expect(readFrontmatter(await app.vault.read(note), parseYaml)).toEqual({ tags: [...tags, "fresh"], summary: "My newer summary.", keep: true, tidied: ["frontmatter"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
   });
 
   it("stops quietly when the step picker is dismissed", async () => {
@@ -625,7 +625,7 @@ describe("note review ownership", () => {
     ui.onFrontmatter = replace;
     ui.apply = true;
     ui.decision = { accepted: [], frontmatter: true, rename: false };
-    const write = vi.spyOn(app.fileManager, "processFrontMatter");
+    const write = action === "Tidy" ? vi.spyOn(app.vault, "process") : vi.spyOn(app.fileManager, "processFrontMatter");
     if (action === "Tidy") await flows.enrichNoteFlow(original, { ...OPTIONS, frontmatter: true });
     else await flows.suggestFrontmatterForActiveNote();
     expect(write).not.toHaveBeenCalled();

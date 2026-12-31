@@ -15,6 +15,7 @@ import { extractResearchSourceEnrichment } from "../research/enrichSource";
 import type { WebCapture } from "../research/webCapture";
 import { BATCH_NOTE_CHANGED } from "../providers/batchRuns";
 import type { BufferedCompletionInput, ProviderSelection as ResolvedSelection } from "../providers/router";
+import { fnv1aFingerprint } from "../hashing";
 
 export interface FileRef {
   path: string;
@@ -363,7 +364,8 @@ export class SourceEnrichmentController {
       return { status: "skipped", reason: `${file.basename} is not eligible for source enrichment.` };
     }
     if (isEmptySource(file, file.extension === "md" ? content : undefined)) return { status: "skipped", reason: `${file.basename} is empty.` };
-    if (file.extension === "csv" && await findSourceSidecar(this.deps.enrichApp, file.path)) {
+    const csv = file.extension === "csv" ? await this.deps.vault.cachedRead(file.path).catch(() => undefined) : undefined;
+    if (csv !== undefined && await this.csvAlreadyEnriched(file.path, csv)) {
       return { status: "skipped", reason: `${file.basename} is already enriched.` };
     }
     if (trigger === "automatic") {
@@ -374,7 +376,12 @@ export class SourceEnrichmentController {
         return { status: "skipped", reason: "Automatic source enrichment was not approved." };
       }
     }
-    return this.performEnrich(file, notify, file.extension === "md" ? content : undefined, via);
+    return this.performEnrich(file, notify, file.extension === "md" ? content : csv, via);
+  }
+
+  private async csvAlreadyEnriched(path: string, content: string): Promise<boolean> {
+    const sidecar = await findSourceSidecar(this.deps.enrichApp, path);
+    return sidecar?.fingerprint === fnv1aFingerprint(content);
   }
 
   mobileSourceSizeFailure(file: FileRef): Extract<EnrichRunOutcome, { status: "failed" }> | null {
@@ -442,7 +449,9 @@ export class SourceEnrichmentController {
       const sizeFailure = this.mobileSourceSizeFailure(file);
       if (sizeFailure) return sizeFailure;
       // A failed read falls through so the enrichment run reports it on its activity.
-      const content = file.extension === "md" ? await this.deps.vault.cachedRead(file.path).catch(() => undefined) : undefined;
+      const content = file.extension === "md" || file.extension === "csv"
+        ? await this.deps.vault.cachedRead(file.path).catch(() => undefined)
+        : undefined;
       const managed = file.extension === "md" && content !== undefined && managedNoteType(content);
       if (managed === "research-source") return this.performEnrichResearchSource(file, generation, reprocess);
       if (managed) {
@@ -450,8 +459,8 @@ export class SourceEnrichmentController {
         if (notify) this.deps.notice(reason);
         return { status: "skipped", reason };
       }
-      const alreadyEnriched = !reprocess && (content !== undefined && isSourceEnriched(content)
-        || file.extension === "csv" && await findSourceSidecar(this.deps.enrichApp, file.path));
+      const alreadyEnriched = !reprocess && content !== undefined
+        && (file.extension === "csv" ? await this.csvAlreadyEnriched(file.path, content) : isSourceEnriched(content));
       const skip = alreadyEnriched
         ? `${file.basename} is already enriched.`
         : isEmptySource(file, content) ? `${file.basename} is empty.` : undefined;

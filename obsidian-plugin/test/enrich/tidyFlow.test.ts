@@ -98,6 +98,32 @@ describe("Tidy request to reviewed write", () => {
     expect(r.activity.snapshot().records[0]?.state).toBe("succeeded");
   });
 
+  it.each([false, true])("leaves concurrent edits eligible for lint when applying changes is %s", async (hasEdits) => {
+    const r = rig();
+    const before = await r.app.vault.read(r.file);
+    const duringLint = before + "\nA newly added sentnce.\n";
+    const stream = vi.spyOn(r.router.anthropic, "stream").mockImplementationOnce(async (_request, handlers) => {
+      await r.app.vault.modify(r.file, duringLint);
+      const reply = hasEdits ? response : JSON.stringify({ complete: true, edits: [] });
+      handlers.onText(reply);
+      handlers.onDone(reply);
+    });
+    const running = r.flows.enrichNoteFlow(r.file, options);
+    if (hasEdits) choose(await review(), "Apply selected");
+    await running;
+    expect(await r.app.vault.read(r.file)).toBe(hasEdits ? duringLint.replace("teh plants", "the plants") : duringLint);
+
+    stream.mockImplementationOnce(async (_request, handlers) => {
+      const reply = JSON.stringify({ complete: true, edits: [{ old_str: "sentnce", new_str: "sentence" }] });
+      handlers.onText(reply);
+      handlers.onDone(reply);
+    });
+    await r.flows.enrichNoteFlow(r.file, { ...options, autoApply: true });
+    const after = await r.app.vault.read(r.file);
+    expect(after).toContain("A newly added sentence.");
+    expect(readFrontmatter(after, parseYaml)?.tidied).toEqual(["lint"]);
+  });
+
   it("skips a large folder of completed notes before reviewing duplicates", async () => {
     const r = rig();
     const content = "---\ntidied: [rename, frontmatter, links, lint]\ntidied_at: 2026-01-01T12:00:00.000Z\n---\nThe same archived body.";

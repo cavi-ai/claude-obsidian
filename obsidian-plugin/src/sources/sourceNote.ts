@@ -2,6 +2,7 @@ import { buildFrontmatter, normalizeTags, type FrontmatterData } from "../indexi
 import type { SourceRecord } from "./types";
 
 export const ENRICHED_AT_KEY = "enriched_at";
+export const ASSET_FINGERPRINT_KEY = "asset_fingerprint";
 
 /** Flatten a SourceRecord into frontmatter: type, its typed fields, the enrichment marker, provenance. */
 export function sourceFrontmatter(record: SourceRecord, baseTags: string[], resolve?: (tags: string[]) => string[]): FrontmatterData {
@@ -9,6 +10,7 @@ export function sourceFrontmatter(record: SourceRecord, baseTags: string[], reso
   for (const [k, v] of Object.entries(record.fields)) fm[k] = v;
   if (record.provenance.url) fm.url = record.provenance.url;
   if (record.provenance.assetPath) fm.asset = record.provenance.assetPath;
+  if (record.provenance.assetFingerprint) fm[ASSET_FINGERPRINT_KEY] = record.provenance.assetFingerprint;
   fm.source_enriched = true;
   fm.curation_status = "inbox";
   fm.schema_version = record.provenance.schemaVersion;
