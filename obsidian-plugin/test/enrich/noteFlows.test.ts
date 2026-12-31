@@ -229,14 +229,14 @@ describe("NoteFlows enrichNoteFlow", () => {
 
   it.each([{ tags: ["keep", "user-added"] }, { tags: "user-added" }, { tags: [] }])("merges reviewed tag additions into current tags %j without replacing a newer summary", async ({ tags: currentTags }) => {
     const { app, flows } = rig();
-    const note = app.vault.seed("Doc.md", "body", { frontmatter: { tags: ["keep", "removed"] } });
+    const note = app.vault.seed("Doc.md", "---\ntags: [keep, removed]\n---\nbody", { frontmatter: { tags: ["keep", "removed"] } });
     tagger.summarizeAndTag.mockResolvedValue({ title: "Doc", tags: ["keep", "fresh"], newTags: ["fresh"], summary: "Generated summary." });
     ui.decision = { accepted: [], frontmatter: true, rename: false };
     const current = { tags: currentTags, summary: "My newer summary.", keep: true };
     vi.spyOn(app.fileManager, "processFrontMatter").mockImplementation(async (_file, update) => { update(current); });
     await flows.enrichNoteFlow(note, { ...OPTIONS, frontmatter: true });
     const tags = typeof currentTags === "string" ? [currentTags] : currentTags;
-    expect(current).toEqual({ tags: [...tags, "fresh"], summary: "My newer summary.", keep: true, tidied: ["frontmatter"], tidy_hash: expect.stringMatching(/^fnv1a-/) });
+    expect(current).toEqual({ tags: [...tags, "fresh"], summary: "My newer summary.", keep: true, tidied: ["frontmatter"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
   });
 
   it("stops quietly when the step picker is dismissed", async () => {
@@ -292,7 +292,7 @@ describe("NoteFlows enrichNoteFlow", () => {
     expect(ui.proposals[0]).toMatchObject({ frontmatter: { summary: "", addedTags: ["fresh"] } });
     expect((ui.proposals[0] as { rename?: unknown }).rename).toBeUndefined();
     expect(note.path).toBe("Doc.md");
-    expect(readFrontmatter(note._content, parseYaml)).toEqual({ summary: "Mine", tidied: ["rename", "frontmatter"], tidy_hash: expect.stringMatching(/^fnv1a-/) });
+    expect(readFrontmatter(note._content, parseYaml)).toEqual({ summary: "Mine", tidied: ["rename", "frontmatter"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
     expect(stripFrontmatter(note._content).trim()).toBe("body");
   });
 
@@ -341,7 +341,7 @@ describe("NoteFlows enrichNoteFlow", () => {
     await flows.enrichNoteFlow(note, { ...OPTIONS, rename: true, frontmatter: true, lint: true });
     expect(ui.proposals[0]).toMatchObject({ failures: [{ step: "Rename note / Tags & summary", message: "tag service unavailable" }], plan: { hunks: expect.any(Array) } });
     if (apply) {
-      expect(readFrontmatter(note._content, parseYaml)).toEqual({ tidied: ["lint"], tidy_hash: expect.stringMatching(/^fnv1a-/) });
+      expect(readFrontmatter(note._content, parseYaml)).toEqual({ tidied: ["lint"], tidied_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
       expect(stripFrontmatter(note._content).trim()).toBe("Corrected body.");
     } else {
       expect(note._content).toBe("Original body.");
@@ -448,7 +448,7 @@ describe("Tidy leaves empty notes alone", () => {
 });
 
 describe("Tidy skips work already done", () => {
-  it("skips an unchanged note and tidies it again after its text changes", async () => {
+  it("skips a completed step after an edit until reprocessing is selected", async () => {
     const { app, flows, complete } = rig();
     const note = app.vault.seed("Doc.md", "Body.");
     await flows.enrichNoteFlow(note, { ...OPTIONS, lint: true });
@@ -456,6 +456,8 @@ describe("Tidy skips work already done", () => {
     expect(complete).toHaveBeenCalledTimes(1);
     await app.vault.modify(note, `${note._content}\n\nA new paragraph.`);
     await flows.enrichNoteFlow(note, { ...OPTIONS, lint: true });
+    expect(complete).toHaveBeenCalledTimes(1);
+    await flows.enrichNoteFlow(note, { ...OPTIONS, lint: true, reprocess: true });
     expect(complete).toHaveBeenCalledTimes(2);
   });
 

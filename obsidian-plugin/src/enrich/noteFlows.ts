@@ -27,7 +27,7 @@ import { createBatchDiffState } from "../view/batchDiffState";
 import { DiffModal } from "../view/DiffModal";
 import { EnrichOptionsModal, EnrichReviewModal, type EnrichDecision, type EnrichOptions, type EnrichProposal } from "../view/EnrichModal";
 import { FrontmatterModal } from "../view/FrontmatterModal";
-import { frontmatterBlock, stripFrontmatter } from "../markdown/frontmatter";
+import { frontmatterBlock, readFrontmatter, stripFrontmatter } from "../markdown/frontmatter";
 import { saveEditedNote } from "../view/saveEditedNote";
 import { errorMessage, isRecord } from "../records";
 import { renderSourceMarkdown, YamlPropertiesDocument } from "../sources/sourceMarkdown";
@@ -35,7 +35,7 @@ import { reviewDuplicates } from "../sources/duplicateReview";
 import type { DuplicateGroup } from "../sources/duplicates";
 import { DuplicateReviewModal } from "../view/DuplicateReviewModal";
 import { LINT_SYSTEM, buildLintUser, lintMaxTokens, parseLintResponse } from "./noteEnrich";
-import { TIDY_HASH_KEY, TIDY_STEPS, TIDY_STEPS_KEY, planTidy, tidyBodyHash, type TidyStep } from "./tidyMarker";
+import { TIDIED_AT_KEY, TIDY_STEPS, TIDY_STEPS_KEY, planTidy, type TidyStep } from "./tidyMarker";
 
 export interface NoteFlowsDeps {
   app: App;
@@ -60,6 +60,10 @@ function frontmatterTags(value: unknown): string[] {
   return normalizeTags(Array.isArray(value) ? value.map(String) : typeof value === "string" ? [value] : []);
 }
 
+function hasSummary(summary: unknown): boolean {
+  return typeof summary === "string" ? summary.trim().length > 0 : summary != null;
+}
+
 /** The decision the review starts with: every proposed item accepted. */
 function acceptAll(proposal: EnrichProposal): EnrichDecision {
   return { rename: !!proposal.rename, frontmatter: !!proposal.frontmatter, accepted: (proposal.plan?.hunks ?? []).map(() => true) };
@@ -68,6 +72,7 @@ function acceptAll(proposal: EnrichProposal): EnrichDecision {
 export class NoteFlows {
   private disposed = false;
   private pending = new Map<string, AbortController>();
+  private tidying = new Set<TFile>();
   private reviews = new Set<{ close(): void }>();
   dispose(): void {
     this.disposed = true;
@@ -208,8 +213,7 @@ export class NoteFlows {
    * steps (all on by default), then summarize → propose rename + tags/summary,
    * wikilink unlinked mentions, and copyedit — presented for review as
    * per-item checkboxes + diff hunks before anything is written, or applied
-   * whole when auto-apply is on. Steps a previous Tidy finished on the same
-   * body are skipped.
+   * whole when auto-apply is on. Completed steps are skipped by default.
    */
   async enrichNoteFlow(file: TFile, presetOptions?: EnrichOptions): Promise<void> {
     await this.tidyNote(file, presetOptions);
@@ -232,9 +236,11 @@ export class NoteFlows {
     const options =
       presetOptions ?? (await this.choose<EnrichOptions>((resolve) => new EnrichOptionsModal(this.app, 1, resolve, this.settings.tidyAutoApply)));
     if (!options || this.disposed) return stopped;
+    if (this.tidying.has(file)) return { ok: true, message: "Tidy is already running for this note." };
 
     const progress = beginActivity(this.activity, `Tidying ${file.basename}…`);
     const abort = new AbortController();
+    this.tidying.add(file);
     this.pending.set(progress.id, abort);
     this.activity.update(progress.id, { recovery: [{ id: "stop-tidy", label: "Stop", kind: "stop" }] });
     try {
@@ -253,11 +259,12 @@ export class NoteFlows {
       this.assertActive(abort.signal);
       const failures = proposal.failures?.map(({ step, message }) => `${step}: ${message}`).join("\n");
       if (failures) progress.fail(failures);
-      const finished = TIDY_STEPS.filter((step) => tidy.finished.includes(step) || (tidy.pending[step] && !failed.has(step)));
+      const completed = TIDY_STEPS.filter((step) => tidy.pending[step] && !failed.has(step));
+      const finished = TIDY_STEPS.filter((step) => tidy.finished.includes(step) || completed.includes(step));
       if (!proposal.rename && !proposal.frontmatter && !proposal.plan) {
-        if (finished.length > tidy.finished.length) {
+        if (completed.length > 0) {
           if (reply) await this.applyBatchTidy(file, content, proposal, acceptAll(proposal), finished, abort.signal);
-          else await this.recordTidy(file, finished, content, abort.signal);
+          else await this.recordTidy(file, finished, abort.signal);
         }
         new Notice(failures ? `Tidy couldn't finish ${file.basename}.\n${failures}\nRun Tidy again to retry.` : `${file.basename} is already in good shape.`, failures ? 12000 : 6000);
         return failures ? { ok: false, message: failures } : { ok: true, message: "Already in good shape" };
@@ -269,7 +276,7 @@ export class NoteFlows {
       if (!decision) return { ok: true, message: "Reviewed, no changes applied" };
       this.assertActive(abort.signal);
       if (reply) await this.applyBatchTidy(file, content, proposal, decision, finished, abort.signal);
-      else await this.applyEnrichDecision(file, content, proposal, decision, finished, abort.signal);
+      else await this.applyEnrichDecision(file, proposal, decision, finished, abort.signal);
       new Notice(failures ? `Applied selected changes to ${file.basename}. Some Tidy steps failed; run Tidy again to retry.` : `Tidied ${file.basename}.`, failures ? 12000 : 6000);
       return failures ? { ok: false, message: failures } : { ok: true, message: "Tidied" };
     } catch (e) {
@@ -278,6 +285,7 @@ export class NoteFlows {
       new Notice(`Tidy failed — ${errorMessage(e)}`);
       return { ok: false, message: errorMessage(e) };
     } finally {
+      this.tidying.delete(file);
       this.pending.delete(progress.id);
       progress.finish();
     }
@@ -286,13 +294,15 @@ export class NoteFlows {
   /** Check the submitted content and apply the accepted body and property changes in the same write. */
   private async applyBatchTidy(file: TFile, content: string, proposal: EnrichProposal, decision: EnrichDecision, finished: TidyStep[], signal: AbortSignal): Promise<void> {
     await saveEditedNote(this.app, file);
+    const rename = decision.rename ? proposal.rename : undefined;
+    const beforeRename = rename ? finished.filter((step) => step !== "rename") : finished;
     const updated = await this.app.vault.process(file, (current) => {
       this.assertActive(signal);
       this.ensureCurrentNote(file);
       if (current !== content) throw new Error(BATCH_NOTE_CHANGED);
       const reviewed = proposal.plan && decision.accepted.some(Boolean) ? applyPlan(current, proposal.plan, decision.accepted) : current;
       const frontmatter = decision.frontmatter ? proposal.frontmatter : undefined;
-      if (!frontmatter && finished.length === 0) return reviewed;
+      if (!frontmatter && beforeRename.length === 0) return reviewed;
       const block = frontmatterBlock(reviewed);
       const bom = reviewed.startsWith("\uFEFF") ? "\uFEFF" : "";
       const eol = block?.eol ?? (reviewed.includes("\r\n") ? "\r\n" : "\n");
@@ -303,20 +313,21 @@ export class NoteFlows {
       const document = new YamlPropertiesDocument(rawYaml, properties);
       if (frontmatter) {
         document.set("tags", normalizeTags([...frontmatterTags(properties.tags), ...frontmatter.addedTags]));
-        if (frontmatter.summary && !properties.summary) document.set("summary", frontmatter.summary);
+        if (frontmatter.summary && !hasSummary(properties.summary)) document.set("summary", frontmatter.summary);
       }
-      if (finished.length > 0) {
-        document.set(TIDY_STEPS_KEY, finished);
-        document.set(TIDY_HASH_KEY, tidyBodyHash(reviewed));
+      if (beforeRename.length > 0) {
+        document.set(TIDY_STEPS_KEY, beforeRename);
+        document.set(TIDIED_AT_KEY, new Date().toISOString());
       }
       return renderSourceMarkdown({ properties, document, eol, bom, body: reviewed.slice(block?.end ?? bom.length) });
     });
-    if (proposal.rename && decision.rename) {
+    if (rename) {
       const current = await this.app.vault.read(file);
       this.assertActive(signal);
       this.ensureCurrentNote(file);
       if (current !== updated) throw new Error("This note changed before it could be renamed.");
-      await this.app.fileManager.renameFile(file, proposal.rename.to);
+      await this.app.fileManager.renameFile(file, rename.to);
+      await this.recordTidy(file, finished, signal);
     }
   }
 
@@ -338,19 +349,14 @@ export class NoteFlows {
       new Notice(`No notes found in ${folder.path}/.`);
       return;
     }
-    const files = await reviewDuplicates(this.app, found, (groups) =>
-      this.choose<DuplicateGroup[]>((resolve) => new DuplicateReviewModal(this.app, groups, resolve)),
-    );
-    if (this.disposed || files.length === 0) return;
     const options = await this.choose<EnrichOptions>((resolve) =>
-      new EnrichOptionsModal(this.app, files.length, resolve, this.settings.tidyAutoApply),
+      new EnrichOptionsModal(this.app, found.length, resolve, this.settings.tidyAutoApply),
     );
     if (!options || this.disposed) return;
     let skipped = 0;
     let empty = 0;
-    const batches = this.deps.batchRuns();
-    const forBatch = new Map<string, TFile>();
-    for (const file of files) {
+    const eligible = new Map<TFile, string | null>();
+    for (const file of found) {
       if (this.disposed) return;
       const content = await this.app.vault.cachedRead(file).catch(() => null);
       if (this.disposed) return;
@@ -362,6 +368,17 @@ export class NoteFlows {
         skipped++;
         continue;
       }
+      eligible.set(file, content);
+    }
+    const candidates = [...eligible.keys()];
+    const files = options.autoApply ? candidates : await reviewDuplicates(this.app, candidates, (groups) =>
+      this.choose<DuplicateGroup[]>((resolve) => new DuplicateReviewModal(this.app, groups, resolve)),
+    );
+    const batches = this.deps.batchRuns();
+    const forBatch = new Map<string, TFile>();
+    for (const file of files) {
+      if (this.disposed) return;
+      const content = eligible.get(file) ?? null;
       if (content !== null && batches.enabled() && this.tagRequestFor(content, options)) {
         forBatch.set(file.path, file);
         continue;
@@ -440,31 +457,35 @@ export class NoteFlows {
 
     if (options.rename && tagResult?.title) {
       const stem = sanitizeFileName(tagResult.title);
-      if (stem && stem !== file.basename) {
+      if (stem) {
         const dir = file.parent && file.parent.path !== "/" ? file.parent.path : "";
-        let candidate = stem;
-        for (let n = 2; this.app.vault.getAbstractFileByPath(dir ? `${dir}/${candidate}.md` : `${candidate}.md`); n++) candidate = `${stem} ${n}`;
-        proposal.rename = { from: file.path, to: dir ? `${dir}/${candidate}.md` : `${candidate}.md` };
+        const prefix = dir ? `${dir}/` : "";
+        let path = `${prefix}${stem}.md`;
+        let target = this.app.vault.getAbstractFileByPath(path);
+        for (let suffix = 2; target && target !== file; suffix++) {
+          path = `${prefix}${stem} ${suffix}.md`;
+          target = this.app.vault.getAbstractFileByPath(path);
+        }
+        if (target !== file && path !== file.path) proposal.rename = { from: file.path, to: path };
       }
     }
 
     if (options.frontmatter && tagResult) {
-      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter as Record<string, unknown> | undefined;
+      const fm = readFrontmatter(content, parseYaml);
       const existing = frontmatterTags(fm?.tags);
       const merged = normalizeTags([...existing, ...tagResult.tags]);
       const addedTags = merged.filter((t) => !existing.includes(t));
       const newTags = addedTags.filter((t) => tagResult.newTags.includes(t));
-      const summary = typeof fm?.summary === "string" && fm.summary.trim() ? "" : tagResult.summary;
+      const summary = hasSummary(fm?.summary) ? "" : tagResult.summary.trim();
       if (addedTags.length > 0 || summary) proposal.frontmatter = { tags: merged, summary, addedTags, newTags };
     }
 
     return { proposal, failed };
   }
 
-  /** Apply the reviewed subset: content hunks, frontmatter, the finished-steps record, then the rename last. */
+  /** Apply the reviewed subset, then record the steps that completed. */
   private async applyEnrichDecision(
     file: TFile,
-    content: string,
     proposal: EnrichProposal,
     decision: EnrichDecision,
     finished: TidyStep[],
@@ -472,10 +493,8 @@ export class NoteFlows {
   ): Promise<void> {
     this.assertActive(signal);
     this.ensureCurrentNote(file);
-    let reviewed = content;
     if (proposal.plan && decision.accepted.some(Boolean)) {
       const plan = proposal.plan;
-      reviewed = applyPlan(content, plan, decision.accepted);
       await this.app.vault.process(file, (current) => { this.assertActive(signal); return applyPlan(current, plan, decision.accepted); });
     }
     if (proposal.frontmatter && decision.frontmatter) {
@@ -485,28 +504,30 @@ export class NoteFlows {
         this.assertActive(signal);
         const current = fm as Record<string, unknown>;
         current.tags = normalizeTags([...frontmatterTags(current.tags), ...addedTags]);
-        if (summary && !current.summary) current.summary = summary;
+        if (summary && !hasSummary(current.summary)) current.summary = summary;
       });
     }
-    if (finished.length > 0) await this.recordTidy(file, finished, reviewed, signal);
     if (proposal.rename && decision.rename) {
       this.assertActive(signal);
-      await this.app.fileManager.renameFile(file, proposal.rename.to);
+      try {
+        await this.app.fileManager.renameFile(file, proposal.rename.to);
+      } catch (error) {
+        const remaining = finished.filter((step) => step !== "rename");
+        if (remaining.length > 0) await this.recordTidy(file, remaining, signal);
+        throw error;
+      }
     }
+    if (finished.length > 0) await this.recordTidy(file, finished, signal);
   }
 
-  /**
-   * Record the finished steps against the body Tidy reviewed, with the accepted
-   * edits applied; text the user changed meanwhile keeps the note eligible.
-   */
-  private async recordTidy(file: TFile, finished: TidyStep[], reviewed: string, signal?: AbortSignal): Promise<void> {
+  private async recordTidy(file: TFile, finished: TidyStep[], signal?: AbortSignal): Promise<void> {
     this.assertActive(signal);
     this.ensureCurrentNote(file);
-    const hash = tidyBodyHash(reviewed);
     await this.app.fileManager.processFrontMatter(file, (fm) => {
+      this.assertActive(signal);
       const current = fm as Record<string, unknown>;
       current[TIDY_STEPS_KEY] = [...finished];
-      current[TIDY_HASH_KEY] = hash;
+      current[TIDIED_AT_KEY] = new Date().toISOString();
     });
   }
 

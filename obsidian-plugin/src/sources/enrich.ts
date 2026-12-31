@@ -106,6 +106,23 @@ function csvPreview(text: string): string {
   return text.replace(/\r\n/g, "\n").split("\n").slice(0, 6).join("\n");
 }
 
+function ownsSidecar(content: string, asset: string): boolean {
+  const properties = sourceProperties(content);
+  return properties.source_enriched === true && properties.asset === asset;
+}
+
+export async function findSourceSidecar(app: App, asset: string): Promise<TFile | undefined> {
+  const parent = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+  const dir = parent(asset);
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (parent(file.path) !== dir && app.metadataCache.getFileCache(file)?.frontmatter?.asset !== asset) continue;
+    try {
+      if (ownsSidecar(await app.vault.read(file), asset)) return file;
+    } catch { /* Unrelated invalid YAML is not ours to repair. */ }
+  }
+  return undefined;
+}
+
 function sanitizeFields(fields: Record<string, FieldValue>): Record<string, FieldValue> {
   const out: Record<string, FieldValue> = {};
   for (const [k, v] of Object.entries(fields)) {
@@ -315,27 +332,15 @@ export async function enrichCapture(deps: EnrichDeps, capture: RawCapture): Prom
   const dir = capture.path.includes("/") ? capture.path.slice(0, capture.path.lastIndexOf("/")) : "";
   const fm = sourceFrontmatter(record, deps.baseTags, deps.resolveTags);
   const derivedKeys = new Set(schema.fields.filter((field) => field.source === "derived").map((field) => field.key));
-  const owns = (content: string): boolean => {
-    const properties = sourceProperties(content);
-    return properties.source_enriched === true && properties.asset === capture.path;
-  };
-  // Look for the sidecar in the source folder too: the model title may change,
-  // and a newly written sidecar may not have reached the metadata cache yet.
-  const candidates = deps.app.vault.getMarkdownFiles().filter((file) =>
-    (file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "") === dir
-    || deps.app.metadataCache.getFileCache(file)?.frontmatter?.asset === capture.path,
-  );
-  for (const file of candidates) {
-    let owned = false;
-    try { owned = owns(await deps.app.vault.read(file)); } catch { /* Unrelated invalid YAML is not ours to repair. */ }
-    if (!owned) continue;
+  const sidecar = await findSourceSidecar(deps.app, capture.path);
+  if (sidecar) {
     deps.assertActive?.();
-    await deps.app.vault.process(file, (current) => {
+    await deps.app.vault.process(sidecar, (current) => {
       deps.assertActive?.();
-      if (!owns(current)) throw new Error("The sidecar ownership changed. The note was not updated; retry enrichment.");
+      if (!ownsSidecar(current, capture.path)) throw new Error("The sidecar ownership changed. The note was not updated; retry enrichment.");
       return mergeSourceMarkdown(current, fm, undefined, undefined, derivedKeys);
     });
-    return { file, type, record, readFromPage: false };
+    return { file: sidecar, type, record, readFromPage: false };
   }
   // New names derive from the asset, never from model output. A collision is
   // another note's property, including a folder or a concurrent creation.

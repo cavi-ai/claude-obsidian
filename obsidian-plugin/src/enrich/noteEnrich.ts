@@ -41,7 +41,8 @@ export function parseLintResponse(raw: string, original: string): string | null 
   const envelope = value as { complete?: unknown; edits?: unknown };
   if (envelope.complete !== true || !Array.isArray(envelope.edits)) throw error();
   if (envelope.edits.length === 0) return null;
-  const edits = parseProposedEdits(envelope.edits);
+  const edits = parseProposedEdits(envelope.edits).filter(({ old_str, new_str }) => old_str !== new_str);
+  if (edits.length === 0) return null;
   const prose = editableProse(original);
   for (const edit of edits) {
     const { old_str: before, new_str: after } = edit;
